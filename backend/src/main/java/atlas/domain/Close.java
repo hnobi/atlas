@@ -16,6 +16,6 @@ public final class Close {
     
     // Always assessed: a data problem must not hide a breach.
     findings.addAll(Concentration.breaches(valuation, policy.maxWeight()));
-    return new CloseResult(book, valuation, findings, Stress.apply(valuation, policy.shocks()));
+    return new CloseResult(book, policy, valuation, findings, Stress.apply(valuation, policy.shocks()));
   }
 }

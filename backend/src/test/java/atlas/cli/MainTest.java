@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -25,6 +26,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 class MainTest {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final Path EXAMPLE = Path.of("..", "example");
+
+  /** From shasum -a 256 example/book.json, not from Atlas. */
+  private static final String EXAMPLE_SHA256 = "fd1c94adf6af2f57518bebc7551f6383a44d03813d9daeb3ca829319b95d3830";
 
   @TempDir Path dir;
   private ObjectNode book;
@@ -73,22 +77,44 @@ class MainTest {
     assertEquals(3, r.json().size(), "an invalid book must not show any figures");
   }
 
-  /** The contract requires the UNVERIFIED label. Everything else must equal the reference report. */
+  /** Six agreed additions identify the run. Everything else must equal the reference report. */
   @Test
   void exampleMatchesTheReferenceReport() throws IOException {
     Outcome r = run(EXAMPLE.resolve("book.json").toString());
     ObjectNode actual = (ObjectNode) r.json();
     assertEquals("UNVERIFIED", actual.remove("external_valuation").asText());
+    assertEquals("2025-01-02", actual.remove("start").asText());
+    assertEquals("0.75", actual.remove("max_weight").asText());
+    assertEquals(JSON.readTree("{\"equity\":\"-0.20\",\"usd\":\"-0.05\"}"), actual.remove("shocks"));
+    assertEquals(EXAMPLE_SHA256, actual.remove("input_sha256").asText());
+    assertTrue(actual.remove("build_version").asText().matches("[0-9]+\\.[0-9]+\\.[0-9]+(-SNAPSHOT)?"));
     assertEquals(JSON.readTree(EXAMPLE.resolve("report.json").toFile()), actual);
     assertEquals(0, r.exit());
   }
 
   @Test
-  void sameFileGivesTheSameBytesAndAPinnedDigest() {
+  void sameFileGivesTheSameBytes() {
     String path = EXAMPLE.resolve("book.json").toString();
     Outcome first = run(path);
     assertEquals(first, run(path));
-    assertTrue(first.log().matches("(?s)input sha256=[0-9a-f]{64} start=2025-01-02 end=2025-01-03\\R"), first.log());
+    assertEquals("input sha256=" + EXAMPLE_SHA256, first.log().strip());
+  }
+
+  @Test
+  void reportShowsWhichDatesAndPolicyWereUsed() throws IOException {
+    JsonNode r = runWith(b -> b.put("start", "2024-12-31").put("max_weight", "1").put("usd_shock", "0")).json();
+    assertEquals("2024-12-31", r.get("start").asText());
+    assertEquals("CLEAR", r.get("risk_status").asText());
+    assertEquals("1", r.get("max_weight").asText());
+    assertEquals("0", r.get("shocks").get("usd").asText());
+  }
+
+  @Test
+  void aRejectedFileStillHasItsDigestLogged() throws IOException {
+    Outcome r = runText("{");
+    assertInvalid(r);
+    // printf '{' | shasum -a 256
+    assertEquals("input sha256=021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96", r.log().strip());
   }
 
   @Test
@@ -187,6 +213,59 @@ class MainTest {
     assertInvalid(run(dir.resolve("absent.json").toString()));
     assertInvalid(run());
     assertInvalid(run("a", "b"));
+  }
+
+  /** An ID that only looks different would split one holding in two and hide a limit breach. */
+  @ParameterizedTest
+  @ValueSource(strings = {"US0378331005 ", " US0378331005", "US0378331005\u00a0", "US03783\u200b31005",
+      "US0378331005\n"})
+  void refusesIdsWithHiddenOrMalformedCharacters(String id) throws IOException {
+    assertInvalid(runWith(b -> {
+      asset(b).put("id", id);
+      event(b, 1).put("asset", id);
+    }));
+  }
+
+  /** Such IDs all print as "?", so two holdings would share one JSON key. */
+  @Test
+  void refusesAnUnpairedSurrogateInAnId() throws IOException {
+    assertInvalid(runText(JSON.writeValueAsString(book).replace("US0378331005", "\\ud800")));
+  }
+
+  @Test
+  void refusesOneSymbolUnderTwoIds() throws IOException {
+    Consumer<ObjectNode> split = b -> {
+      asset(b).put("opening_units", "50").put("reported_units", "60");
+      ObjectNode second = asset(b).deepCopy();
+      second.put("id", "OTHER").put("opening_units", "50").put("reported_units", "50");
+      ((ArrayNode) b.get("assets")).add(second);
+    };
+    assertInvalid(runWith(split));
+    loadExample();
+    // The same book with distinct symbols is accepted, so the symbol is what was refused.
+    assertEquals(0, runWith(split.andThen(b -> ((ObjectNode) b.get("assets").get(1)).put("symbol", "MSFT"))).exit());
+  }
+
+  @Test
+  void refusesAFileOneByteOverTheLimit() throws IOException {
+    String text = JSON.writeValueAsString(book);
+    String full = text + " ".repeat(Main.MAX_INPUT_BYTES - text.getBytes(StandardCharsets.UTF_8).length);
+    assertEquals(0, runText(full).exit());
+    assertInvalid(runText(full + " "));
+  }
+
+  /** Uncaught, an Error makes the JVM exit 1, which means BLOCKED. */
+  @Test
+  void anErrorIsNotReportedAsBlocked() {
+    PrintStream failing = new PrintStream(OutputStream.nullOutputStream()) {
+      @Override
+      public void print(String text) {
+        throw new StackOverflowError("simulated");
+      }
+    };
+    int exit = Main.run(new String[] {EXAMPLE.resolve("book.json").toString()}, failing,
+        new PrintStream(OutputStream.nullOutputStream()));
+    assertEquals(3, exit);
   }
 
   /** Exit 0 must never be returned for a report nobody received. */

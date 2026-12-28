@@ -4,7 +4,8 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /** The complete result of one run. Both statuses are derived from the findings, so they cannot disagree. */
-public record CloseResult(Book book, Valuation valuation, List<Finding> findings, BigDecimal stressedGbp) {
+public record CloseResult(
+    Book book, Policy policy, Valuation valuation, List<Finding> findings, BigDecimal stressedGbp) {
   public CloseResult {
     findings = List.copyOf(findings);
   }

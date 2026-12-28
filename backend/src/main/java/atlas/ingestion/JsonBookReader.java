@@ -1,6 +1,7 @@
 package atlas.ingestion;
 
 import static atlas.domain.InvalidInputException.require;
+import static atlas.domain.InvalidInputException.requireText;
 
 import atlas.domain.Book;
 import atlas.domain.Control;
@@ -23,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,16 +57,19 @@ public final class JsonBookReader {
     JsonNode root = parse(content);
     requireOnly(root, BOOK_FIELDS, "book");
     for (String source : List.of("market_source", "ledger_source", "control_source")) {
-      require(!text(root, source, "book").isBlank(), "Provenance is blank: " + source);
+      requireText(text(root, source, "book"), "Provenance " + source);
     }
 
     List<Instrument> instruments = new ArrayList<>();
     Map<String, BigDecimal> reportedUnits = new LinkedHashMap<>();
+    Set<String> symbols = new HashSet<>();
     for (JsonNode asset : array(root, "assets", "book")) {
       String where = "assets[" + instruments.size() + "]";
       requireOnly(asset, ASSET_FIELDS, where);
       if (asset.has("symbol")) {
-        text(asset, "symbol", where);
+        String symbol = requireText(text(asset, "symbol", where), where + ".symbol");
+        // Without a venue this may be one security split in two, which would understate its weight.
+        require(symbols.add(symbol), "Symbol is listed under more than one instrument id: " + symbol);
       }
       String id = text(asset, "id", where);
       List<BigDecimal> prices = pair(asset, "prices", where);

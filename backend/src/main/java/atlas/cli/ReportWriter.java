@@ -22,11 +22,19 @@ final class ReportWriter {
 
   private ReportWriter() {}
 
-  static String report(CloseResult result) {
+  static String report(CloseResult result, String inputSha256, String buildVersion) {
     Valuation v = result.valuation();
     ObjectNode root = JSON.createObjectNode();
     root.put("book", result.book().name());
+    root.put("start", result.book().start().toString());
     root.put("end", result.book().end().toString());
+    root.put("input_sha256", inputSha256);
+    root.put("build_version", buildVersion);
+    // As supplied, not rounded: a clear report must show what it was cleared against.
+    root.put("max_weight", result.policy().maxWeight().toPlainString());
+    root.putObject("shocks")
+        .put("equity", result.policy().shocks().equity().toPlainString())
+        .put("usd", result.policy().shocks().usdInGbp().toPlainString());
     root.put("status", result.dataStatus().name());
     root.put("risk_status", result.riskStatus().name());
     // This format checks positions only. The contract forbids implying the valuation was checked too.

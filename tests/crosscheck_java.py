@@ -7,6 +7,7 @@ import copy, json, os, random, subprocess, sys, tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal as D
+from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -122,6 +123,12 @@ def compare(book, folder, name):
         assert got["status"] == "INVALID", name
         return "INVALID"
     assert got.pop("external_valuation") == "UNVERIFIED", name
+    assert got.pop("start") == book["start"], name
+    assert D(got.pop("max_weight")) == D(book["max_weight"]), name
+    shocks = {k: D(v) for k, v in got.pop("shocks").items()}
+    assert shocks == {"equity": D(book["equity_shock"]), "usd": D(book["usd_shock"])}, name
+    assert got.pop("input_sha256") == sha256((Path(folder) / f"{name}.json").read_bytes()).hexdigest(), name
+    assert got.pop("build_version"), name
     assert normal(got) == normal(want), f"{name}:\nJava   {got}\nPython {want}"
     return got["status"] + "/" + got["risk_status"]
 
@@ -132,12 +139,16 @@ def stricter():
         b = copy.deepcopy(EXAMPLE)
         edit(b)
         return b
+    empty = {"opening_units": "0", "reported_units": "0", "prices": ["1", "1"]}
     return {
         "scientific notation": changed(lambda b: b.update(opening_cash="1e4")),
         "thousands separator": changed(lambda b: b.update(opening_cash="10_000.00")),
         "field on the wrong event": changed(lambda b: b["events"][0].update(fee="1")),
         "unexpected field": changed(lambda b: b.update(override="approved")),
         "date not YYYY-MM-DD": changed(lambda b: b.update(start="20250102")),
+        "space after an id": changed(lambda b: b["assets"].append(dict(empty, id="US0378331005 ", symbol="X"))),
+        "unpaired surrogate in an id": changed(lambda b: b["assets"].append(dict(empty, id="\ud800", symbol="X"))),
+        "one symbol under two ids": changed(lambda b: b["assets"].append(dict(empty, id="OTHER", symbol="AAPL"))),
     }
 
 

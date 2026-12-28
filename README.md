@@ -26,7 +26,7 @@ python3 tests/crosscheck_java.py
 
 The first command after the export builds and runs the Java tests. The last one compares the built jar with `close.py` on 300 generated books using a fixed seed.
 
-The report goes to stdout. The input's SHA-256 and both dates go to stderr. To replay a run, keep the input file, check its digest with `shasum -a 256` and run the same jar again: the report is byte-identical.
+The report goes to stdout. It records both dates, the limit, the shocks, the input's SHA-256 and the build version. The digest also goes to stderr, including for rejected files. To replay a run, keep the input file and the jar, check that `shasum -a 256` of the file matches `input_sha256` and run it again: the report is byte-identical.
 
 Each outcome is one change to the example:
 
@@ -47,7 +47,7 @@ sed 's/"243.36"/"0"/' example/book.json > backend/target/demo/invalid.json
 |---|---|
 | 0 | Ready for review. Still check `risk_status`: a breach also exits 0 |
 | 1 | Blocked. The figures are provisional |
-| 2 | Invalid input. No figures |
+| 2 | Invalid input, including a file over 16 MiB. No figures |
 | 3 | Internal error or the report could not be written. No usable report |
 
 The JVM itself also exits 1 when it cannot start, for example if the jar is missing. Automation should require a JSON `status` as well as the exit code.
