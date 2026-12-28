@@ -1,0 +1,15 @@
+{
+  "book":"Training mandate",
+  "start":"2025-01-02","end":"2025-01-03",
+  "market_source":"Kurzy.cz AAPL daily closes and ECB reference rates, see Sources.md",
+  "ledger_source":"Illustrative transactions",
+  "control_source":"Illustrative independent position file",
+  "usd_per_eur":["1.0321","1.0299"],"gbp_per_eur":["0.83118","0.82993"],
+  "opening_cash":"10000.00","reported_cash":"8579.00",
+  "assets":[{"id":"US0378331005","symbol":"AAPL","opening_units":"100","reported_units":"110","prices":["243.85","243.36"]}],
+  "events":[
+    {"id":"flow-1","type":"FLOW","amount":"1000"},
+    {"id":"fill-1","type":"TRADE","asset":"US0378331005","units":"10","price":"242","fee":"1"}
+  ],
+  "max_weight":"0.75","equity_shock":"-0.20","usd_shock":"-0.05"
+}

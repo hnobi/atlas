@@ -1,0 +1,35 @@
+{
+  "book": "Training mandate",
+  "end": "2025-01-03",
+  "status": "READY_FOR_REVIEW",
+  "risk_status": "BREACH",
+  "exceptions": [
+    {
+      "kind": "WEIGHT",
+      "id": "US0378331005",
+      "limit_pct": "75.00",
+      "actual_pct": "75.73"
+    }
+  ],
+  "opening_gbp": "27691.24",
+  "closing_gbp": "28485.16",
+  "flow_gbp": "805.84",
+  "pnl_gbp": "-11.91",
+  "drivers_gbp": {
+    "market": "-39.49",
+    "execution": "10.96",
+    "income": "0.00",
+    "fees": "-0.81",
+    "currency": "17.42"
+  },
+  "residual_gbp": "0.00",
+  "holdings": {
+    "US0378331005": {
+      "units": "110",
+      "weight_pct": "75.73",
+      "local_drivers_gbp": "-29.33"
+    }
+  },
+  "stressed_gbp": "22962.24",
+  "scenario_change_gbp": "-5522.92"
+}

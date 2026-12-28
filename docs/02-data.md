@@ -1,0 +1,57 @@
+## 8. Input contracts and independent verification
+
+### Source boundaries
+
+Accept UTF-8 CSV with a header and RFC 4180 quoting. A batch belongs to one organisation, book, role and effective session. Dates use YYYY-MM-DD. Event times include a UTC offset. Require signed decimal strings using a point, up to 18 integral digits and 12 decimal places. Reject scientific notation, thousands separators, NaN, duplicate headers, unexpected columns and silent rounding. A mapping version translates source-specific fields into these columns.
+
+| File role | Canonical columns |
+|---|---|
+| Instruments | instrument_id, symbol, venue, currency, price_unit, valid_from, valid_to |
+| Positions, opening or control | as_of, instrument_id, units |
+| Cash, opening or control | as_of, currency, amount, basis |
+| Activity | event_id, occurred_at, sequence, type, instrument_id, units, price, fee, amount |
+| Prices | instrument_id, session_date, observed_at, available_at, currency, raw_close, source_id |
+| FX | session_date, observed_at, available_at, base_ccy, quote_ccy, rate, source_id |
+| External valuation | session_date, book_value_gbp, net_flow_gbp, pnl_gbp, policy_id, source_id |
+| Actions | session_date, instrument_id, action_type, source_id |
+
+Each batch manifest includes file role, producing system, export identifier, timestamp, content checksum, row count, mapping version and coverage statement. A declared complete, empty activity file differs from a missing file. Require an explicit action-coverage attestation even on days with no actions. A dividend notice alone cannot create cash. Match the cash event and avoid duplicate entitlement recognition.
+
+FLOW carries signed amount. INCOME carries a security and positive net amount. TRADE carries instrument, nonzero signed units, positive price and nonnegative fee. Other event fields stay empty. Positive units buy. Negative units sell. Reject unsupported types. Reject duplicate event IDs in one snapshot. Deduplicate identical batches at the request boundary. Corrected records require a new version and predecessor.
+
+Resolve instruments by stable ID on the effective date. Require both endpoint prices for the reference format. Present a full outer comparison of expected and reported instrument IDs. Preserve missing rows separately from stated zero holdings. Compare quantities and cash exactly at the declared source precision. A different basis or unexplained rounding policy requires investigation.
+
+### Daily operating cutoff
+
+Compute opening and ending dates from the book calendar, using the exchange’s named time zone. Store the calendar version, close instants and independent FX fixing policy. Select events in (opening close, ending close] with a stable tie-breaker. Keep execution and receipt times separate. A later export may describe a valid earlier event. Select only facts received by the run’s knowledge cutoff. An observation’s effective date and publication time both matter. Never look ahead to a future quote.
+
+The close can wait for a required file until the configured deadline. Then open a missing-input incident. A late arrival creates a new run. Do not display a stale complete badge. The prior verified closing book is the next opening balance. Any intervening gap or correction invalidates dependent drafts until recomputed. Preserve published reports.
+
+### Independent valuation comparison
+
+Select either a positions-only control profile or a full verification profile at onboarding. Profiles are versioned. In positions-only mode label external valuation and P&L checks UNVERIFIED. Never represent those as passing. In full mode require both external figures and compatible timing, flow, fee, income and rounding policies. A missing required reference or incompatible policy blocks publication under that profile.
+
+Compare Atlas minus external using both values at agreed reporting precision. An absolute difference above £0.01 on either figure opens a blocking exception in the example policy. For the worked close, an external value of £28,480.16 produces a +£5.00 difference even though quantities agree. Investigate source timing, mark and FX differences before changing anything. An internal bridge with zero residual cannot detect a wrong price used throughout.
+
+A second valuation source can supply both alternate marks and FX. On matched quantities, decompose Atlas minus control into price differences at Atlas FX plus control USD value times the FX difference. Compare the sum with the external gap. If only a total was supplied, show the difference and mark attribution as unavailable.
+
+### Reproducible input fixture
+
+The local JSON fixture represents a normalised, prevalidated two-date input. Its ordered event array determines order and its two price and rate entries correspond to start and end. The example uses the positions-only profile. Data freshness, calendars, coverage, independent origin and user identity are outside the Python calculator. The ingestion service must enforce them.
+
+### Numerical test cases
+
+| Case | Expected outcome |
+|---|---|
+| Buy 0.5 at USD 80 and pay 0.25 | Cash falls 40.25, units rise 0.5 |
+| Sell 1 at USD 120 when closing price is 110 | Execution effect +10 USD before fee |
+| Withdraw USD 50, otherwise flat market and currency | Value falls by 50 USD, economic P&L zero |
+| Equity 75 and cash 25, policy 75% | Clear. Compare before formatting |
+| Equity 75.001 and cash 24.999 | Breach despite 75.00% rounded display |
+| Close entire position | Zero remaining exposure, execution effect retained |
+| Change reported AAPL from 110 to 109 | +1 share difference, blocked and provisional |
+| USD cash only, USD loses 5% in GBP | Stress loses 5%, no equity effect |
+| Duplicate fill, oversell or zero price | Invalid. No publishable result |
+| Correction recorded after original run | Original replay identical, revised run linked |
+
+Use exact decimal addition and multiplication. Use 42 significant digits with HALF_EVEN for division in the reference path and round money to two decimals for display. Avoid comparing pre-rounded amounts to policy thresholds. For display, a separate rounding row may bridge the visible pennies. Never absorb unexplained P&L into fees.
