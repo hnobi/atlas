@@ -1,0 +1,105 @@
+package atlas.cli;
+
+import static atlas.domain.Decimals.display;
+
+import atlas.domain.Attribution;
+import atlas.domain.CloseResult;
+import atlas.domain.Concentration;
+import atlas.domain.Finding;
+import atlas.domain.HoldingValue;
+import atlas.domain.Valuation;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.util.DefaultIndenter;
+import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.math.BigDecimal;
+
+/** Renders results as JSON. The only place where figures are rounded. */
+final class ReportWriter {
+  private static final ObjectMapper JSON = new ObjectMapper();
+
+  private ReportWriter() {}
+
+  static String report(CloseResult result) {
+    Valuation v = result.valuation();
+    ObjectNode root = JSON.createObjectNode();
+    root.put("book", result.book().name());
+    root.put("end", result.book().end().toString());
+    root.put("status", result.dataStatus().name());
+    root.put("risk_status", result.riskStatus().name());
+    // This format checks positions only. The contract forbids implying the valuation was checked too.
+    root.put("external_valuation", "UNVERIFIED");
+    ArrayNode exceptions = root.putArray("exceptions");
+    result.findings().forEach(f -> write(exceptions.addObject(), f));
+    root.put("opening_gbp", display(v.openingGbp()));
+    root.put("closing_gbp", display(v.closingGbp()));
+    root.put("flow_gbp", display(v.flowGbp()));
+    Attribution a = v.attribution();
+    root.put("pnl_gbp", display(a.economicPnl()));
+    root.putObject("drivers_gbp")
+        .put("market", display(a.market()))
+        .put("execution", display(a.execution()))
+        .put("income", display(a.income()))
+        .put("fees", display(a.fees()))
+        .put("currency", display(a.currency()));
+    root.put("residual_gbp", display(a.residual().abs()));
+    ObjectNode holdings = root.putObject("holdings");
+    for (HoldingValue h : v.holdings()) {
+      holdings.putObject(h.instrumentId())
+          .put("units", h.units().toPlainString())
+          .put("weight_pct", percent(Concentration.weight(h, v)))
+          .put("local_drivers_gbp", display(h.localPnlUsd().multiply(v.closingFx())));
+    }
+    root.put("stressed_gbp", display(result.stressedGbp()));
+    root.put("scenario_change_gbp", display(result.scenarioChangeGbp()));
+    return render(root);
+  }
+
+  static String invalid(String reason) {
+    return render(JSON.createObjectNode()
+        .put("status", "INVALID")
+        .put("risk_status", "UNAVAILABLE")
+        .put("reason", reason));
+  }
+
+  private static void write(ObjectNode node, Finding finding) {
+    switch (finding) {
+      case Finding.Cash c -> node.put("kind", "CASH")
+          .put("expected", c.expected().toPlainString())
+          .put("reported", c.reported().toPlainString());
+      case Finding.Units u -> node.put("kind", "UNITS")
+          .put("id", u.instrumentId())
+          .put("expected", plainOrNull(u.expected()))
+          .put("reported", plainOrNull(u.reported()));
+      case Finding.Residual r -> node.put("kind", "RESIDUAL")
+          .put("amount_gbp", r.amountGbp().toPlainString());
+      case Finding.Weight w -> node.put("kind", "WEIGHT")
+          .put("id", w.instrumentId())
+          .put("limit_pct", percent(w.limit()))
+          .put("actual_pct", percent(w.actual()));
+    }
+  }
+
+  private static String percent(BigDecimal fraction) {
+    return display(fraction.movePointRight(2));
+  }
+
+  private static String plainOrNull(BigDecimal value) {
+    return value == null ? null : value.toPlainString();
+  }
+
+  private static String render(ObjectNode root) {
+    // A fixed newline keeps the bytes identical on every operating system.
+    DefaultIndenter indent = new DefaultIndenter("  ", "\n");
+    DefaultPrettyPrinter printer = new DefaultPrettyPrinter();
+    printer.indentObjectsWith(indent);
+    printer.indentArraysWith(indent);
+    try {
+      return JSON.writer(printer).writeValueAsString(root) + "\n";
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Could not render the report", e);
+    }
+  }
+}

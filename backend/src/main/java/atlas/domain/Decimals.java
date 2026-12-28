@@ -1,0 +1,21 @@
+package atlas.domain;
+
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+
+/** The decimal policy: add, subtract and multiply exactly, divide to 42 digits, round only to display. */
+public final class Decimals {
+  private static final MathContext DIVISION = new MathContext(42, RoundingMode.HALF_EVEN);
+
+  private Decimals() {}
+
+  static BigDecimal divide(BigDecimal numerator, BigDecimal denominator) {
+    return numerator.divide(denominator, DIVISION);
+  }
+
+  /** Two decimal places, HALF_EVEN. Never compare the result with a limit or tolerance. */
+  public static String display(BigDecimal value) {
+    return value.setScale(2, RoundingMode.HALF_EVEN).toPlainString();
+  }
+}

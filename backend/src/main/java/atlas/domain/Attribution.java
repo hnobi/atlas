@@ -1,0 +1,16 @@
+package atlas.domain;
+
+import java.math.BigDecimal;
+
+public record Attribution(
+    BigDecimal economicPnl,
+    BigDecimal market,
+    BigDecimal execution,
+    BigDecimal income,
+    BigDecimal fees,
+    BigDecimal currency) {
+
+  public BigDecimal residual() {
+    return economicPnl.subtract(market).subtract(execution).subtract(income).subtract(fees).subtract(currency);
+  }
+}

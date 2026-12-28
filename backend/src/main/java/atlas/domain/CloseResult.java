@@ -1,0 +1,26 @@
+package atlas.domain;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+/** The complete result of one run. Both statuses are derived from the findings, so they cannot disagree. */
+public record CloseResult(Book book, Valuation valuation, List<Finding> findings, BigDecimal stressedGbp) {
+  public CloseResult {
+    findings = List.copyOf(findings);
+  }
+
+  public DataStatus dataStatus() {
+    return findings.stream().anyMatch(Finding::blocks) ? DataStatus.BLOCKED : DataStatus.READY_FOR_REVIEW;
+  }
+
+  public RiskStatus riskStatus() {
+    if (dataStatus() == DataStatus.BLOCKED) {
+      return RiskStatus.PROVISIONAL;
+    }
+    return findings.isEmpty() ? RiskStatus.CLEAR : RiskStatus.BREACH;
+  }
+
+  public BigDecimal scenarioChangeGbp() {
+    return stressedGbp.subtract(valuation.closingGbp());
+  }
+}

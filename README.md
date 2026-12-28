@@ -13,6 +13,45 @@ python3 -m unittest discover -s tests -v
 
 Change reported_units to "109" in a copy for a one-share discrepancy. Exit 0 means ready for review, 1 is blocked and 2 is invalid. The calculator trusts prevalidated JSON and does not check source authenticity, time alignment, independent origin or approvals.
 
+## Java calculator (stage A)
+
+Requires a JDK 21. The Maven Wrapper downloads a checksum-pinned Maven on first use. Run everything from this folder. `java_home` is macOS only; elsewhere set `JAVA_HOME` to a JDK 21 yourself.
+
+```sh
+export JAVA_HOME=$(/usr/libexec/java_home -v 21)
+(cd backend && ./mvnw clean package)
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar example/book.json; echo "exit $?"
+python3 tests/crosscheck_java.py
+```
+
+The first command after the export builds and runs the Java tests. The last one compares the built jar with `close.py` on 300 generated books using a fixed seed.
+
+The report goes to stdout. The input's SHA-256 and both dates go to stderr. To replay a run, keep the input file, check its digest with `shasum -a 256` and run the same jar again: the report is byte-identical.
+
+Each outcome is one change to the example:
+
+```sh
+mkdir -p backend/target/demo
+# Clear, exit 0: raise the limit above 75.73%
+sed 's/"max_weight":"0.75"/"max_weight":"0.80"/' example/book.json > backend/target/demo/clear.json
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar backend/target/demo/clear.json; echo "exit $?"
+# Blocked, exit 1: the statement is one share short, and the breach stays listed
+sed 's/"reported_units":"110"/"reported_units":"109"/' example/book.json > backend/target/demo/blocked.json
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar backend/target/demo/blocked.json; echo "exit $?"
+# Invalid, exit 2: a zero closing price
+sed 's/"243.36"/"0"/' example/book.json > backend/target/demo/invalid.json
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar backend/target/demo/invalid.json; echo "exit $?"
+```
+
+| Exit | Meaning |
+|---|---|
+| 0 | Ready for review. Still check `risk_status`: a breach also exits 0 |
+| 1 | Blocked. The figures are provisional |
+| 2 | Invalid input. No figures |
+| 3 | Internal error or the report could not be written. No usable report |
+
+The JVM itself also exits 1 when it cannot start, for example if the jar is missing. Automation should require a JSON `status` as well as the exit code.
+
 ## Claude Code
 
 Open Claude Code in the extracted atlas folder and paste the first instruction.
