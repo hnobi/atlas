@@ -1,4 +1,4 @@
-package atlas.cli;
+package atlas.report;
 
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
@@ -15,17 +15,17 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Renders a validation result. Row contents may be private, so they appear only if a preview is asked for. */
-final class ValidationWriter {
+public final class ValidationWriter {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final int PREVIEW_ROWS = 20;
 
   private ValidationWriter() {}
 
-  static String report(ValidationResult result, String manifestSha256, String buildVersion, boolean preview) {
+  public static String report(ValidationResult result, String manifestSha256, String buildVersion, boolean preview) {
     return ReportWriter.render(validationReport(result, manifestSha256, buildVersion, preview));
   }
 
-  static ObjectNode validationReport(
+  public static ObjectNode validationReport(
       ValidationResult result, String manifestSha256, String buildVersion, boolean preview) {
     RunManifest m = result.manifest();
     ObjectNode root = JSON.createObjectNode();

@@ -1,4 +1,4 @@
-package atlas.cli;
+package atlas.report;
 
 import static atlas.domain.Decimals.display;
 
@@ -18,17 +18,17 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
 
 /** Renders results as JSON. The only place where figures are rounded. */
-final class ReportWriter {
+public final class ReportWriter {
   private static final ObjectMapper JSON = new ObjectMapper();
 
   private ReportWriter() {}
 
-  static String report(CloseResult result, String inputSha256, String buildVersion) {
+  public static String report(CloseResult result, String inputSha256, String buildVersion) {
     return render(figures(result, inputSha256, buildVersion));
   }
 
   /** The same report, plus the pinned files it came from and any events left out of the window. */
-  static ObjectNode batchReport(CloseResult result, String inputSha256, String buildVersion, ValidationResult set) {
+  public static ObjectNode batchReport(CloseResult result, String inputSha256, String buildVersion, ValidationResult set) {
     ObjectNode root = figures(result, inputSha256, buildVersion);
     ObjectNode inputs = root.putObject("inputs");
     inputs.put("opening_book", result.openingStatus().name());
@@ -78,11 +78,11 @@ final class ReportWriter {
     return root;
   }
 
-  static String invalid(String reason) {
+  public static String invalid(String reason) {
     return render(invalidReport(reason));
   }
 
-  static ObjectNode invalidReport(String reason) {
+  public static ObjectNode invalidReport(String reason) {
     return JSON.createObjectNode()
         .put("status", "INVALID")
         .put("risk_status", "UNAVAILABLE")
@@ -129,7 +129,7 @@ final class ReportWriter {
     return value == null ? null : value.toPlainString();
   }
 
-  static String render(ObjectNode root) {
+  public static String render(ObjectNode root) {
     // A fixed newline keeps the bytes identical on every operating system.
     DefaultIndenter indent = new DefaultIndenter("  ", "\n");
     DefaultPrettyPrinter printer = new DefaultPrettyPrinter();

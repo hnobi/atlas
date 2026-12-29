@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: B2, partly built.** The policy file, close from CSV files, external valuation comparison and opening book check work on fabricated data. The source mapping and the five-session replay are blocked until there is an authorised export, so B2 and the real-data gate stay open. Stage A is reviewed and merged. B1 is merged, with no separate review recorded. There is no API, React app or pilot yet.
+**Current stage: C1, complete and awaiting review.** Corrected runs are stored in PostgreSQL without changing earlier ones. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1 and B2 are merged, with no separate review recorded. There is no API, React app or pilot yet.
 
 Evidence below was observed on 2026-12-28 and 2026-12-29 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -13,6 +13,8 @@ Evidence below was observed on 2026-12-28 and 2026-12-29 with JDK 21.0.4 and Pyt
 | B1 | `ValidateTest` 48, `CsvReaderTest` 3 and `TradingCalendarTest` 3 passed. Mixed cash basis and an unsupported split are refused at their exact rows. Row counts were checked against Python's `csv` module on the example set | Review |
 | B2, partial | `CloseBatchesTest` 10 and `ReplayTest` 10 passed, 142 Java tests in total. `example/batches` gives the figures in `example/report.json`. The contract's £5.00 valuation gap blocks although units and cash agree. `tests/crosscheck_java.py`: 259 of 259 generated CSV sets match Python with rows shuffled (78 clear, 27 breach, 56 blocked, 98 invalid). The other 41 books pay one instrument two dividends, which a batch set refuses. 40 of 40 generated chains of five linked sessions, across a weekend and a holiday, match Python on every session | Obtain an authorised export |
 | B2 test strength | Ten deliberate faults each made the suite fail: sequence ignored, window ignored, opening and closing prices swapped, valuation gap not blocking, policy date ignored, unverified previous close accepted, session gap ignored, dropped holding ignored, revised opening price ignored, earlier breaks not carried forward. One-off, not saved | |
+| C1 | `StoredRunsIT` 14 passed on PostgreSQL 17 in Docker, plus the 142 other Java tests. After a corrected price, the old report is byte-identical and recalculates to the same bytes, and the next session is flagged and can be rerun. Stored reports equal those of `replay`. The packaged jar was also run by hand against a separate database | Review |
+| C1 test strength | Five deliberate faults each made the suite fail: lost lease can still write, stored runs editable, previous session not awaited, previous run left out of the run's identity, superseded opening not flagged. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
 
@@ -75,7 +77,27 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | After a failure | A blocked or invalid session blocks every later one. A risk breach alone does not |
 | No control row | Never means zero. A position sold in full blocks unless the statement lists it with 0 units |
 
+## C1 design decisions
+
+| Topic | Decision |
+|---|---|
+| Spring | Not added yet. C1 needs only JDBC and Flyway. It arrives with HTTP in C2 |
+| Run identity | Every input, the build version and the run it opens from. JSON layout and batch order do not matter |
+| Input bytes | Stored in PostgreSQL, once per organisation, with the digest checked by the database. Reconsider object storage if volume requires it |
+| Opening book | Fixed to a specific earlier run when submitted, so a later correction cannot alter what a run was based on |
+| Refused files | Not stored. A set that passes the file checks but fails in replay, such as an oversell, is stored as INVALID |
+| Books | Must be registered first, so a typing error in a manifest cannot create one |
+| Retries | Three attempts, with a five-minute lease and a longer wait after each unexpected failure |
+
 ## Remaining gaps
+
+C1:
+
+- Leases and fencing tokens are in place, but real worker kills and concurrent submissions are only tested in C2.
+- There are no users or roles. Anyone with the database password can submit and read everything, and submissions do not record who made them. This comes with C2.
+- The triggers stop ordinary changes. The table owner can still remove them, so a hosted setup needs a separate application role.
+- Going back to an earlier version of a file returns the old, superseded run instead of making it current again.
+- Not created yet: tables for exceptions, investigation, reviews and publications, which later tickets need.
 
 B1 and B2:
 
@@ -83,10 +105,9 @@ B1 and B2:
 - Only the canonical columns are read. The first source mapping needs a real export's column names and meanings.
 - Many statements leave out positions that were sold in full. If the real one does, the last choice above would block every such day.
 - A valuation gap is not split into price and FX differences. That needs the external party's own marks.
-- The opening book is checked only within one `replay`. A single `close` cannot see earlier sessions until runs are stored in stage C.
+- A single `close` cannot check its opening book. `replay` and stored runs do.
 - The five-session replay has only been run on generated books. The gate needs five real consecutive sessions.
 - Different producing-system names do not prove independence, and the calendar is only as good as its source.
-- Files are checked, not stored. Corrected versions and their predecessors arrive with stage C.
 
 The JSON calculator from stage A:
 

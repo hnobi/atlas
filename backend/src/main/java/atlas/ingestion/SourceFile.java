@@ -19,12 +19,16 @@ public record SourceFile(byte[] content, String sha256) {
   /** Far above any expected file, and small enough to parse in a default heap. */
   public static final int MAX_BYTES = 16 * 1024 * 1024;
 
+  public static SourceFile of(byte[] content) {
+    return new SourceFile(content, digest(content));
+  }
+
   public static SourceFile read(Path path) {
     try (InputStream in = Files.newInputStream(path)) {
       // Limit the read itself: a size checked beforehand can change, and a pipe has none.
       byte[] content = in.readNBytes(MAX_BYTES + 1);
       require(content.length <= MAX_BYTES, "Input file is larger than " + MAX_BYTES + " bytes");
-      return new SourceFile(content, digest(content));
+      return of(content);
     } catch (IOException e) {
       throw new InvalidInputException("Cannot read input file: " + path);
     }

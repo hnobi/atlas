@@ -7,9 +7,6 @@ import atlas.domain.TradingCalendar;
 import atlas.ingestion.ExcludedEvent.Reason;
 import atlas.ingestion.Problem.Code;
 import java.math.BigDecimal;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -50,7 +47,7 @@ public final class BatchValidator {
   private final RunManifest manifest;
   private final TradingCalendar calendar;
   private final Mandate mandate;
-  private final Path folder;
+  private final InputFiles files;
   private final Instant openingClose;
   private final Instant closingClose;
 
@@ -65,11 +62,11 @@ public final class BatchValidator {
   private final List<Entitlement> receipts = new ArrayList<>();
   private final List<Entitlement> unsupportedActions = new ArrayList<>();
 
-  private BatchValidator(RunManifest manifest, TradingCalendar calendar, Mandate mandate, Path folder) {
+  private BatchValidator(RunManifest manifest, TradingCalendar calendar, Mandate mandate, InputFiles files) {
     this.manifest = manifest;
     this.calendar = calendar;
     this.mandate = mandate;
-    this.folder = folder;
+    this.files = files;
     require(calendar.areConsecutive(manifest.openingSession(), manifest.closingSession()),
         "Opening and closing dates are not consecutive sessions of the supplied calendar");
     this.openingClose = calendar.closeOf(manifest.openingSession());
@@ -82,24 +79,23 @@ public final class BatchValidator {
         "Policy was recorded after the knowledge cutoff");
   }
 
-  /** Reads the named files from the manifest's own folder and nowhere else. */
-  public static ValidationResult validate(SourceFile manifestFile, Path folder) {
+  public static ValidationResult validate(SourceFile manifestFile, InputFiles files) {
     RunManifest manifest = RunManifest.read(manifestFile.content());
-    SourceFile calendar = open(folder, manifest.calendarFile());
+    SourceFile calendar = files.open(manifest.calendarFile());
     require(calendar.sha256().equals(manifest.calendarSha256()), "Calendar does not match its checksum");
-    SourceFile policy = open(folder, manifest.policyFile());
+    SourceFile policy = files.open(manifest.policyFile());
     require(policy.sha256().equals(manifest.policySha256()), "Policy does not match its checksum");
     return new BatchValidator(
-        manifest, CalendarReader.read(calendar.content()), Mandate.read(policy.content()), folder).run();
+        manifest, CalendarReader.read(calendar.content()), Mandate.read(policy.content()), files).run();
   }
 
   private ValidationResult run() {
     List<BatchResult> results = new ArrayList<>();
     Set<String> supplied = new HashSet<>();
-    Set<String> files = new HashSet<>();
+    Set<String> names = new HashSet<>();
     for (BatchManifest batch : manifest.batches()) {
       boolean first = supplied.add(key(batch.role(), batch.session()));
-      if (!files.add(batch.file()) || !first) {
+      if (!names.add(batch.file()) || !first) {
         report(Code.DUPLICATE_BATCH, batch.file(), "File, or role and session, is listed more than once");
         results.add(new BatchResult(batch, null));
         continue;
@@ -169,7 +165,7 @@ public final class BatchValidator {
     String name = batch.file();
     List<CsvRecord> records;
     try {
-      SourceFile file = open(folder, name);
+      SourceFile file = files.open(name);
       if (!file.sha256().equals(batch.sha256())) {
         report(Code.CHECKSUM_MISMATCH, name, "File content is not what the manifest attests");
         return null;
@@ -204,14 +200,6 @@ public final class BatchValidator {
           "Manifest declares " + batch.rowCount() + " rows, file has " + rows.size());
     }
     return rows;
-  }
-
-  private static SourceFile open(Path folder, String name) {
-    // The manifest is untrusted, so it may not point outside its folder, directly or through a link.
-    require(name.matches("[A-Za-z0-9][A-Za-z0-9._-]*"), "File must be a plain name in the manifest's folder");
-    Path path = folder.resolve(name);
-    require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS), "File is missing or is not a regular file");
-    return SourceFile.read(path);
   }
 
   // --- One row ---

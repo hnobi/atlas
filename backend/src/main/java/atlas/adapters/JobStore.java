@@ -1,0 +1,115 @@
+package atlas.adapters;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * The job queue. A claim is a lease with a fencing token: once the lease expires another worker may take the
+ * job with a higher token, and the first worker's result is then refused.
+ */
+public final class JobStore {
+  public static final int MAX_ATTEMPTS = 3;
+
+  public record Claim(UUID runId, long token) {}
+
+  public interface Write {
+    void to(Connection connection) throws SQLException;
+  }
+
+  private final Database database;
+  private final Duration lease;
+
+  public JobStore(Database database, Duration lease) {
+    this.database = database;
+    this.lease = lease;
+  }
+
+  /** Takes the oldest ready job. A run whose previous session is still pending is not ready. */
+  public Optional<Claim> claim(String worker) {
+    return database.inTransaction(c -> {
+      try (PreparedStatement s = c.prepareStatement("""
+          update job set state = 'FAILED', lease_until = null, last_error = 'Lease expired on the last attempt'
+          where state = 'RUNNING' and lease_until < now() and attempts >= ?""")) {
+        s.setInt(1, MAX_ATTEMPTS);
+        s.executeUpdate();
+      }
+      try (PreparedStatement s = c.prepareStatement("""
+          update job set state = 'RUNNING', attempts = attempts + 1, fencing_token = fencing_token + 1,
+            worker = ?, lease_until = now() + ? * interval '1 millisecond'
+          where run_id = (
+            select j.run_id from job j
+            join run r on r.id = j.run_id
+            left join job p on p.run_id = r.previous_run_id
+            where (j.state = 'QUEUED' and j.available_at <= now()
+                or j.state = 'RUNNING' and j.lease_until < now())
+              and (p.run_id is null or p.state in ('SUCCEEDED', 'FAILED'))
+            order by j.queue_position
+            limit 1
+            for update of j skip locked)
+          returning run_id, fencing_token""")) {
+        s.setString(1, worker);
+        s.setLong(2, lease.toMillis());
+        try (ResultSet r = s.executeQuery()) {
+          return r.next()
+              ? Optional.of(new Claim(r.getObject("run_id", UUID.class), r.getLong("fencing_token")))
+              : Optional.empty();
+        }
+      }
+    });
+  }
+
+  /** Stores the result and finishes the job together. Returns false, storing nothing, if the claim was lost. */
+  public boolean complete(Claim claim, Write result) {
+    return database.inTransaction(c -> {
+      // Finishing first locks the job row, so the token cannot change before the result is committed.
+      if (!release(c, claim, "SUCCEEDED", null)) {
+        return false;
+      }
+      result.to(c);
+      return true;
+    });
+  }
+
+  /** Records an unexpected failure and retries later, with a longer wait each time, up to the limit. */
+  public void fail(Claim claim, String error) {
+    database.inTransaction(c -> {
+      int attempts = attempts(c, claim);
+      if (release(c, claim, attempts < MAX_ATTEMPTS ? "QUEUED" : "FAILED", error)) {
+        try (PreparedStatement s = c.prepareStatement(
+            "update job set available_at = now() + ? * interval '30 seconds' where run_id = ?")) {
+          s.setInt(1, attempts);
+          s.setObject(2, claim.runId());
+          s.executeUpdate();
+        }
+      }
+      return null;
+    });
+  }
+
+  private static int attempts(Connection c, Claim claim) throws SQLException {
+    try (PreparedStatement s = c.prepareStatement("select attempts from job where run_id = ? for update")) {
+      s.setObject(1, claim.runId());
+      try (ResultSet r = s.executeQuery()) {
+        r.next();
+        return r.getInt(1);
+      }
+    }
+  }
+
+  private static boolean release(Connection c, Claim claim, String state, String error) throws SQLException {
+    try (PreparedStatement s = c.prepareStatement("""
+        update job set state = ?, last_error = ?, lease_until = null
+        where run_id = ? and fencing_token = ? and state = 'RUNNING'""")) {
+      s.setString(1, state);
+      s.setString(2, error);
+      s.setObject(3, claim.runId());
+      s.setLong(4, claim.token());
+      return s.executeUpdate() == 1;
+    }
+  }
+}

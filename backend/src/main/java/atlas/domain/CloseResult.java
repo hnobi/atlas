@@ -1,7 +1,9 @@
 package atlas.domain;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 /** The complete result of one run. The statuses are derived from the findings, so they cannot disagree. */
@@ -42,6 +44,13 @@ public record CloseResult(
       return CheckStatus.UNVERIFIED;
     }
     return findings.stream().anyMatch(isBreak) ? CheckStatus.BREAK : CheckStatus.VERIFIED;
+  }
+
+  public ClosingBook closingBook() {
+    Map<String, BigDecimal> prices = new HashMap<>();
+    book.instruments().forEach(i -> prices.put(i.id(), i.closingPrice()));
+    return new ClosingBook(book.end(), dataStatus() == DataStatus.READY_FOR_REVIEW, valuation.ledger().cash(),
+        valuation.ledger().units(), prices, book.closingFx());
   }
 
   public BigDecimal scenarioChangeGbp() {

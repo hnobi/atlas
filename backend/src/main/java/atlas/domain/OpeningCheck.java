@@ -18,11 +18,11 @@ public final class OpeningCheck {
    * Returns today's result with the outcome added. Pass null if the previous session produced no result.
    * An unverified previous close blocks today, so one bad session holds up every later one until it is fixed.
    */
-  public static CloseResult link(CloseResult today, CloseResult previous) {
+  public static CloseResult link(CloseResult today, ClosingBook previous) {
     List<Finding> findings = new ArrayList<>();
-    if (previous == null || previous.dataStatus() != DataStatus.READY_FOR_REVIEW) {
+    if (previous == null || !previous.verified()) {
       findings.add(new Finding.PreviousClose(Reason.NOT_VERIFIED));
-    } else if (!previous.book().end().equals(today.book().start())) {
+    } else if (!previous.session().equals(today.book().start())) {
       findings.add(new Finding.PreviousClose(Reason.SESSION_GAP));
     } else {
       compare(previous, today.book(), findings);
@@ -32,8 +32,7 @@ public final class OpeningCheck {
         today.stressedGbp());
   }
 
-  private static void compare(CloseResult previous, Book today, List<Finding> findings) {
-    Ledger closed = previous.valuation().ledger();
+  private static void compare(ClosingBook closed, Book today, List<Finding> findings) {
     addIfDifferent(findings, Item.CASH, null, closed.cash(), today.openingCash());
 
     Map<String, BigDecimal> openingUnits = new HashMap<>();
@@ -47,14 +46,12 @@ public final class OpeningCheck {
     }
 
     // Marks matter as much as units: revising one overnight moves value that neither report explains.
-    Map<String, BigDecimal> closingPrices = new HashMap<>();
-    previous.book().instruments().forEach(i -> closingPrices.put(i.id(), i.closingPrice()));
     for (Instrument i : today.instruments()) {
-      if (i.openingUnits().signum() > 0 && closingPrices.containsKey(i.id())) {
-        addIfDifferent(findings, Item.PRICE, i.id(), closingPrices.get(i.id()), i.openingPrice());
+      if (i.openingUnits().signum() > 0 && closed.prices().containsKey(i.id())) {
+        addIfDifferent(findings, Item.PRICE, i.id(), closed.prices().get(i.id()), i.openingPrice());
       }
     }
-    FxFix before = previous.book().closingFx();
+    FxFix before = closed.fx();
     FxFix now = today.openingFx();
     addIfDifferent(findings, Item.USD_PER_EUR, null, before.usdPerEur(), now.usdPerEur());
     addIfDifferent(findings, Item.GBP_PER_EUR, null, before.gbpPerEur(), now.gbpPerEur());

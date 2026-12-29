@@ -83,6 +83,34 @@ From `validate`, exit 0 means the files are well formed and complete, not that t
 
 In error lists, `row` counts data rows from 1 and `line` is the line in the file. Without `--preview`, cell values are not repeated, but missing-price errors name the instrument. Treat reports on real files as private.
 
+## Stored runs (ticket C1)
+
+Keeps every input and result in PostgreSQL, so a correction becomes a new run and the old one stays as it was. Build the jar as above. This starts a throwaway database that only this machine can reach, and removes it at the end. Use fabricated data only.
+
+```sh
+export ATLAS_DB_URL=jdbc:postgresql://127.0.0.1:55432/atlas ATLAS_DB_USER=atlas ATLAS_DB_PASSWORD=$(openssl rand -hex 16)
+docker run -d --rm --name atlas-db -e POSTGRES_USER=atlas -e POSTGRES_PASSWORD=$ATLAS_DB_PASSWORD -p 127.0.0.1:55432:5432 postgres:17-alpine
+sleep 5
+atlas() { "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar "$@"; }
+atlas migrate
+atlas register "Example organisation" "Training mandate"
+atlas submit example/batches/manifest.json            # prints the run_id
+atlas submit example/batches-next-day/manifest.json
+atlas work                                            # calculates every waiting run
+atlas history "Example organisation" "Training mandate"
+atlas show RUN_ID                                     # the stored report, byte for byte
+atlas recheck RUN_ID                                  # recalculates from stored inputs, exit 1 if different
+docker stop atlas-db
+```
+
+Submitting the same inputs again returns the same run. Submitting changed inputs for the same sessions creates the next revision. If an earlier session is corrected, later runs keep their reports but show `opening_superseded: true` in the history, and submitting them again opens them from the corrected close. Database triggers refuse to update or delete stored inputs and results.
+
+`show` uses the exit codes above. `work` exits 3 if a job failed unexpectedly. The database tests need Docker and run with `verify`, which `package` does not:
+
+```sh
+(cd backend && ./mvnw clean verify)
+```
+
 ## Claude Code
 
 Open Claude Code in the extracted atlas folder and paste the first instruction.

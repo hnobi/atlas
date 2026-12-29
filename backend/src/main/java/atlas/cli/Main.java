@@ -1,29 +1,36 @@
 package atlas.cli;
 
+import atlas.application.BatchSession;
+import atlas.application.Build;
+import atlas.application.Outcome;
+import atlas.application.Replay;
 import atlas.domain.Close;
 import atlas.domain.CloseResult;
 import atlas.domain.DataStatus;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.BatchValidator;
 import atlas.ingestion.CloseInput;
+import atlas.ingestion.InputFiles;
 import atlas.ingestion.JsonBookReader;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
-import java.io.FileOutputStream;
+import atlas.report.ReportWriter;
+import atlas.report.ValidationWriter;
 import java.io.FileDescriptor;
-import java.io.IOException;
-import java.io.InputStream;
+import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Properties;
+import java.util.Map;
+import java.util.function.Consumer;
 
 /** Calculates a book file or validates a batch set. Reports go to stdout, the input digest to stderr. */
 public final class Main {
   private static final String USAGE = "Usage: atlas <book.json>, atlas validate [--preview] <manifest.json>"
-      + ", atlas close <manifest.json> or atlas replay <manifest.json> <manifest.json>...";
+      + ", atlas close <manifest.json> or atlas replay <manifest.json> <manifest.json>.... "
+      + StoreCommands.USAGE;
 
   static final int READY = 0;
   static final int BLOCKED = 1;
@@ -45,9 +52,13 @@ public final class Main {
   }
 
   static int run(String[] args, PrintStream out, PrintStream err) {
+    return run(args, System.getenv(), out, err);
+  }
+
+  static int run(String[] args, Map<String, String> environment, PrintStream out, PrintStream err) {
     int exit;
     try {
-      exit = dispatch(args, out, err);
+      exit = dispatch(args, environment, out, err);
     } catch (InvalidInputException e) {
       out.print(ReportWriter.invalid(e.getMessage()));
       exit = INVALID;
@@ -63,69 +74,82 @@ public final class Main {
     return exit;
   }
 
-  private static int dispatch(String[] args, PrintStream out, PrintStream err) {
-    if (args.length > 0 && args[0].equals("validate")) {
-      return validate(args, out, err);
+  private static int dispatch(
+      String[] args, Map<String, String> environment, PrintStream out, PrintStream err) {
+    if (args.length > 0 && StoreCommands.NAMES.contains(args[0])) {
+      return new StoreCommands(environment, out)
+          .run(args[0], List.of(args).subList(1, args.length), logDigest(err));
     }
-    if (args.length > 0 && args[0].equals("close")) {
-      return closeBatches(args, out, err);
-    }
-    if (args.length > 0 && args[0].equals("replay")) {
-      return replay(args, out, err);
-    }
-    InvalidInputException.require(args.length == 1, USAGE);
-    return close(args[0], out, err);
+    List<String> rest = List.of(args).subList(Math.min(1, args.length), args.length);
+    return switch (args.length == 0 ? "" : args[0]) {
+      case "validate" -> validate(rest, out, err);
+      case "close" -> closeBatches(rest, out, err);
+      case "replay" -> replay(rest, out, err);
+      default -> {
+        require(args.length == 1);
+        yield close(args[0], out, err);
+      }
+    };
   }
 
   private static int close(String name, PrintStream out, PrintStream err) {
-    SourceFile file = open(name, err);
+    SourceFile file = SourceFile.read(path(name));
+    logDigest(err).accept(file.sha256());
     CloseInput input = JsonBookReader.read(file.content());
     CloseResult result = Close.run(input.book(), input.control(), input.policy(), input.external());
-    out.print(ReportWriter.report(result, file.sha256(), buildVersion()));
+    out.print(ReportWriter.report(result, file.sha256(), Build.version()));
     return result.dataStatus() == DataStatus.BLOCKED ? BLOCKED : READY;
   }
 
-  /** Calculates only an accepted set. Otherwise the output is the validation report, with no figures. */
-  private static int closeBatches(String[] args, PrintStream out, PrintStream err) {
-    InvalidInputException.require(args.length == 2, USAGE);
-    BatchSession session = BatchSession.run(args[1], err);
-    out.print(ReportWriter.render(session.report()));
-    return session.exitCode();
-  }
-
-  private static int replay(String[] args, PrintStream out, PrintStream err) {
-    InvalidInputException.require(args.length >= 3, USAGE);
-    return Replay.run(List.of(args).subList(1, args.length), out, err);
-  }
-
-  private static int validate(String[] args, PrintStream out, PrintStream err) {
-    boolean preview = args.length == 3 && args[1].equals("--preview");
-    InvalidInputException.require(args.length == 2 || preview, USAGE);
-    String name = args[args.length - 1];
-    SourceFile manifest = open(name, err);
-    ValidationResult result = BatchValidator.validate(manifest, Path.of(name).toAbsolutePath().getParent());
-    out.print(ValidationWriter.report(result, manifest.sha256(), buildVersion(), preview));
+  private static int validate(List<String> args, PrintStream out, PrintStream err) {
+    boolean preview = args.size() == 2 && args.getFirst().equals("--preview");
+    require(args.size() == 1 || preview);
+    Path path = path(args.getLast());
+    SourceFile manifest = SourceFile.read(path);
+    logDigest(err).accept(manifest.sha256());
+    ValidationResult result =
+        BatchValidator.validate(manifest, InputFiles.in(path.toAbsolutePath().getParent()));
+    out.print(ValidationWriter.report(result, manifest.sha256(), Build.version(), preview));
     return result.accepted() ? READY : INVALID;
   }
 
-  static SourceFile open(String name, PrintStream err) {
-    try {
-      SourceFile file = SourceFile.read(Path.of(name));
-      err.println("input sha256=" + file.sha256()); // Before parsing, so a rejected file can be identified too.
-      return file;
-    } catch (InvalidPathException e) {
-      throw new InvalidInputException("Cannot read input file: " + name);
-    }
+  /** Calculates only an accepted set. Otherwise the output is the validation report, with no figures. */
+  private static int closeBatches(List<String> args, PrintStream out, PrintStream err) {
+    require(args.size() == 1);
+    BatchSession session = BatchSession.run(path(args.getFirst()), logDigest(err));
+    out.print(ReportWriter.render(session.report()));
+    return exitCode(session.outcome());
   }
 
-  /** The Maven project version, written into this file by the build. */
-  static String buildVersion() {
-    try (InputStream in = Main.class.getResourceAsStream("/atlas/build.properties")) {
-      Properties build = new Properties();
-      build.load(in);
-      return build.getProperty("version");
-    } catch (IOException e) {
-      throw new IllegalStateException("Could not read the build version", e);
+  private static int replay(List<String> args, PrintStream out, PrintStream err) {
+    require(args.size() >= 2);
+    Replay.Result result = Replay.run(args.stream().map(Main::path).toList(), logDigest(err));
+    out.print(ReportWriter.render(result.report()));
+    return exitCode(result.outcome());
+  }
+
+  private static int exitCode(Outcome outcome) {
+    return switch (outcome) {
+      case READY -> READY;
+      case BLOCKED -> BLOCKED;
+      case INVALID -> INVALID;
+    };
+  }
+
+  /** Called before parsing, so a rejected file can be identified too. */
+  private static Consumer<String> logDigest(PrintStream err) {
+    return sha256 -> err.println("input sha256=" + sha256);
+  }
+
+  private static void require(boolean correctUsage) {
+    InvalidInputException.require(correctUsage, USAGE);
+  }
+
+  static Path path(String name) {
+    try {
+      return Path.of(name);
+    } catch (InvalidPathException e) {
+      throw new InvalidInputException("Cannot read input file: " + name);
     }
   }
 }
