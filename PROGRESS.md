@@ -1,8 +1,8 @@
 # Delivery log
 
-**Current stage: B1, complete and awaiting review.** Stage A is reviewed and merged into `main`. B2 to E have not started. There is no API, React app, source mapping or pilot yet.
+**Current stage: B2, partly built.** The policy file, close from CSV files and external valuation comparison work on fabricated data. The source mapping and the five-session replay are blocked until there is an authorised export, so B2 and the real-data gate stay open. Stage A is reviewed and merged. B1 is merged, with no separate review recorded. There is no API, React app or pilot yet.
 
-Evidence below was observed on 2026-12-28 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
+Evidence below was observed on 2026-12-28 and 2026-12-29 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
 | Ticket | Evidence | Next action |
 |---|---|---|
@@ -10,7 +10,9 @@ Evidence below was observed on 2026-12-28 with JDK 21.0.4 and Python 3.15.3 on m
 | A2 | `ValuationTest`, 10 passed. Worked close from the contract plus separate hand arithmetic | Review |
 | A3 | `CloseTest` 10 and `MainTest` 39 passed. Clear, breach, blocked and invalid cases, including a break and a breach together | Review |
 | Reference | `close.py` unchanged, its 8 tests pass. `tests/crosscheck_java.py`: 300 of 300 generated books agree (85 clear, 31 breach, 68 blocked, 116 invalid). Figures are compared on the 184 that are valid | Rerun after any calculation change |
-| B1 | `ValidateTest` 46, `CsvReaderTest` 3 and `TradingCalendarTest` 3 passed, 120 Java tests in total. Mixed cash basis and an unsupported split are refused at their exact rows. Row counts were checked against Python's `csv` module on the example set | Review |
+| B1 | `ValidateTest` 48, `CsvReaderTest` 3 and `TradingCalendarTest` 3 passed. Mixed cash basis and an unsupported split are refused at their exact rows. Row counts were checked against Python's `csv` module on the example set | Review |
+| B2, partial | `CloseBatchesTest` 10 passed, 132 Java tests in total. `example/batches` gives the figures in `example/report.json`. The contract's £5.00 valuation gap blocks although units and cash agree. `tests/crosscheck_java.py`: 259 of 259 generated CSV sets match Python with rows shuffled (78 clear, 27 breach, 56 blocked, 98 invalid). The other 41 books pay one instrument two dividends, which a batch set refuses | Obtain an authorised export |
+| B2 test strength | Five deliberate faults each made the suite fail: sequence ignored, window ignored, opening and closing prices swapped, valuation gap not blocking, policy date ignored. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
 
@@ -59,13 +61,26 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Unsupported actions | Block only if the instrument is in the book |
 | Independence | Refused if the control and the ledger name the same producing system |
 
+## B2 choices where the contract is silent
+
+| Topic | Choice |
+|---|---|
+| Policy | A JSON file pinned by checksum, with a version, source, effective date and recorded time. Refused if it is not yet effective or was recorded after the cutoff |
+| Tolerance | Fixed at £0.01 in the code, not in the policy file |
+| External figures | Net flow is compared as well as book value and P&L |
+| Unused valuation | Refused under `POSITIONS_ONLY`, because it would otherwise be ignored |
+| No opening row | Means zero units, because the opening file states complete coverage |
+| No control row | Never means zero. A position sold in full blocks unless the statement lists it with 0 units |
+
 ## Remaining gaps
 
-B1:
+B1 and B2:
 
-- All B1 evidence uses fabricated files. No real export has been seen, so this does not count towards the pilot.
-- Accepted files are not turned into a close yet. That needs a source for the mandate (limit and shocks), which has no file role.
-- Only the canonical columns are read. Source mappings and the external valuation comparison are B2.
+- All evidence uses fabricated files. No real export has been seen, so this does not count towards the pilot.
+- Only the canonical columns are read. The first source mapping needs a real export's column names and meanings.
+- Many statements leave out positions that were sold in full. If the real one does, the last choice above would block every such day.
+- A valuation gap is not split into price and FX differences. That needs the external party's own marks.
+- Nothing checks that the opening book equals the previous verified close. That matters for the five-session replay.
 - Different producing-system names do not prove independence, and the calendar is only as good as its source.
 - Files are checked, not stored. Corrected versions and their predecessors arrive with stage C.
 

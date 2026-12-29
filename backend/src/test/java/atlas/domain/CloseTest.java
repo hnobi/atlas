@@ -34,7 +34,7 @@ class CloseTest {
   }
 
   private static CloseResult close(Book book, Control control, Policy policy) {
-    return Close.run(book, control, policy);
+    return Close.run(book, control, policy, null);
   }
 
   private static void assertNumber(String expected, BigDecimal actual) {

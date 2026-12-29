@@ -41,13 +41,9 @@ public enum Role {
     return sessions != Sessions.OPENING;
   }
 
-  /** The positions-only profile has no external valuation. */
-  boolean required() {
-    return this != EXTERNAL_VALUATION;
-  }
-
+  /** Checks the ledger, so it may not come from the same system. */
   boolean isControl() {
-    return this == CONTROL_POSITIONS || this == CONTROL_CASH;
+    return this == CONTROL_POSITIONS || this == CONTROL_CASH || this == EXTERNAL_VALUATION;
   }
 
   boolean isLedger() {

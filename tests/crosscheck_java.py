@@ -1,11 +1,12 @@
-"""Compare the packaged Java CLI with the Python reference on generated books.
+"""Compare the packaged Java CLI with the Python reference on generated books, as JSON and as CSV batch sets.
 
 Run from the atlas folder after building the jar. The seed is fixed, so a failure repeats.
     python3 tests/crosscheck_java.py [cases]
 """
-import copy, json, os, random, subprocess, sys, tempfile
+import copy, csv, io, json, os, random, subprocess, sys, tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from hashlib import sha256
 from pathlib import Path
@@ -101,8 +102,79 @@ def python(book):
 def java(book, folder, name):
     path = Path(folder) / f"{name}.json"
     path.write_text(json.dumps(book), encoding="utf-8")
-    p = subprocess.run([JAVA, "-jar", str(JAR), str(path)], capture_output=True, text=True, encoding="utf-8")
+    return cli(path)
+
+
+def cli(*args):
+    # These flags only shorten start-up.
+    p = subprocess.run([JAVA, "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-jar", str(JAR), *map(str, args)],
+                       capture_output=True, text=True, encoding="utf-8")
     return p.returncode, json.loads(p.stdout)
+
+
+def csv_text(header, rows):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(header.split(","))
+    writer.writerows(rows)
+    return out.getvalue()
+
+
+def write_batches(b, folder, rng):
+    """The same book as a CSV batch set. Row order is shuffled wherever it should not matter."""
+    folder.mkdir()
+    start, end = b["start"], b["end"]
+    ids = [a["id"] for a in b["assets"]]
+    shuffled = lambda rows: rng.sample(rows, len(rows))
+    # Pairs of events share an instant, so only the sequence orders them. Offsets vary for the same reason.
+    events = []
+    for n, e in enumerate(b["events"]):
+        at = datetime(2025, 1, 3, 15, n // 2, tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=rng.randint(-9, 9))))
+        events.append([e["id"], at.isoformat(), n, e["type"], e.get("asset", ""), e.get("units", ""),
+                       e.get("price", ""), e.get("fee", ""), e.get("amount", "")])
+    price = lambda day, n: [[a["id"], day, f"{day}T21:00:00Z", f"{day}T22:00:00Z", "USD", a["prices"][n], "px"]
+                            for a in b["assets"]]
+    fx = lambda day, n: [[day, f"{day}T13:15:00Z", f"{day}T15:00:00Z", "EUR", quote, b[key][n], "fx"]
+                         for quote, key in (("USD", "usd_per_eur"), ("GBP", "gbp_per_eur"))]
+    dividends = [[end, e["asset"], "CASH_DIVIDEND", "ca"] for e in b["events"] if e["type"] == "INCOME"]
+    positions, cash = "as_of,instrument_id,units", "as_of,currency,amount,basis"
+    prices = "instrument_id,session_date,observed_at,available_at,currency,raw_close,source_id"
+    rates = "session_date,observed_at,available_at,base_ccy,quote_ccy,rate,source_id"
+    batches = [
+        ("INSTRUMENTS", end, "ref", "instrument_id,symbol,venue,currency,price_unit,valid_from,valid_to",
+         [[i, i, "XNAS", "USD", "USD", "2020-01-01", ""] for i in shuffled(ids)]),
+        ("OPENING_POSITIONS", start, "ledger", positions, [[start, a["id"], a["opening_units"]] for a in b["assets"]]),
+        ("OPENING_CASH", start, "ledger", cash, [[start, "USD", b["opening_cash"], "TRADE_DATE"]]),
+        ("ACTIVITY", end, "ledger", "event_id,occurred_at,sequence,type,instrument_id,units,price,fee,amount",
+         shuffled(events)),
+        ("CONTROL_POSITIONS", end, "custodian", positions,
+         shuffled([[end, a["id"], a["reported_units"]] for a in b["assets"]])),
+        ("CONTROL_CASH", end, "custodian", cash, [[end, "USD", b["reported_cash"], "TRADE_DATE"]]),
+        ("PRICES", start, "market", prices, shuffled(price(start, 0))),
+        ("PRICES", end, "market", prices, shuffled(price(end, 1))),
+        ("FX", start, "market", rates, shuffled(fx(start, 0))),
+        ("FX", end, "market", rates, shuffled(fx(end, 1))),
+        ("ACTIONS", end, "notices", "session_date,instrument_id,action_type,source_id", dividends),
+    ]
+
+    def pin(name, text):
+        (folder / name).write_bytes(text.encode())
+        return dict(file=name, sha256=sha256(text.encode()).hexdigest())
+
+    owner = dict(organisation="Generated", book=b["book"])
+    calendar = pin("calendar.json", (ROOT / "example/batches/calendar.json").read_text(encoding="utf-8"))
+    policy = pin("policy.json", json.dumps(dict(
+        owner, policy_id="p", version="1", source="generated", effective_from="2025-01-01",
+        recorded_at="2025-01-01T00:00:00Z", profile="POSITIONS_ONLY", max_weight=b["max_weight"],
+        equity_shock=b["equity_shock"], usd_shock=b["usd_shock"])))
+    listed = [dict(owner, **pin(f"b{n}.csv", csv_text(header, rows)), role=role, session=day, producing_system=system,
+                   export_id=str(n), exported_at="2025-01-04T01:00:00Z", received_at="2025-01-04T02:00:00Z",
+                   row_count=len(rows), mapping_version="canonical-1", coverage="COMPLETE")
+              for n, (role, day, system, header, rows) in enumerate(batches)]
+    manifest = folder / "manifest.json"
+    manifest.write_text(json.dumps(dict(owner, opening_session=start, closing_session=end,
+        knowledge_cutoff="2025-01-04T08:00:00Z", calendar=calendar, policy=policy, batches=listed)), encoding="utf-8")
+    return manifest
 
 
 def normal(x, key=""):
@@ -116,8 +188,22 @@ def normal(x, key=""):
 
 
 def compare(book, folder, name):
+    exit_code, got = java(book, folder, name)
+    return agree(book, name, exit_code, got, Path(folder) / f"{name}.json")
+
+
+def compare_batches(book, folder, name):
+    manifest = write_batches(book, Path(folder) / name, random.Random(name))
+    exit_code, got = cli("close", manifest)
+    if exit_code != 2:
+        inputs = got.pop("inputs")
+        assert len(inputs["batches"]) == 11 and not inputs["excluded_events"], name
+    return agree(book, name, exit_code, got, manifest)
+
+
+def agree(book, name, got_exit, got, source):
+    """Java must match the reference on everything the reference reports."""
     want_exit, want = python(book)
-    got_exit, got = java(book, folder, name)
     assert got_exit == want_exit, f"{name}: Java exit {got_exit}, Python exit {want_exit}: {got}"
     if want is None:
         assert got["status"] == "INVALID", name
@@ -127,10 +213,16 @@ def compare(book, folder, name):
     assert D(got.pop("max_weight")) == D(book["max_weight"]), name
     shocks = {k: D(v) for k, v in got.pop("shocks").items()}
     assert shocks == {"equity": D(book["equity_shock"]), "usd": D(book["usd_shock"])}, name
-    assert got.pop("input_sha256") == sha256((Path(folder) / f"{name}.json").read_bytes()).hexdigest(), name
+    assert got.pop("input_sha256") == sha256(source.read_bytes()).hexdigest(), name
     assert got.pop("build_version"), name
     assert normal(got) == normal(want), f"{name}:\nJava   {got}\nPython {want}"
     return got["status"] + "/" + got["risk_status"]
+
+
+def one_dividend_each(book):
+    """A batch set allows one dividend notice per instrument and day. The JSON format has no such rule."""
+    paid = [e["asset"] for e in book["events"] if e["type"] == "INCOME"]
+    return len(paid) == len(set(paid))
 
 
 def stricter():
@@ -163,7 +255,11 @@ def main():
             py, jv = python(book)[0], java(book, folder, "strict")[0]
             assert (py, jv) == (0, 2), f"{why}: Python {py}, Java {jv}"
             print(f"contract is stricter: {why}: Python exit {py}, Java exit {jv}")
+        eligible = [b for b in books if one_dividend_each(b)]
+        batch_outcomes = Counter(pool.map(
+            lambda nb: compare_batches(nb[1], folder, f"batch{nb[0]}"), enumerate(eligible)))
     print(f"{cases} generated books agree: {dict(sorted(outcomes.items()))}")
+    print(f"{len(eligible)} of them as CSV batch sets agree: {dict(sorted(batch_outcomes.items()))}")
 
 
 if __name__ == "__main__":

@@ -14,8 +14,12 @@ public final class Decimals {
     return numerator.divide(denominator, DIVISION);
   }
 
-  /** Two decimal places, HALF_EVEN. Never compare the result with a limit or tolerance. */
+  /** Two decimal places, HALF_EVEN. Compare results only where the contract says so, never with a limit. */
+  static BigDecimal reported(BigDecimal value) {
+    return value.setScale(2, RoundingMode.HALF_EVEN);
+  }
+
   public static String display(BigDecimal value) {
-    return value.setScale(2, RoundingMode.HALF_EVEN).toPlainString();
+    return reported(value).toPlainString();
   }
 }

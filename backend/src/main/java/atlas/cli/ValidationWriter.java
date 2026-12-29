@@ -34,21 +34,10 @@ final class ValidationWriter {
     root.put("knowledge_cutoff", m.knowledgeCutoff().toString());
     root.put("manifest_sha256", manifestSha256);
     root.put("build_version", buildVersion);
-    root.putObject("calendar")
-        .put("id", result.calendar().id())
-        .put("version", result.calendar().version())
-        .put("source", result.calendar().source())
-        .put("sha256", m.calendarSha256());
+    writeRules(root, result);
     ArrayNode batches = root.putArray("batches");
     result.batches().forEach(b -> write(batches.addObject(), result, b, preview));
-    ArrayNode excluded = root.putArray("excluded_events");
-    for (ExcludedEvent e : result.excluded()) {
-      excluded.addObject()
-          .put("file", e.file())
-          .put("row", e.row().number())
-          .put("line", e.row().line())
-          .put("reason", e.reason().name());
-    }
+    writeExcluded(root, result);
     ArrayNode errors = root.putArray("errors");
     for (Problem p : result.problems()) {
       errors.addObject()
@@ -60,6 +49,48 @@ final class ValidationWriter {
           .put("message", p.message());
     }
     return ReportWriter.render(root);
+  }
+
+  /** What a close report needs to be traced back to its files. */
+  static void writeInputs(ObjectNode node, ValidationResult set) {
+    node.put("knowledge_cutoff", set.manifest().knowledgeCutoff().toString());
+    writeRules(node, set);
+    ArrayNode batches = node.putArray("batches");
+    for (BatchResult b : set.batches()) {
+      batches.addObject()
+          .put("role", b.manifest().role().name())
+          .put("session", b.manifest().session().toString())
+          .put("file", b.manifest().file())
+          .put("producing_system", b.manifest().producingSystem())
+          .put("sha256", b.manifest().sha256())
+          .put("rows", b.rows().size());
+    }
+    writeExcluded(node, set);
+  }
+
+  private static void writeRules(ObjectNode node, ValidationResult set) {
+    node.putObject("calendar")
+        .put("id", set.calendar().id())
+        .put("version", set.calendar().version())
+        .put("source", set.calendar().source())
+        .put("sha256", set.manifest().calendarSha256());
+    node.putObject("policy")
+        .put("id", set.mandate().id())
+        .put("version", set.mandate().version())
+        .put("source", set.mandate().source())
+        .put("profile", set.mandate().profile().name())
+        .put("sha256", set.manifest().policySha256());
+  }
+
+  private static void writeExcluded(ObjectNode node, ValidationResult set) {
+    ArrayNode excluded = node.putArray("excluded_events");
+    for (ExcludedEvent e : set.excluded()) {
+      excluded.addObject()
+          .put("file", e.file())
+          .put("row", e.row().number())
+          .put("line", e.row().line())
+          .put("reason", e.reason().name());
+    }
   }
 
   private static void write(ObjectNode node, ValidationResult result, BatchResult batch, boolean preview) {

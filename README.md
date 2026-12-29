@@ -24,7 +24,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 python3 tests/crosscheck_java.py
 ```
 
-The first command after the export builds and runs the Java tests. The last one compares the built jar with `close.py` on 300 generated books using a fixed seed.
+The first command after the export builds and runs the Java tests. The last one compares the built jar with `close.py` on 300 generated books using a fixed seed, first as JSON and then as CSV batch sets.
 
 The report goes to stdout. It records both dates, the limit, the shocks, the input's SHA-256 and the build version. The digest also goes to stderr, including for rejected files. To replay a run, keep the input file and the jar, check that `shasum -a 256` of the file matches `input_sha256` and run it again: the report is byte-identical.
 
@@ -52,9 +52,9 @@ sed 's/"243.36"/"0"/' example/book.json > backend/target/demo/invalid.json
 
 The JVM itself also exits 1 when it cannot start, for example if the jar is missing. Automation should require a JSON `status` as well as the exit code.
 
-## Batch validation (ticket B1)
+## CSV batch sets (tickets B1 and B2)
 
-Checks a set of CSV files against the input contract before any calculation. It does not calculate a close yet. Build the jar as above, then:
+`validate` checks a set of CSV files against the input contract. `close` does the same checks and, only if they pass, calculates the close. Build the jar as above, then:
 
 ```sh
 # Accepted, exit 0
@@ -63,11 +63,19 @@ Checks a set of CSV files against the input contract before any calculation. It 
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar validate example/batches-rejected/manifest.json; echo "exit $?"
 # Also show the first 20 rows of each file, with the columns in error
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar validate --preview example/batches-rejected/manifest.json
+# Close: the same figures as example/report.json, exit 0
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar close example/batches/manifest.json; echo "exit $?"
+# Blocked, exit 1: units and cash agree, but an external valuation is 5.00 lower
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar close example/batches-valuation-break/manifest.json; echo "exit $?"
 ```
 
-Both sets are fabricated around the public prices and rates in Sources.md. `manifest.json` names every file with its role, session, source, times, SHA-256, row count, mapping and coverage, and pins the calendar file. After editing a CSV, update its `sha256` and `row_count`, or the file is refused.
+All three sets are fabricated around the public prices and rates in Sources.md. `manifest.json` names every file with its role, session, source, times, SHA-256, row count, mapping and coverage, and pins the calendar and policy files. After editing any of them, update its `sha256` and `row_count`, or the file is refused.
 
-Exit 0 means the files are well formed and complete, not that the book reconciles. In the report, `row` counts data rows from 1 and `line` is the line in the file. Without `--preview`, cell values are not repeated, but missing-price errors name the instrument. Treat reports on real files as private.
+`policy.json` holds the weight limit, the shocks and the profile. `POSITIONS_ONLY` leaves `external_valuation` as `UNVERIFIED`. `FULL` requires an external valuation prepared under `valuation_policy_id`, and any figure more than £0.01 apart blocks the report. The tolerance is fixed in the code, so a policy file cannot loosen it.
+
+From `validate`, exit 0 means the files are well formed and complete, not that the book reconciles. `close` uses the exit codes above, and its report lists the pinned files and any excluded events under `inputs`.
+
+In error lists, `row` counts data rows from 1 and `line` is the line in the file. Without `--preview`, cell values are not repeated, but missing-price errors name the instrument. Treat reports on real files as private.
 
 ## Claude Code
 

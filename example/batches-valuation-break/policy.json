@@ -1,0 +1,14 @@
+{
+  "policy_id": "training-mandate",
+  "version": "1",
+  "source": "Fabricated for this example",
+  "organisation": "Example organisation",
+  "book": "Training mandate",
+  "effective_from": "2025-01-01",
+  "recorded_at": "2025-01-01T09:00:00Z",
+  "profile": "FULL",
+  "max_weight": "0.75",
+  "equity_shock": "-0.20",
+  "usd_shock": "-0.05",
+  "valuation_policy_id": "ending-fx-1"
+}

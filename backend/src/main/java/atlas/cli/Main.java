@@ -5,6 +5,7 @@ import atlas.domain.CloseResult;
 import atlas.domain.DataStatus;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.BatchValidator;
+import atlas.ingestion.CloseAssembler;
 import atlas.ingestion.CloseInput;
 import atlas.ingestion.JsonBookReader;
 import atlas.ingestion.SourceFile;
@@ -21,7 +22,8 @@ import java.util.Properties;
 
 /** Calculates a book file or validates a batch set. Reports go to stdout, the input digest to stderr. */
 public final class Main {
-  private static final String USAGE = "Usage: atlas <book.json>, or atlas validate [--preview] <manifest.json>";
+  private static final String USAGE = "Usage: atlas <book.json>, atlas validate [--preview] <manifest.json>"
+      + " or atlas close <manifest.json>";
 
   static final int READY = 0;
   static final int BLOCKED = 1;
@@ -65,6 +67,9 @@ public final class Main {
     if (args.length > 0 && args[0].equals("validate")) {
       return validate(args, out, err);
     }
+    if (args.length > 0 && args[0].equals("close")) {
+      return closeBatches(args, out, err);
+    }
     InvalidInputException.require(args.length == 1, USAGE);
     return close(args[0], out, err);
   }
@@ -72,9 +77,35 @@ public final class Main {
   private static int close(String name, PrintStream out, PrintStream err) {
     SourceFile file = open(name, err);
     CloseInput input = JsonBookReader.read(file.content());
-    CloseResult result = Close.run(input.book(), input.control(), input.policy());
+    CloseResult result = calculate(input);
     out.print(ReportWriter.report(result, file.sha256(), buildVersion()));
+    return exitCode(result);
+  }
+
+  private static CloseResult calculate(CloseInput input) {
+    return Close.run(input.book(), input.control(), input.policy(), input.external());
+  }
+
+  private static int exitCode(CloseResult result) {
     return result.dataStatus() == DataStatus.BLOCKED ? BLOCKED : READY;
+  }
+
+  /** Calculates only an accepted set. Otherwise the output is the validation report, with no figures. */
+  private static int closeBatches(String[] args, PrintStream out, PrintStream err) {
+    InvalidInputException.require(args.length == 2, USAGE);
+    SourceFile manifest = open(args[1], err);
+    ValidationResult set = BatchValidator.validate(manifest, folderOf(args[1]));
+    if (!set.accepted()) {
+      out.print(ValidationWriter.report(set, manifest.sha256(), buildVersion(), false));
+      return INVALID;
+    }
+    CloseResult result = calculate(CloseAssembler.assemble(set));
+    out.print(ReportWriter.report(result, manifest.sha256(), buildVersion(), set));
+    return exitCode(result);
+  }
+
+  private static Path folderOf(String file) {
+    return Path.of(file).toAbsolutePath().getParent();
   }
 
   private static int validate(String[] args, PrintStream out, PrintStream err) {
@@ -82,7 +113,7 @@ public final class Main {
     InvalidInputException.require(args.length == 2 || preview, USAGE);
     String name = args[args.length - 1];
     SourceFile manifest = open(name, err);
-    ValidationResult result = BatchValidator.validate(manifest, Path.of(name).toAbsolutePath().getParent());
+    ValidationResult result = BatchValidator.validate(manifest, folderOf(name));
     out.print(ValidationWriter.report(result, manifest.sha256(), buildVersion(), preview));
     return result.accepted() ? READY : INVALID;
   }

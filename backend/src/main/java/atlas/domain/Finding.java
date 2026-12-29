@@ -17,6 +17,15 @@ public sealed interface Finding {
 
   record Residual(BigDecimal amountGbp) implements Finding {}
 
+  /** An external party reports a different figure, although units and cash may agree. */
+  record Valuation(Measure measure, BigDecimal atlasGbp, BigDecimal externalGbp) implements Finding {
+    public enum Measure { BOOK_VALUE, NET_FLOW, PNL }
+
+    public BigDecimal differenceGbp() {
+      return atlasGbp.subtract(externalGbp);
+    }
+  }
+
   record Weight(String instrumentId, BigDecimal limit, BigDecimal actual) implements Finding {
     @Override
     public boolean blocks() {

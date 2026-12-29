@@ -27,93 +27,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /** B1. Each test starts from the accepted fabricated set and changes one thing. */
-class ValidateTest {
-  private static final ObjectMapper JSON = new ObjectMapper();
-  private static final Path EXAMPLES = Path.of("..", "example");
-  private static final String AAPL = "US0378331005";
-
-  @TempDir Path dir;
-
-  private record Outcome(int exit, JsonNode json, String text) {
-    List<String> codes() {
-      List<String> codes = new ArrayList<>();
-      json.get("errors").forEach(e -> codes.add(e.get("code").asText()));
-      return codes;
-    }
-
-    JsonNode onlyError() {
-      assertEquals(1, json.get("errors").size(), text);
-      return json.get("errors").get(0);
-    }
-  }
-
-  @BeforeEach
-  void copyAcceptedSet() throws IOException {
-    try (Stream<Path> files = Files.list(EXAMPLES.resolve("batches"))) {
-      for (Path f : files.toList()) {
-        Files.copy(f, dir.resolve(f.getFileName()));
-      }
-    }
-  }
-
-  private static Outcome run(String... args) throws IOException {
-    ByteArrayOutputStream out = new ByteArrayOutputStream();
-    int exit = Main.run(args, new PrintStream(out, true, StandardCharsets.UTF_8),
-        new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
-    String text = out.toString(StandardCharsets.UTF_8);
-    return new Outcome(exit, JSON.readTree(text), text);
-  }
-
-  private Outcome validate() throws IOException {
-    return run("validate", dir.resolve("manifest.json").toString());
-  }
-
-  private static String sha256(byte[] content) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-    } catch (java.security.NoSuchAlgorithmException e) {
-      throw new AssertionError(e);
-    }
-  }
-
-  private void editManifest(Consumer<ObjectNode> change) throws IOException {
-    Path path = dir.resolve("manifest.json");
-    ObjectNode manifest = (ObjectNode) JSON.readTree(path.toFile());
-    change.accept(manifest);
-    JSON.writeValue(path.toFile(), manifest);
-  }
-
-  private static ObjectNode batch(ObjectNode manifest, String file) {
-    for (JsonNode b : manifest.get("batches")) {
-      if (b.get("file").asText().equals(file)) {
-        return (ObjectNode) b;
-      }
-    }
-    throw new AssertionError(file);
-  }
-
-  private void editBatch(String file, Consumer<ObjectNode> change) throws IOException {
-    editManifest(m -> change.accept(batch(m, file)));
-  }
-
-  /** Replaces a file and attests the new content, as an honest source would. */
-  private void supply(String file, String text, int rows) throws IOException {
-    Files.writeString(dir.resolve(file), text);
-    editBatch(file, b -> b.put("sha256", sha256(text.getBytes(StandardCharsets.UTF_8))).put("row_count", rows));
-  }
-
-  private void replace(String file, String from, String to) throws IOException {
-    String text = Files.readString(dir.resolve(file));
-    assertTrue(text.contains(from), from);
-    String changed = text.replace(from, to);
-    supply(file, changed, (int) changed.lines().count() - 1);
-  }
-
-  private void append(String file, String row) throws IOException {
-    String text = Files.readString(dir.resolve(file)) + row + "\n";
-    supply(file, text, (int) text.lines().count() - 1);
-  }
-
+class ValidateTest extends BatchSetTestBase {
   private static void assertError(JsonNode e, String code, String file, Integer row, Integer line, String column) {
     assertEquals(code, e.get("code").asText(), e.toString());
     assertEquals(file, e.get("file").asText());
@@ -240,15 +154,6 @@ class ValidateTest {
     Files.createSymbolicLink(dir.resolve("actions.csv"), outside);
     assertEquals(List.of("UNREADABLE_FILE"), validate().codes());
     Files.delete(outside);
-  }
-
-  private void copyAgain() throws IOException {
-    try (Stream<Path> files = Files.list(dir)) {
-      for (Path f : files.toList()) {
-        Files.delete(f);
-      }
-    }
-    copyAcceptedSet();
   }
 
   @Test
@@ -405,16 +310,54 @@ class ValidateTest {
   }
 
   @Test
-  void anExternalValuationIsOptionalButCheckedWhenSupplied() throws IOException {
-    String header = "session_date,book_value_gbp,net_flow_gbp,pnl_gbp,policy_id,source_id\n";
-    Files.writeString(dir.resolve("valuation.csv"), "");
-    editManifest(m -> {
-      ObjectNode b = batch(m, "control-cash.csv").deepCopy();
-      ((ArrayNode) m.get("batches")).add(b.put("role", "EXTERNAL_VALUATION").put("file", "valuation.csv"));
-    });
-    supply("valuation.csv", header + "2025-01-03,28480.16,805.84,-16.91,p1,ext-1\n", 1);
-    assertEquals(0, validate().exit());
-    supply("valuation.csv", header + "2025-01-03,28480.16,805.84,,p1,ext-1\n", 1);
+  void theProfileDecidesWhetherAnExternalValuationIsNeeded() throws IOException {
+    editPolicy(p -> p.put("profile", "FULL").put("valuation_policy_id", "p1"));
+    assertEquals(List.of("MISSING_BATCH"), validate().codes());
+    copyAgain();
+    supplyValuation("2025-01-03,28480.16,805.84,-16.91,p1,ext-1");
+    assertEquals(0, validate().exit(), validate().text());
+    editPolicy(p -> p.put("profile", "POSITIONS_ONLY").remove("valuation_policy_id"));
+    assertEquals(List.of("UNEXPECTED_BATCH"), validate().codes(), "it would otherwise be ignored");
+  }
+
+  @Test
+  void refusesAnUnusableExternalValuation() throws IOException {
+    supplyValuation("2025-01-03,28480.16,805.84,,p1,ext-1");
     assertError(validate().onlyError(), "INVALID_VALUE", "valuation.csv", 1, 2, "pnl_gbp");
+    copyAgain();
+    supplyValuation("2025-01-03,28480.16,805.84,-16.91,other,ext-1");
+    assertError(validate().onlyError(), "POLICY_MISMATCH", "valuation.csv", 1, 2, "policy_id");
+    copyAgain();
+    supplyValuation("2025-01-03,28480.16,805.84,-16.91,p1,ext-1");
+    editBatch("valuation.csv", b -> b.put("producing_system", "Fabricated order system"));
+    assertEquals(List.of("NOT_INDEPENDENT"), validate().codes());
+    copyAgain();
+    supplyValuation("2025-01-03,28480.16,805.84,-16.91,p1,ext-1");
+    supply("valuation.csv", "session_date,book_value_gbp,net_flow_gbp,pnl_gbp,policy_id,source_id\n", 0);
+    assertEquals(List.of("MISSING_VALUATION"), validate().codes());
+  }
+
+  @Test
+  void refusesAPolicyThatDoesNotApply() throws IOException {
+    List<Consumer<ObjectNode>> changes = List.of(
+        p -> p.put("book", "Other"),
+        p -> p.put("organisation", "Other"),
+        p -> p.put("effective_from", "2025-01-04"),
+        p -> p.put("recorded_at", "2025-01-04T08:00:01Z"),
+        p -> p.put("max_weight", "0"),
+        p -> p.put("max_weight", "7.5e-1"),
+        p -> p.remove("equity_shock"),
+        p -> p.put("profile", "NONE"),
+        p -> p.put("profile", "FULL"),
+        p -> p.put("valuation_policy_id", "p1"),
+        p -> p.put("override", "approved"));
+    for (Consumer<ObjectNode> change : changes) {
+      copyAgain();
+      editPolicy(change);
+      assertInvalidManifest();
+    }
+    copyAgain();
+    Files.writeString(dir.resolve("policy.json"), "{}"); // Changed without updating the pinned checksum.
+    assertInvalidManifest();
   }
 }

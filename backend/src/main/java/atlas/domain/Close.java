@@ -7,15 +7,19 @@ import java.util.List;
 public final class Close {
   private Close() {}
 
-  public static CloseResult run(Book book, Control control, Policy policy) {
+  /** Pass null for the external valuation if there is none. The result is then marked UNVERIFIED. */
+  public static CloseResult run(Book book, Control control, Policy policy, ExternalValuation external) {
     Valuation valuation = Valuation.calculate(book);
 
     List<Finding> findings = new ArrayList<>(Reconciliation.reconcile(valuation.ledger(), control));
 
     Reconciliation.unexplained(valuation.attribution()).ifPresent(findings::add);
     
+    if (external != null) {
+      findings.addAll(Reconciliation.compare(valuation, external));
+    }
     // Always assessed: a data problem must not hide a breach.
     findings.addAll(Concentration.breaches(valuation, policy.maxWeight()));
-    return new CloseResult(book, policy, valuation, findings, Stress.apply(valuation, policy.shocks()));
+    return new CloseResult(book, policy, valuation, external, findings, Stress.apply(valuation, policy.shocks()));
   }
 }

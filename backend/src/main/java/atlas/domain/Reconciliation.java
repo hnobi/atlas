@@ -1,13 +1,15 @@
 package atlas.domain;
 
+import atlas.domain.Finding.Valuation.Measure;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
-/** The two separate data checks: against the control statement, and of the P&L explanation. */
+/** The separate data checks: control statement, P&L explanation and external valuation. */
 public final class Reconciliation {
   private static final BigDecimal TOLERANCE_GBP = new BigDecimal("0.01");
 
@@ -30,6 +32,24 @@ public final class Reconciliation {
       }
     }
     return List.copyOf(breaks);
+  }
+
+  /**
+   * Compares both sides at reporting precision, as the contract asks, and reports gaps above one penny. The
+   * flow is compared too, because a different flow would mean the two profits measure different things.
+   */
+  public static List<Finding> compare(Valuation ours, ExternalValuation theirs) {
+    return Stream.of(
+            valuation(Measure.BOOK_VALUE, ours.closingGbp(), theirs.bookValue()),
+            valuation(Measure.NET_FLOW, ours.flowGbp(), theirs.netFlow()),
+            valuation(Measure.PNL, ours.attribution().economicPnl(), theirs.pnl()))
+        .filter(f -> f.differenceGbp().abs().compareTo(TOLERANCE_GBP) > 0)
+        .map(Finding.class::cast)
+        .toList();
+  }
+
+  private static Finding.Valuation valuation(Measure measure, BigDecimal ours, BigDecimal theirs) {
+    return new Finding.Valuation(measure, Decimals.reported(ours), Decimals.reported(theirs));
   }
 
   /** Reports profit the effects do not explain, if it exceeds one penny either way. */

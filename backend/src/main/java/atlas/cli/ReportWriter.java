@@ -8,6 +8,7 @@ import atlas.domain.Concentration;
 import atlas.domain.Finding;
 import atlas.domain.HoldingValue;
 import atlas.domain.Valuation;
+import atlas.ingestion.ValidationResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.util.DefaultIndenter;
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
@@ -23,6 +24,17 @@ final class ReportWriter {
   private ReportWriter() {}
 
   static String report(CloseResult result, String inputSha256, String buildVersion) {
+    return render(figures(result, inputSha256, buildVersion));
+  }
+
+  /** The same report, plus the pinned files it came from and any events left out of the window. */
+  static String report(CloseResult result, String inputSha256, String buildVersion, ValidationResult set) {
+    ObjectNode root = figures(result, inputSha256, buildVersion);
+    ValidationWriter.writeInputs(root.putObject("inputs"), set);
+    return render(root);
+  }
+
+  private static ObjectNode figures(CloseResult result, String inputSha256, String buildVersion) {
     Valuation v = result.valuation();
     ObjectNode root = JSON.createObjectNode();
     root.put("book", result.book().name());
@@ -37,8 +49,7 @@ final class ReportWriter {
         .put("usd", result.policy().shocks().usdInGbp().toPlainString());
     root.put("status", result.dataStatus().name());
     root.put("risk_status", result.riskStatus().name());
-    // This format checks positions only. The contract forbids implying the valuation was checked too.
-    root.put("external_valuation", "UNVERIFIED");
+    root.put("external_valuation", result.externalStatus().name());
     ArrayNode exceptions = root.putArray("exceptions");
     result.findings().forEach(f -> write(exceptions.addObject(), f));
     root.put("opening_gbp", display(v.openingGbp()));
@@ -62,7 +73,7 @@ final class ReportWriter {
     }
     root.put("stressed_gbp", display(result.stressedGbp()));
     root.put("scenario_change_gbp", display(result.scenarioChangeGbp()));
-    return render(root);
+    return root;
   }
 
   static String invalid(String reason) {
@@ -83,6 +94,13 @@ final class ReportWriter {
           .put("reported", plainOrNull(u.reported()));
       case Finding.Residual r -> node.put("kind", "RESIDUAL")
           .put("amount_gbp", r.amountGbp().toPlainString());
+      case Finding.Valuation e -> node.put("kind", "VALUATION")
+          .put("measure", e.measure().name())
+          .put("atlas_gbp", display(e.atlasGbp()))
+          .put("external_gbp", display(e.externalGbp()))
+          .put("difference_gbp", display(e.differenceGbp()))
+          // Only totals are supplied, so the gap cannot be split into price and FX differences.
+          .put("mark_attribution", "UNAVAILABLE");
       case Finding.Weight w -> node.put("kind", "WEIGHT")
           .put("id", w.instrumentId())
           .put("limit_pct", percent(w.limit()))

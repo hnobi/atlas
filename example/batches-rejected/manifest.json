@@ -8,6 +8,10 @@
     "file": "calendar.json",
     "sha256": "04fb4321060e2da89e6eefa1222aabde728a77569d36bad4e694fa157384a2ec"
   },
+  "policy": {
+    "file": "policy.json",
+    "sha256": "e39c696dfc6375ed0d788af9e023d2d52a61c61a97f72af19bf4b2705e6f0c8d"
+  },
   "batches": [
     {
       "role": "INSTRUMENTS",

@@ -24,7 +24,7 @@ import java.util.Set;
 
 /**
  * Checks one batch set against the input contract in docs/02-data.md section 8. It reports every problem it
- * can find rather than stopping at the first. A manifest or calendar that cannot be trusted stops it at once.
+ * can find rather than stopping at the first. An unusable manifest, calendar or policy stops it at once.
  */
 public final class BatchValidator {
   /** Files already use the canonical columns. Source-specific mappings arrive with ticket B2. */
@@ -49,6 +49,7 @@ public final class BatchValidator {
 
   private final RunManifest manifest;
   private final TradingCalendar calendar;
+  private final Mandate mandate;
   private final Path folder;
   private final Instant openingClose;
   private final Instant closingClose;
@@ -64,15 +65,21 @@ public final class BatchValidator {
   private final List<Entitlement> receipts = new ArrayList<>();
   private final List<Entitlement> unsupportedActions = new ArrayList<>();
 
-  private BatchValidator(RunManifest manifest, TradingCalendar calendar, Path folder) {
+  private BatchValidator(RunManifest manifest, TradingCalendar calendar, Mandate mandate, Path folder) {
     this.manifest = manifest;
     this.calendar = calendar;
+    this.mandate = mandate;
     this.folder = folder;
     require(calendar.areConsecutive(manifest.openingSession(), manifest.closingSession()),
         "Opening and closing dates are not consecutive sessions of the supplied calendar");
     this.openingClose = calendar.closeOf(manifest.openingSession());
     this.closingClose = calendar.closeOf(manifest.closingSession());
     require(!manifest.knowledgeCutoff().isBefore(closingClose), "Knowledge cutoff is before the closing close");
+    require(mandate.organisation().equals(manifest.organisation()) && mandate.book().equals(manifest.book()),
+        "Policy belongs to another organisation or book");
+    require(!mandate.effectiveFrom().isAfter(manifest.closingSession()), "Policy is not effective yet");
+    require(!mandate.recordedAt().isAfter(manifest.knowledgeCutoff()),
+        "Policy was recorded after the knowledge cutoff");
   }
 
   /** Reads the named files from the manifest's own folder and nowhere else. */
@@ -80,7 +87,10 @@ public final class BatchValidator {
     RunManifest manifest = RunManifest.read(manifestFile.content());
     SourceFile calendar = open(folder, manifest.calendarFile());
     require(calendar.sha256().equals(manifest.calendarSha256()), "Calendar does not match its checksum");
-    return new BatchValidator(manifest, CalendarReader.read(calendar.content()), folder).run();
+    SourceFile policy = open(folder, manifest.policyFile());
+    require(policy.sha256().equals(manifest.policySha256()), "Policy does not match its checksum");
+    return new BatchValidator(
+        manifest, CalendarReader.read(calendar.content()), Mandate.read(policy.content()), folder).run();
   }
 
   private ValidationResult run() {
@@ -103,12 +113,12 @@ public final class BatchValidator {
       }
     }
     for (Role role : Role.values()) {
-      if (role.required()) {
+      if (role != Role.EXTERNAL_VALUATION || isFullProfile()) {
         requireSupplied(role, supplied);
       }
     }
     checkAcrossFiles();
-    return new ValidationResult(manifest, calendar, results, excluded, problems);
+    return new ValidationResult(manifest, calendar, mandate, results, excluded, problems);
   }
 
   private void requireSupplied(Role role, Set<String> supplied) {
@@ -131,6 +141,9 @@ public final class BatchValidator {
     boolean closing = batch.role().coversClosing() && batch.session().equals(manifest.closingSession());
     if (!opening && !closing) {
       report(Code.WRONG_SESSION, file, "Batch session is not one this role must cover");
+    }
+    if (batch.role() == Role.EXTERNAL_VALUATION && !isFullProfile()) {
+      report(Code.UNEXPECTED_BATCH, file, "The positions-only profile would not compare this valuation");
     }
     if (batch.exportedAt().isAfter(batch.receivedAt())) {
       report(Code.INVALID_VALUE, file, "Batch was received before it was exported");
@@ -389,8 +402,11 @@ public final class BatchValidator {
     cells.positive("book_value_gbp");
     cells.decimal("net_flow_gbp");
     cells.decimal("pnl_gbp");
-    cells.text("policy_id");
     cells.text("source_id");
+    String policyId = cells.text("policy_id");
+    if (policyId != null && isFullProfile() && !policyId.equals(mandate.valuationPolicyId())) {
+      cells.report(Code.POLICY_MISMATCH, "policy_id", "Prepared under a different valuation policy");
+    }
   }
 
   private void checkSession(BatchManifest batch, RowReader cells, String column) {
@@ -433,8 +449,10 @@ public final class BatchValidator {
   private void checkAcrossFiles() {
     LocalDate opening = manifest.openingSession();
     LocalDate closing = manifest.closingSession();
-    checkCashPresent(Role.OPENING_CASH, opening);
-    checkCashPresent(Role.CONTROL_CASH, closing);
+    String noCash = "No cash balance is stated. A zero balance needs a row";
+    checkNotEmpty(Role.OPENING_CASH, opening, Code.MISSING_CASH, noCash);
+    checkNotEmpty(Role.CONTROL_CASH, closing, Code.MISSING_CASH, noCash);
+    checkNotEmpty(Role.EXTERNAL_VALUATION, closing, Code.MISSING_VALUATION, "No external valuation is stated");
     checkFxPresent(opening);
     checkFxPresent(closing);
     if (!wasRead(Role.INSTRUMENTS, closing)) {
@@ -496,9 +514,9 @@ public final class BatchValidator {
     }
   }
 
-  private void checkCashPresent(Role role, LocalDate session) {
+  private void checkNotEmpty(Role role, LocalDate session, Code code, String message) {
     if (Integer.valueOf(0).equals(rowsRead.get(key(role, session)))) {
-      report(Code.MISSING_CASH, fileOf(role, session), "No cash balance is stated. A zero balance needs a row");
+      report(code, fileOf(role, session), message);
     }
   }
 
@@ -514,6 +532,10 @@ public final class BatchValidator {
     if (wasRead(Role.PRICES, session) && !keys.contains(key(Role.PRICES, session) + "|" + id)) {
       report(Code.MISSING_PRICE, fileOf(Role.PRICES, session), "No " + session + " price for instrument " + id);
     }
+  }
+
+  private boolean isFullProfile() {
+    return mandate.profile() == Mandate.Profile.FULL;
   }
 
   private boolean wasRead(Role role, LocalDate session) {

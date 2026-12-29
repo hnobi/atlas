@@ -80,7 +80,7 @@ public final class JsonBookReader {
     Control control = new Control(decimal(root, "reported_cash", "book"), reportedUnits);
     Policy policy = new Policy(decimal(root, "max_weight", "book"),
         new Shocks(decimal(root, "equity_shock", "book"), decimal(root, "usd_shock", "book")));
-    return new CloseInput(book, control, policy);
+    return new CloseInput(book, control, policy, null);
   }
 
   private static Event event(JsonNode node, String where) {

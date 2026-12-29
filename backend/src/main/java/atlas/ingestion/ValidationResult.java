@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 public record ValidationResult(
     RunManifest manifest,
     TradingCalendar calendar,
+    Mandate mandate,
     List<BatchResult> batches,
     List<ExcludedEvent> excluded,
     List<Problem> problems) {

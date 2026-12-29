@@ -25,9 +25,11 @@ public record RunManifest(
     Instant knowledgeCutoff,
     String calendarFile,
     String calendarSha256,
+    String policyFile,
+    String policySha256,
     List<BatchManifest> batches) {
   private static final Set<String> FIELDS = Set.of("organisation", "book", "opening_session", "closing_session",
-      "knowledge_cutoff", "calendar", "batches");
+      "knowledge_cutoff", "calendar", "policy", "batches");
   private static final Set<String> BATCH_FIELDS = Set.of("role", "organisation", "book", "session", "file",
       "producing_system", "export_id", "exported_at", "received_at", "sha256", "row_count", "mapping_version",
       "coverage");
@@ -41,6 +43,8 @@ public record RunManifest(
     requireOnly(root, FIELDS, "manifest");
     JsonNode calendar = root.get("calendar");
     requireOnly(calendar, Set.of("file", "sha256"), "calendar");
+    JsonNode policy = root.get("policy");
+    requireOnly(policy, Set.of("file", "sha256"), "policy");
     List<BatchManifest> batches = new ArrayList<>();
     for (JsonNode node : array(root, "batches", "manifest")) {
       batches.add(batch(node, "batches[" + batches.size() + "]"));
@@ -48,7 +52,8 @@ public record RunManifest(
     return new RunManifest(label(root, "organisation", "manifest"), label(root, "book", "manifest"),
         date(root, "opening_session", "manifest"), date(root, "closing_session", "manifest"),
         instant(root, "knowledge_cutoff", "manifest"), label(calendar, "file", "calendar"),
-        label(calendar, "sha256", "calendar"), batches);
+        label(calendar, "sha256", "calendar"), label(policy, "file", "policy"), label(policy, "sha256", "policy"),
+        batches);
   }
 
   private static BatchManifest batch(JsonNode node, String where) {
