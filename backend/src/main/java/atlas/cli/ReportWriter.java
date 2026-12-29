@@ -28,10 +28,12 @@ final class ReportWriter {
   }
 
   /** The same report, plus the pinned files it came from and any events left out of the window. */
-  static String report(CloseResult result, String inputSha256, String buildVersion, ValidationResult set) {
+  static ObjectNode batchReport(CloseResult result, String inputSha256, String buildVersion, ValidationResult set) {
     ObjectNode root = figures(result, inputSha256, buildVersion);
-    ValidationWriter.writeInputs(root.putObject("inputs"), set);
-    return render(root);
+    ObjectNode inputs = root.putObject("inputs");
+    inputs.put("opening_book", result.openingStatus().name());
+    ValidationWriter.writeInputs(inputs, set);
+    return root;
   }
 
   private static ObjectNode figures(CloseResult result, String inputSha256, String buildVersion) {
@@ -77,10 +79,14 @@ final class ReportWriter {
   }
 
   static String invalid(String reason) {
-    return render(JSON.createObjectNode()
+    return render(invalidReport(reason));
+  }
+
+  static ObjectNode invalidReport(String reason) {
+    return JSON.createObjectNode()
         .put("status", "INVALID")
         .put("risk_status", "UNAVAILABLE")
-        .put("reason", reason));
+        .put("reason", reason);
   }
 
   private static void write(ObjectNode node, Finding finding) {
@@ -92,6 +98,13 @@ final class ReportWriter {
           .put("id", u.instrumentId())
           .put("expected", plainOrNull(u.expected()))
           .put("reported", plainOrNull(u.reported()));
+      case Finding.Opening o -> node.put("kind", "OPENING")
+          .put("item", o.item().name())
+          .put("id", o.instrumentId())
+          .put("previous_close", o.previousClose().toPlainString())
+          .put("opening", o.opening().toPlainString());
+      case Finding.PreviousClose p -> node.put("kind", "PREVIOUS_CLOSE")
+          .put("reason", p.reason().name());
       case Finding.Residual r -> node.put("kind", "RESIDUAL")
           .put("amount_gbp", r.amountGbp().toPlainString());
       case Finding.Valuation e -> node.put("kind", "VALUATION")

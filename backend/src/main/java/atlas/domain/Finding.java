@@ -15,6 +15,16 @@ public sealed interface Finding {
   /** A null side means that side has no row, which differs from a stated zero. */
   record Units(String instrumentId, BigDecimal expected, BigDecimal reported) implements Finding {}
 
+  /** The opening book differs from the previous verified close. The id is null for cash and FX. */
+  record Opening(Item item, String instrumentId, BigDecimal previousClose, BigDecimal opening) implements Finding {
+    public enum Item { CASH, UNITS, PRICE, USD_PER_EUR, GBP_PER_EUR }
+  }
+
+  /** There is no usable previous close to open from. */
+  record PreviousClose(Reason reason) implements Finding {
+    public enum Reason { NOT_VERIFIED, SESSION_GAP }
+  }
+
   record Residual(BigDecimal amountGbp) implements Finding {}
 
   /** An external party reports a different figure, although units and cash may agree. */

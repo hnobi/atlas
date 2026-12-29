@@ -1,0 +1,2 @@
+event_id,occurred_at,sequence,type,instrument_id,units,price,fee,amount
+fill-2,2025-01-06T11:00:00-05:00,1,TRADE,US0378331005,-10,241,1,

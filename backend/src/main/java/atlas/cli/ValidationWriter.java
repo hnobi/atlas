@@ -22,6 +22,11 @@ final class ValidationWriter {
   private ValidationWriter() {}
 
   static String report(ValidationResult result, String manifestSha256, String buildVersion, boolean preview) {
+    return ReportWriter.render(validationReport(result, manifestSha256, buildVersion, preview));
+  }
+
+  static ObjectNode validationReport(
+      ValidationResult result, String manifestSha256, String buildVersion, boolean preview) {
     RunManifest m = result.manifest();
     ObjectNode root = JSON.createObjectNode();
     root.put("status", result.accepted() ? "ACCEPTED" : "INVALID");
@@ -48,7 +53,7 @@ final class ValidationWriter {
           .put("column", p.column())
           .put("message", p.message());
     }
-    return ReportWriter.render(root);
+    return root;
   }
 
   /** What a close report needs to be traced back to its files. */

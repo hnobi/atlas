@@ -24,7 +24,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 python3 tests/crosscheck_java.py
 ```
 
-The first command after the export builds and runs the Java tests. The last one compares the built jar with `close.py` on 300 generated books using a fixed seed, first as JSON and then as CSV batch sets.
+The first command after the export builds and runs the Java tests. The last one compares the built jar with `close.py` on 300 generated books using a fixed seed, first as JSON and then as CSV batch sets. It also replays 40 chains of five linked sessions.
 
 The report goes to stdout. It records both dates, the limit, the shocks, the input's SHA-256 and the build version. The digest also goes to stderr, including for rejected files. To replay a run, keep the input file and the jar, check that `shasum -a 256` of the file matches `input_sha256` and run it again: the report is byte-identical.
 
@@ -67,13 +67,19 @@ The JVM itself also exits 1 when it cannot start, for example if the jar is miss
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar close example/batches/manifest.json; echo "exit $?"
 # Blocked, exit 1: units and cash agree, but an external valuation is 5.00 lower
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar close example/batches-valuation-break/manifest.json; echo "exit $?"
+# Replay two sessions in order, exit 0: the second opens exactly where the first closed
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar replay example/batches/manifest.json example/batches-next-day/manifest.json; echo "exit $?"
+# Blocked, exit 1: the first session is not verified, so the second cannot rely on it
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar replay example/batches-valuation-break/manifest.json example/batches-next-day/manifest.json; echo "exit $?"
 ```
 
-All three sets are fabricated around the public prices and rates in Sources.md. `manifest.json` names every file with its role, session, source, times, SHA-256, row count, mapping and coverage, and pins the calendar and policy files. After editing any of them, update its `sha256` and `row_count`, or the file is refused.
+All four sets are fabricated around the public prices and rates in Sources.md, except that the 6 January prices and rates in `batches-next-day` are invented too. `manifest.json` names every file with its role, session, source, times, SHA-256, row count, mapping and coverage, and pins the calendar and policy files. After editing any of them, update its `sha256` and `row_count`, or the file is refused.
 
 `policy.json` holds the weight limit, the shocks and the profile. `POSITIONS_ONLY` leaves `external_valuation` as `UNVERIFIED`. `FULL` requires an external valuation prepared under `valuation_policy_id`, and any figure more than £0.01 apart blocks the report. The tolerance is fixed in the code, so a policy file cannot loosen it.
 
 From `validate`, exit 0 means the files are well formed and complete, not that the book reconciles. `close` uses the exit codes above, and its report lists the pinned files and any excluded events under `inputs`.
+
+`replay` takes consecutive sessions of one book, oldest first. Each opening book must equal the previous verified close: cash, units, prices of held instruments and FX rates. `inputs.opening_book` shows `VERIFIED`, `BREAK`, or `UNVERIFIED` for the first session or a single `close`. A session that is blocked or invalid blocks every later one until it is fixed. The exit code is that of the worst session.
 
 In error lists, `row` counts data rows from 1 and `line` is the line in the file. Without `--preview`, cell values are not repeated, but missing-price errors name the instrument. Treat reports on real files as private.
 

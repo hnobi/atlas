@@ -1,0 +1,41 @@
+{
+  "calendar_id": "XNYS",
+  "version": "example-1",
+  "source": "Transcribed by hand for this example. Verify before real use.",
+  "zone": "America/New_York",
+  "fx_fixing_zone": "Europe/Berlin",
+  "sessions": [
+    {
+      "date": "2024-12-31",
+      "close": "16:00"
+    },
+    {
+      "date": "2025-01-02",
+      "close": "16:00"
+    },
+    {
+      "date": "2025-01-03",
+      "close": "16:00"
+    },
+    {
+      "date": "2025-01-06",
+      "close": "16:00"
+    },
+    {
+      "date": "2025-01-07",
+      "close": "16:00"
+    },
+    {
+      "date": "2025-01-08",
+      "close": "16:00"
+    },
+    {
+      "date": "2025-01-10",
+      "close": "16:00"
+    }
+  ],
+  "closures": [
+    "2025-01-01",
+    "2025-01-09"
+  ]
+}

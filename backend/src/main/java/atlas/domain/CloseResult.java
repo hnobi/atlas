@@ -2,6 +2,7 @@ package atlas.domain;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.function.Predicate;
 
 /** The complete result of one run. The statuses are derived from the findings, so they cannot disagree. */
 public record CloseResult(
@@ -9,6 +10,7 @@ public record CloseResult(
     Policy policy,
     Valuation valuation,
     ExternalValuation external,
+    boolean openingChecked,
     List<Finding> findings,
     BigDecimal stressedGbp) {
   public CloseResult {
@@ -26,13 +28,20 @@ public record CloseResult(
     return findings.isEmpty() ? RiskStatus.CLEAR : RiskStatus.BREACH;
   }
 
-  public ExternalStatus externalStatus() {
-    if (external == null) {
-      return ExternalStatus.UNVERIFIED;
+  public CheckStatus externalStatus() {
+    return status(external != null, f -> f instanceof Finding.Valuation);
+  }
+
+  /** Whether the opening book is the previous verified close. */
+  public CheckStatus openingStatus() {
+    return status(openingChecked, f -> f instanceof Finding.Opening || f instanceof Finding.PreviousClose);
+  }
+
+  private CheckStatus status(boolean checked, Predicate<Finding> isBreak) {
+    if (!checked) {
+      return CheckStatus.UNVERIFIED;
     }
-    return findings.stream().anyMatch(Finding.Valuation.class::isInstance)
-        ? ExternalStatus.BREAK
-        : ExternalStatus.VERIFIED;
+    return findings.stream().anyMatch(isBreak) ? CheckStatus.BREAK : CheckStatus.VERIFIED;
   }
 
   public BigDecimal scenarioChangeGbp() {

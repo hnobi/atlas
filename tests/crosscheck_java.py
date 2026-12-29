@@ -6,7 +6,7 @@ Run from the atlas folder after building the jar. The seed is fixed, so a failur
 import copy, csv, io, json, os, random, subprocess, sys, tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from hashlib import sha256
 from pathlib import Path
@@ -29,11 +29,18 @@ def plain(x):
     return format(x, "f")
 
 
-def generate(rng):
-    """A book whose control agrees, unless a fault is then introduced."""
-    cash = opening = D(dec(rng, 1000, 200000, 2))
+def generate(rng, previous=None, end="2025-01-03"):
+    """A book whose control agrees, unless a fault is then introduced.
+
+    Given a previous book, this one opens where that one closed and has no fault.
+    """
+    cash = opening = D(previous["reported_cash"]) if previous else D(dec(rng, 1000, 200000, 2))
     assets, units = [], {}
-    for n in range(rng.randint(0, 5)):
+    for a in previous["assets"] if previous else []:
+        units[a["id"]] = D(a["reported_units"])
+        last = max(D("0.01"), D(a["prices"][1]) + D(dec(rng, -20, 20, 4)))
+        assets.append({"id": a["id"], "opening_units": a["reported_units"], "prices": [a["prices"][1], plain(last)]})
+    for n in range(0 if previous else rng.randint(0, 5)):
         first = D(dec(rng, 1, 500, 2))
         last = max(D("0.01"), first + D(dec(rng, -20, 20, 4)))
         held = D(dec(rng, 0, 300, rng.choice([0, 3])))
@@ -74,6 +81,11 @@ def generate(rng):
              opening_cash=plain(opening), reported_cash=plain(cash), assets=assets, events=events,
              max_weight=rng.choice(["0.05", "0.25", "0.5", "1"]),
              equity_shock=dec(rng, -1, 1, 2), usd_shock=rng.choice(["-0.5", "-0.05", "0", "0.1"]))
+    if previous:
+        b.update(start=previous["end"], end=end)
+        for rate in ("usd_per_eur", "gbp_per_eur"):
+            b[rate][0] = previous[rate][1]
+        return b
     fault = rng.choice(["none", "none", "none", "cash", "units", "price", "duplicate", "short", "overdraw"])
     if fault == "cash":
         b["reported_cash"] = plain(cash + D("0.01"))
@@ -129,7 +141,7 @@ def write_batches(b, folder, rng):
     # Pairs of events share an instant, so only the sequence orders them. Offsets vary for the same reason.
     events = []
     for n, e in enumerate(b["events"]):
-        at = datetime(2025, 1, 3, 15, n // 2, tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=rng.randint(-9, 9))))
+        at = datetime.fromisoformat(f"{end}T15:{n // 2:02}:00+00:00").astimezone(timezone(timedelta(hours=rng.randint(-9, 9))))
         events.append([e["id"], at.isoformat(), n, e["type"], e.get("asset", ""), e.get("units", ""),
                        e.get("price", ""), e.get("fee", ""), e.get("amount", "")])
     price = lambda day, n: [[a["id"], day, f"{day}T21:00:00Z", f"{day}T22:00:00Z", "USD", a["prices"][n], "px"]
@@ -162,18 +174,19 @@ def write_batches(b, folder, rng):
         return dict(file=name, sha256=sha256(text.encode()).hexdigest())
 
     owner = dict(organisation="Generated", book=b["book"])
+    morning_after = date.fromisoformat(end) + timedelta(days=1)
     calendar = pin("calendar.json", (ROOT / "example/batches/calendar.json").read_text(encoding="utf-8"))
     policy = pin("policy.json", json.dumps(dict(
         owner, policy_id="p", version="1", source="generated", effective_from="2025-01-01",
         recorded_at="2025-01-01T00:00:00Z", profile="POSITIONS_ONLY", max_weight=b["max_weight"],
         equity_shock=b["equity_shock"], usd_shock=b["usd_shock"])))
     listed = [dict(owner, **pin(f"b{n}.csv", csv_text(header, rows)), role=role, session=day, producing_system=system,
-                   export_id=str(n), exported_at="2025-01-04T01:00:00Z", received_at="2025-01-04T02:00:00Z",
+                   export_id=str(n), exported_at=f"{morning_after}T01:00:00Z", received_at=f"{morning_after}T02:00:00Z",
                    row_count=len(rows), mapping_version="canonical-1", coverage="COMPLETE")
               for n, (role, day, system, header, rows) in enumerate(batches)]
     manifest = folder / "manifest.json"
     manifest.write_text(json.dumps(dict(owner, opening_session=start, closing_session=end,
-        knowledge_cutoff="2025-01-04T08:00:00Z", calendar=calendar, policy=policy, batches=listed)), encoding="utf-8")
+        knowledge_cutoff=f"{morning_after}T08:00:00Z", calendar=calendar, policy=policy, batches=listed)), encoding="utf-8")
     return manifest
 
 
@@ -199,6 +212,25 @@ def compare_batches(book, folder, name):
         inputs = got.pop("inputs")
         assert len(inputs["batches"]) == 11 and not inputs["excluded_events"], name
     return agree(book, name, exit_code, got, manifest)
+
+
+def compare_chain(seed, folder):
+    """Five linked sessions across a weekend and a holiday. Each must match the reference and open correctly."""
+    rng = random.Random(f"chain{seed}")
+    books = []
+    for end in ("2025-01-03", "2025-01-06", "2025-01-07", "2025-01-08", "2025-01-10"):
+        while True:
+            book = generate(rng, books[-1] if books else None, end)
+            if one_dividend_each(book) and python(book)[0] == 0:
+                break
+        books.append(book)
+    manifests = [write_batches(b, Path(folder) / f"chain{seed}-{n}", rng) for n, b in enumerate(books)]
+    exit_code, got = cli("replay", *manifests)
+    assert exit_code == 0 and got["sessions_ready"] == 5, f"chain {seed}: {got}"
+    for n, session in enumerate(got["sessions"]):
+        report = session["report"]
+        assert report.pop("inputs")["opening_book"] == ("VERIFIED" if n else "UNVERIFIED"), f"chain {seed}-{n}"
+        agree(books[n], f"chain {seed}-{n}", 0, report, manifests[n])
 
 
 def agree(book, name, got_exit, got, source):
@@ -258,8 +290,10 @@ def main():
         eligible = [b for b in books if one_dividend_each(b)]
         batch_outcomes = Counter(pool.map(
             lambda nb: compare_batches(nb[1], folder, f"batch{nb[0]}"), enumerate(eligible)))
+        chains = len(list(pool.map(lambda seed: compare_chain(seed, folder), range(40))))
     print(f"{cases} generated books agree: {dict(sorted(outcomes.items()))}")
     print(f"{len(eligible)} of them as CSV batch sets agree: {dict(sorted(batch_outcomes.items()))}")
+    print(f"{chains} chains of five linked sessions agree on every session")
 
 
 if __name__ == "__main__":
