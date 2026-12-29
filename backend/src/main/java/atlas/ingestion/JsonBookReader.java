@@ -2,6 +2,10 @@ package atlas.ingestion;
 
 import static atlas.domain.InvalidInputException.require;
 import static atlas.domain.InvalidInputException.requireText;
+import static atlas.ingestion.StrictJson.array;
+import static atlas.ingestion.StrictJson.date;
+import static atlas.ingestion.StrictJson.requireOnly;
+import static atlas.ingestion.StrictJson.text;
 
 import atlas.domain.Book;
 import atlas.domain.Control;
@@ -11,40 +15,20 @@ import atlas.domain.Instrument;
 import atlas.domain.InvalidInputException;
 import atlas.domain.Policy;
 import atlas.domain.Shocks;
-import com.fasterxml.jackson.core.JsonLocation;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.StreamReadFeature;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.json.JsonMapper;
 import java.math.BigDecimal;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Reads the prevalidated two-date JSON format. The content is untrusted: unknown, repeated or missing
  * fields are errors, so nothing in the file can be ignored without the user knowing.
  */
 public final class JsonBookReader {
-  private static final JsonMapper JSON = JsonMapper.builder()
-      .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-      .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-      .build();
-
-  /** Up to 18 integral digits and 12 decimal places. No exponent, separators or spaces. */
-  private static final Pattern DECIMAL = Pattern.compile("[+-]?[0-9]{1,18}(\\.[0-9]{1,12})?");
-  private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
-
   private static final Set<String> BOOK_FIELDS = Set.of("book", "start", "end", "market_source",
       "ledger_source", "control_source", "usd_per_eur", "gbp_per_eur", "opening_cash", "reported_cash",
       "assets", "events", "max_weight", "equity_shock", "usd_shock");
@@ -54,7 +38,7 @@ public final class JsonBookReader {
   private JsonBookReader() {}
 
   public static CloseInput read(byte[] content) {
-    JsonNode root = parse(content);
+    JsonNode root = StrictJson.parse(content);
     requireOnly(root, BOOK_FIELDS, "book");
     for (String source : List.of("market_source", "ledger_source", "control_source")) {
       requireText(text(root, source, "book"), "Provenance " + source);
@@ -86,8 +70,8 @@ public final class JsonBookReader {
     List<BigDecimal> gbpPerEur = pair(root, "gbp_per_eur", "book");
     Book book = new Book(
         text(root, "book", "book"),
-        date(root, "start"),
-        date(root, "end"),
+        date(root, "start", "book"),
+        date(root, "end", "book"),
         decimal(root, "opening_cash", "book"),
         instruments,
         new FxFix(usdPerEur.get(0), gbpPerEur.get(0)),
@@ -97,19 +81,6 @@ public final class JsonBookReader {
     Policy policy = new Policy(decimal(root, "max_weight", "book"),
         new Shocks(decimal(root, "equity_shock", "book"), decimal(root, "usd_shock", "book")));
     return new CloseInput(book, control, policy);
-  }
-
-  private static JsonNode parse(byte[] content) {
-    try {
-      String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content)).toString();
-      return JSON.readTree(text);
-    } catch (CharacterCodingException e) {
-      throw new InvalidInputException("File is not valid UTF-8");
-    } catch (JsonProcessingException e) {
-      JsonLocation at = e.getLocation();
-      throw new InvalidInputException("Not valid JSON: " + e.getOriginalMessage()
-          + (at == null ? "" : " at line " + at.getLineNr() + ", column " + at.getColumnNr()));
-    }
   }
 
   private static Event event(JsonNode node, String where) {
@@ -134,42 +105,13 @@ public final class JsonBookReader {
     }
   }
 
-  private static void requireOnly(JsonNode node, Set<String> allowed, String where) {
-    require(node.isObject(), where + " must be an object");
-    node.fieldNames().forEachRemaining(
-        name -> require(allowed.contains(name), where + " has unexpected field " + name));
-  }
-
-  private static String text(JsonNode node, String field, String where) {
-    JsonNode value = node.get(field);
-    require(value != null && value.isTextual(), where + "." + field + " must be a string");
-    return value.textValue();
-  }
-
   private static BigDecimal decimal(JsonNode node, String field, String where) {
     return decimal(node.get(field), where + "." + field);
   }
 
   private static BigDecimal decimal(JsonNode value, String where) {
-    require(value != null && value.isTextual() && DECIMAL.matcher(value.textValue()).matches(),
-        where + " must be a decimal string with at most 18 integral digits and 12 decimal places");
-    return new BigDecimal(value.textValue());
-  }
-
-  private static LocalDate date(JsonNode node, String field) {
-    String value = text(node, field, "book");
-    try {
-      require(DATE.matcher(value).matches(), "book." + field + " must be YYYY-MM-DD");
-      return LocalDate.parse(value);
-    } catch (DateTimeParseException e) {
-      throw new InvalidInputException("book." + field + " is not a real date");
-    }
-  }
-
-  private static JsonNode array(JsonNode node, String field, String where) {
-    JsonNode value = node.get(field);
-    require(value != null && value.isArray(), where + "." + field + " must be an array");
-    return value;
+    require(value != null && value.isTextual(), where + " must be a decimal string");
+    return Formats.decimal(value.textValue(), where);
   }
 
   /** The opening value, then the closing value. */

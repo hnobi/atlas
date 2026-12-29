@@ -1,0 +1,3 @@
+event_id,occurred_at,sequence,type,instrument_id,units,price,fee,amount
+flow-1,2025-01-03T09:00:00-05:00,1,FLOW,,,,,1000
+fill-1,2025-01-03T10:15:00-05:00,2,TRADE,US0378331005,10,242,1,

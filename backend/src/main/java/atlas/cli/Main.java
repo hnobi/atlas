@@ -4,32 +4,30 @@ import atlas.domain.Close;
 import atlas.domain.CloseResult;
 import atlas.domain.DataStatus;
 import atlas.domain.InvalidInputException;
+import atlas.ingestion.BatchValidator;
 import atlas.ingestion.CloseInput;
 import atlas.ingestion.JsonBookReader;
+import atlas.ingestion.SourceFile;
+import atlas.ingestion.ValidationResult;
 import java.io.FileOutputStream;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Properties;
 
-/** Reads one book file, prints its report to stdout and the input digest to stderr. */
+/** Calculates a book file or validates a batch set. Reports go to stdout, the input digest to stderr. */
 public final class Main {
+  private static final String USAGE = "Usage: atlas <book.json>, or atlas validate [--preview] <manifest.json>";
+
   static final int READY = 0;
   static final int BLOCKED = 1;
   static final int INVALID = 2;
   /** Our fault, not the input's. The JVM would exit 1 by default, which would read as BLOCKED. */
   static final int INTERNAL_ERROR = 3;
-
-  /** Far above any expected book, and small enough to parse in a default heap. */
-  static final int MAX_INPUT_BYTES = 16 * 1024 * 1024;
 
   private Main() {}
 
@@ -47,7 +45,7 @@ public final class Main {
   static int run(String[] args, PrintStream out, PrintStream err) {
     int exit;
     try {
-      exit = close(args, out, err);
+      exit = dispatch(args, out, err);
     } catch (InvalidInputException e) {
       out.print(ReportWriter.invalid(e.getMessage()));
       exit = INVALID;
@@ -63,26 +61,38 @@ public final class Main {
     return exit;
   }
 
-  private static int close(String[] args, PrintStream out, PrintStream err) {
-    InvalidInputException.require(args.length == 1, "Usage: atlas <book.json>");
-    // Read once, so the digest always describes exactly the bytes that were calculated.
-    byte[] content = readFile(args[0]);
-    String digest = sha256(content);
-    err.println("input sha256=" + digest); // Before parsing, so a rejected file can be identified too.
-    CloseInput input = JsonBookReader.read(content);
+  private static int dispatch(String[] args, PrintStream out, PrintStream err) {
+    if (args.length > 0 && args[0].equals("validate")) {
+      return validate(args, out, err);
+    }
+    InvalidInputException.require(args.length == 1, USAGE);
+    return close(args[0], out, err);
+  }
+
+  private static int close(String name, PrintStream out, PrintStream err) {
+    SourceFile file = open(name, err);
+    CloseInput input = JsonBookReader.read(file.content());
     CloseResult result = Close.run(input.book(), input.control(), input.policy());
-    out.print(ReportWriter.report(result, digest, buildVersion()));
+    out.print(ReportWriter.report(result, file.sha256(), buildVersion()));
     return result.dataStatus() == DataStatus.BLOCKED ? BLOCKED : READY;
   }
 
-  private static byte[] readFile(String name) {
-    try (InputStream in = Files.newInputStream(Path.of(name))) {
-      // Limit the read itself: a size checked beforehand can change, and a pipe has none.
-      byte[] content = in.readNBytes(MAX_INPUT_BYTES + 1);
-      InvalidInputException.require(content.length <= MAX_INPUT_BYTES,
-          "Input file is larger than " + MAX_INPUT_BYTES + " bytes");
-      return content;
-    } catch (IOException | InvalidPathException e) {
+  private static int validate(String[] args, PrintStream out, PrintStream err) {
+    boolean preview = args.length == 3 && args[1].equals("--preview");
+    InvalidInputException.require(args.length == 2 || preview, USAGE);
+    String name = args[args.length - 1];
+    SourceFile manifest = open(name, err);
+    ValidationResult result = BatchValidator.validate(manifest, Path.of(name).toAbsolutePath().getParent());
+    out.print(ValidationWriter.report(result, manifest.sha256(), buildVersion(), preview));
+    return result.accepted() ? READY : INVALID;
+  }
+
+  private static SourceFile open(String name, PrintStream err) {
+    try {
+      SourceFile file = SourceFile.read(Path.of(name));
+      err.println("input sha256=" + file.sha256()); // Before parsing, so a rejected file can be identified too.
+      return file;
+    } catch (InvalidPathException e) {
       throw new InvalidInputException("Cannot read input file: " + name);
     }
   }
@@ -95,14 +105,6 @@ public final class Main {
       return build.getProperty("version");
     } catch (IOException e) {
       throw new IllegalStateException("Could not read the build version", e);
-    }
-  }
-
-  private static String sha256(byte[] content) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("Every Java platform must provide SHA-256", e);
     }
   }
 }

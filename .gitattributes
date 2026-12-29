@@ -1,0 +1,2 @@
+# Batch manifests pin these files by checksum, so git must not change their line endings.
+example/batches*/** -text

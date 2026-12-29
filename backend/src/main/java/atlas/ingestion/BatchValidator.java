@@ -1,0 +1,536 @@
+package atlas.ingestion;
+
+import static atlas.domain.InvalidInputException.require;
+
+import atlas.domain.InvalidInputException;
+import atlas.domain.TradingCalendar;
+import atlas.ingestion.ExcludedEvent.Reason;
+import atlas.ingestion.Problem.Code;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Checks one batch set against the input contract in docs/02-data.md section 8. It reports every problem it
+ * can find rather than stopping at the first. A manifest or calendar that cannot be trusted stops it at once.
+ */
+public final class BatchValidator {
+  /** Files already use the canonical columns. Source-specific mappings arrive with ticket B2. */
+  private static final String CANONICAL_MAPPING = "canonical-1";
+  private static final List<String> FX_QUOTES = List.of("USD", "GBP");
+
+  /** One instrument id in one row, and the date it must be effective on. */
+  private record Mention(RowReader cells, String instrumentId, LocalDate on, boolean partOfBook) {}
+
+  private record InstrumentVersion(String id, String symbol, LocalDate from, LocalDate to) {
+    boolean covers(LocalDate day) {
+      return !day.isBefore(from) && !day.isAfter(to);
+    }
+
+    boolean overlaps(InstrumentVersion other) {
+      return !from.isAfter(other.to) && !other.from.isAfter(to);
+    }
+  }
+
+  /** A dividend notice or a booked income event, waiting to be paired with the other. */
+  private record Entitlement(RowReader cells, String instrumentId) {}
+
+  private final RunManifest manifest;
+  private final TradingCalendar calendar;
+  private final Path folder;
+  private final Instant openingClose;
+  private final Instant closingClose;
+
+  private final List<Problem> problems = new ArrayList<>();
+  private final List<ExcludedEvent> excluded = new ArrayList<>();
+  private final Map<String, Integer> rowsRead = new HashMap<>();
+  private final Set<String> keys = new HashSet<>();
+  private final Map<String, List<InstrumentVersion>> versionsById = new HashMap<>();
+  private final Map<String, List<InstrumentVersion>> versionsBySymbol = new HashMap<>();
+  private final List<Mention> mentions = new ArrayList<>();
+  private final List<Entitlement> notices = new ArrayList<>();
+  private final List<Entitlement> receipts = new ArrayList<>();
+  private final List<Entitlement> unsupportedActions = new ArrayList<>();
+
+  private BatchValidator(RunManifest manifest, TradingCalendar calendar, Path folder) {
+    this.manifest = manifest;
+    this.calendar = calendar;
+    this.folder = folder;
+    require(calendar.areConsecutive(manifest.openingSession(), manifest.closingSession()),
+        "Opening and closing dates are not consecutive sessions of the supplied calendar");
+    this.openingClose = calendar.closeOf(manifest.openingSession());
+    this.closingClose = calendar.closeOf(manifest.closingSession());
+    require(!manifest.knowledgeCutoff().isBefore(closingClose), "Knowledge cutoff is before the closing close");
+  }
+
+  /** Reads the named files from the manifest's own folder and nowhere else. */
+  public static ValidationResult validate(SourceFile manifestFile, Path folder) {
+    RunManifest manifest = RunManifest.read(manifestFile.content());
+    SourceFile calendar = open(folder, manifest.calendarFile());
+    require(calendar.sha256().equals(manifest.calendarSha256()), "Calendar does not match its checksum");
+    return new BatchValidator(manifest, CalendarReader.read(calendar.content()), folder).run();
+  }
+
+  private ValidationResult run() {
+    List<BatchResult> results = new ArrayList<>();
+    Set<String> supplied = new HashSet<>();
+    Set<String> files = new HashSet<>();
+    for (BatchManifest batch : manifest.batches()) {
+      boolean first = supplied.add(key(batch.role(), batch.session()));
+      if (!files.add(batch.file()) || !first) {
+        report(Code.DUPLICATE_BATCH, batch.file(), "File, or role and session, is listed more than once");
+        results.add(new BatchResult(batch, null));
+        continue;
+      }
+      checkProvenance(batch);
+      List<BatchRow> rows = readRows(batch);
+      results.add(new BatchResult(batch, rows));
+      if (rows != null) {
+        rowsRead.put(key(batch.role(), batch.session()), rows.size());
+        rows.forEach(row -> checkRow(batch, new RowReader(batch.file(), row, problems)));
+      }
+    }
+    for (Role role : Role.values()) {
+      if (role.required()) {
+        requireSupplied(role, supplied);
+      }
+    }
+    checkAcrossFiles();
+    return new ValidationResult(manifest, calendar, results, excluded, problems);
+  }
+
+  private void requireSupplied(Role role, Set<String> supplied) {
+    if (role.coversOpening() && !supplied.contains(key(role, manifest.openingSession()))) {
+      report(Code.MISSING_BATCH, null, "No " + role + " batch for " + manifest.openingSession());
+    }
+    if (role.coversClosing() && !supplied.contains(key(role, manifest.closingSession()))) {
+      report(Code.MISSING_BATCH, null, "No " + role + " batch for " + manifest.closingSession());
+    }
+  }
+
+  // --- One file ---
+
+  private void checkProvenance(BatchManifest batch) {
+    String file = batch.file();
+    if (!batch.organisation().equals(manifest.organisation()) || !batch.book().equals(manifest.book())) {
+      report(Code.WRONG_BOOK, file, "Batch belongs to another organisation or book");
+    }
+    boolean opening = batch.role().coversOpening() && batch.session().equals(manifest.openingSession());
+    boolean closing = batch.role().coversClosing() && batch.session().equals(manifest.closingSession());
+    if (!opening && !closing) {
+      report(Code.WRONG_SESSION, file, "Batch session is not one this role must cover");
+    }
+    if (batch.exportedAt().isAfter(batch.receivedAt())) {
+      report(Code.INVALID_VALUE, file, "Batch was received before it was exported");
+    }
+    if (batch.receivedAt().isAfter(manifest.knowledgeCutoff())) {
+      report(Code.AFTER_CUTOFF, file, "Batch was received after the knowledge cutoff");
+    }
+    if (!batch.mappingVersion().equals(CANONICAL_MAPPING)) {
+      report(Code.UNSUPPORTED_MAPPING, file, "Only mapping " + CANONICAL_MAPPING + " is supported");
+    }
+    if (!batch.coverage().equals("COMPLETE")) {
+      report(Code.INCOMPLETE_COVERAGE, file, "Source does not state that the file is COMPLETE");
+    }
+    // Necessary, not sufficient: different names do not prove that two systems are independent.
+    if (batch.role().isControl() && manifest.batches().stream().anyMatch(other -> other.role().isLedger()
+        && other.producingSystem().equalsIgnoreCase(batch.producingSystem()))) {
+      report(Code.NOT_INDEPENDENT, file, "Control comes from the same system as the ledger");
+    }
+  }
+
+  /** The file's rows, or null if it is not the attested, well-formed CSV. */
+  private List<BatchRow> readRows(BatchManifest batch) {
+    String name = batch.file();
+    List<CsvRecord> records;
+    try {
+      SourceFile file = open(folder, name);
+      if (!file.sha256().equals(batch.sha256())) {
+        report(Code.CHECKSUM_MISMATCH, name, "File content is not what the manifest attests");
+        return null;
+      }
+      String text = SourceFile.utf8(file.content());
+      records = CsvReader.read(text.startsWith("\uFEFF") ? text.substring(1) : text);
+    } catch (InvalidInputException e) {
+      report(Code.UNREADABLE_FILE, name, e.getMessage());
+      return null;
+    } catch (CsvFormatException e) {
+      problems.add(new Problem(Code.INVALID_CSV, name, null, e.line(), null, e.getMessage()));
+      return null;
+    }
+
+    List<String> columns = batch.role().columns();
+    List<String> header = records.isEmpty() ? List.of() : records.getFirst().fields();
+    if (header.size() != columns.size() || !Set.copyOf(header).equals(Set.copyOf(columns))) {
+      report(Code.INVALID_HEADER, name, "Header must hold each of these columns once: " + String.join(",", columns));
+      return null;
+    }
+
+    List<BatchRow> rows = new ArrayList<>();
+    for (CsvRecord record : records.subList(1, records.size())) {
+      Map<String, String> values = new LinkedHashMap<>();
+      if (record.fields().size() == header.size()) {
+        columns.forEach(c -> values.put(c, record.fields().get(header.indexOf(c))));
+      }
+      rows.add(new BatchRow(rows.size() + 1, record.line(), values));
+    }
+    if (rows.size() != batch.rowCount()) {
+      report(Code.ROW_COUNT_MISMATCH, name,
+          "Manifest declares " + batch.rowCount() + " rows, file has " + rows.size());
+    }
+    return rows;
+  }
+
+  private static SourceFile open(Path folder, String name) {
+    // The manifest is untrusted, so it may not point outside its folder, directly or through a link.
+    require(name.matches("[A-Za-z0-9][A-Za-z0-9._-]*"), "File must be a plain name in the manifest's folder");
+    Path path = folder.resolve(name);
+    require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS), "File is missing or is not a regular file");
+    return SourceFile.read(path);
+  }
+
+  // --- One row ---
+
+  private void checkRow(BatchManifest batch, RowReader cells) {
+    if (cells.row().values().isEmpty()) {
+      cells.report(Code.WRONG_FIELD_COUNT, null, "Row must have " + batch.role().columns().size() + " fields");
+      return;
+    }
+    switch (batch.role()) {
+      case INSTRUMENTS -> checkInstrument(cells);
+      case OPENING_POSITIONS, CONTROL_POSITIONS -> checkPosition(batch, cells);
+      case OPENING_CASH, CONTROL_CASH -> checkCash(batch, cells);
+      case ACTIVITY -> checkEvent(batch, cells);
+      case PRICES -> checkPrice(batch, cells);
+      case FX -> checkFx(batch, cells);
+      case ACTIONS -> checkAction(batch, cells);
+      case EXTERNAL_VALUATION -> checkValuation(batch, cells);
+    }
+  }
+
+  private void checkInstrument(RowReader cells) {
+    String id = cells.text("instrument_id");
+    String symbol = cells.text("symbol");
+    cells.text("venue");
+    cells.expect("currency", "USD");
+    cells.expect("price_unit", "USD"); // Dollars per share. A price in cents would be 100 times too large.
+    LocalDate from = cells.date("valid_from");
+    LocalDate to = cells.isEmpty("valid_to") ? LocalDate.MAX : cells.date("valid_to");
+    if (id == null || symbol == null || from == null || to == null) {
+      return;
+    }
+    if (to.isBefore(from)) {
+      cells.report(Code.INVALID_VALUE, "valid_to", "valid_to is before valid_from");
+      return;
+    }
+    InstrumentVersion version = new InstrumentVersion(id, symbol, from, to);
+    List<InstrumentVersion> sameId = versionsById.computeIfAbsent(id, k -> new ArrayList<>());
+    List<InstrumentVersion> sameSymbol = versionsBySymbol.computeIfAbsent(symbol, k -> new ArrayList<>());
+    if (sameId.stream().anyMatch(version::overlaps)) {
+      cells.report(Code.AMBIGUOUS_INSTRUMENT, "instrument_id", "Two versions of this instrument overlap");
+    } else if (sameSymbol.stream().anyMatch(o -> !o.id().equals(id) && version.overlaps(o))) {
+      // Possibly one security split in two, which would understate its weight.
+      cells.report(Code.AMBIGUOUS_INSTRUMENT, "symbol", "Symbol belongs to another instrument on the same dates");
+    }
+    sameId.add(version);
+    sameSymbol.add(version);
+  }
+
+  private void checkPosition(BatchManifest batch, RowReader cells) {
+    checkSession(batch, cells, "as_of");
+    cells.nonnegative("units");
+    String id = cells.text("instrument_id");
+    if (id != null) {
+      checkUnique(batch, cells, "instrument_id", id);
+      mentions.add(new Mention(cells, id, batch.session(), true));
+    }
+  }
+
+  private void checkCash(BatchManifest batch, RowReader cells) {
+    checkSession(batch, cells, "as_of");
+    if (cells.expect("currency", "USD")) {
+      checkUnique(batch, cells, "currency", "USD");
+    }
+    if (batch.role() == Role.OPENING_CASH) {
+      cells.nonnegative("amount");
+    } else {
+      cells.decimal("amount");
+    }
+    switch (cells.row().values().get("basis")) {
+      case "TRADE_DATE" -> { }
+      case "SETTLED" -> cells.report(Code.BASIS_MISMATCH, "basis", "Expected trade-date cash. Received settled cash.");
+      default -> cells.report(Code.UNSUPPORTED_VALUE, "basis", "Only TRADE_DATE is supported");
+    }
+  }
+
+  private void checkEvent(BatchManifest batch, RowReader cells) {
+    String eventId = cells.text("event_id");
+    if (eventId != null) {
+      checkUnique(batch, cells, "event_id", eventId);
+    }
+    String sequence = cells.row().values().get("sequence");
+    if (!sequence.matches("[0-9]{1,18}")) {
+      cells.report(Code.INVALID_VALUE, "sequence", "sequence must be a whole number");
+      sequence = null;
+    }
+
+    boolean income = false;
+    boolean hasInstrument = false;
+    switch (cells.row().values().get("type")) {
+      case "FLOW" -> {
+        cells.decimal("amount");
+        cells.expectEmpty("instrument_id", "units", "price", "fee");
+      }
+      case "TRADE" -> {
+        hasInstrument = true;
+        BigDecimal units = cells.decimal("units");
+        if (units != null && units.signum() == 0) {
+          cells.report(Code.INVALID_VALUE, "units", "units must not be zero");
+        }
+        cells.positive("price");
+        cells.nonnegative("fee");
+        cells.expectEmpty("amount");
+      }
+      case "INCOME" -> {
+        hasInstrument = true;
+        income = true;
+        cells.positive("amount");
+        cells.expectEmpty("units", "price", "fee");
+      }
+      default -> cells.report(Code.UNSUPPORTED_VALUE, "type", "Only FLOW, TRADE and INCOME are supported");
+    }
+
+    Instant at = cells.instant("occurred_at");
+    if (at == null) {
+      return;
+    }
+    if (at.isAfter(batch.exportedAt())) {
+      cells.report(Code.FUTURE_EVENT, "occurred_at", "Event is later than the export that contains it");
+      return;
+    }
+    // Replay order decides whether cash covers each event, so a tie cannot be broken by guesswork.
+    if (sequence != null && !keys.add("order|" + at + "|" + Long.parseLong(sequence))) {
+      cells.report(Code.AMBIGUOUS_ORDER, "sequence", "Another event has the same time and sequence");
+    }
+    boolean inWindow = at.isAfter(openingClose) && !at.isAfter(closingClose);
+    if (!inWindow) {
+      excluded.add(new ExcludedEvent(cells.file(), cells.row(),
+          at.isAfter(closingClose) ? Reason.AFTER_CLOSING_CLOSE : Reason.AT_OR_BEFORE_OPENING_CLOSE));
+    }
+    String id = hasInstrument ? cells.text("instrument_id") : null;
+    if (id != null) {
+      mentions.add(new Mention(cells, id, LocalDate.ofInstant(at, calendar.zone()), inWindow));
+      if (income && inWindow) {
+        receipts.add(new Entitlement(cells, id));
+      }
+    }
+  }
+
+  private void checkPrice(BatchManifest batch, RowReader cells) {
+    checkSession(batch, cells, "session_date");
+    cells.expect("currency", "USD");
+    cells.positive("raw_close");
+    cells.text("source_id");
+    Instant observed = checkObservation(batch, cells, calendar.zone());
+    if (observed != null && calendar.closes().containsKey(batch.session())
+        && observed.isBefore(calendar.closeOf(batch.session()))
+        && LocalDate.ofInstant(observed, calendar.zone()).equals(batch.session())) {
+      cells.report(Code.STALE_OBSERVATION, "observed_at", "A closing price cannot be observed before the close");
+    }
+    String id = cells.text("instrument_id");
+    if (id != null) {
+      checkUnique(batch, cells, "instrument_id", id);
+      mentions.add(new Mention(cells, id, batch.session(), false));
+    }
+  }
+
+  private void checkFx(BatchManifest batch, RowReader cells) {
+    checkSession(batch, cells, "session_date");
+    cells.positive("rate");
+    cells.text("source_id");
+    checkObservation(batch, cells, calendar.fxFixingZone());
+    boolean euroBase = cells.expect("base_ccy", "EUR");
+    String quote = cells.row().values().get("quote_ccy");
+    if (!FX_QUOTES.contains(quote)) {
+      cells.report(Code.UNSUPPORTED_VALUE, "quote_ccy", "Only USD and GBP are supported");
+    } else if (euroBase) {
+      checkUnique(batch, cells, "quote_ccy", quote);
+    }
+  }
+
+  private void checkAction(BatchManifest batch, RowReader cells) {
+    checkSession(batch, cells, "session_date");
+    cells.text("source_id");
+    String id = cells.text("instrument_id");
+    String type = cells.text("action_type");
+    if (id == null || type == null) {
+      return;
+    }
+    checkUnique(batch, cells, "action_type", id + "|" + type);
+    mentions.add(new Mention(cells, id, batch.session(), false));
+    (type.equals("CASH_DIVIDEND") ? notices : unsupportedActions).add(new Entitlement(cells, id));
+  }
+
+  private void checkValuation(BatchManifest batch, RowReader cells) {
+    checkSession(batch, cells, "session_date");
+    checkUnique(batch, cells, "session_date", "");
+    cells.positive("book_value_gbp");
+    cells.decimal("net_flow_gbp");
+    cells.decimal("pnl_gbp");
+    cells.text("policy_id");
+    cells.text("source_id");
+  }
+
+  private void checkSession(BatchManifest batch, RowReader cells, String column) {
+    LocalDate day = cells.date(column);
+    if (day != null && !day.equals(batch.session())) {
+      cells.report(Code.WRONG_SESSION, column, "Row is for a different date than its batch");
+    }
+  }
+
+  private void checkUnique(BatchManifest batch, RowReader cells, String column, String value) {
+    if (!keys.add(key(batch.role(), batch.session()) + "|" + value)) {
+      cells.report(Code.DUPLICATE, column, "Repeats an earlier row");
+    }
+  }
+
+  /** The observation must belong to its session and have been available by the cutoff. */
+  private Instant checkObservation(BatchManifest batch, RowReader cells, ZoneId zone) {
+    Instant observed = cells.instant("observed_at");
+    Instant available = cells.instant("available_at");
+    if (available != null && available.isAfter(manifest.knowledgeCutoff())) {
+      cells.report(Code.AFTER_CUTOFF, "available_at", "Not yet available at the knowledge cutoff");
+    }
+    if (observed == null) {
+      return null;
+    }
+    if (available != null && available.isBefore(observed)) {
+      cells.report(Code.INVALID_VALUE, "available_at", "Available before it was observed");
+    }
+    LocalDate day = LocalDate.ofInstant(observed, zone);
+    if (day.isBefore(batch.session())) {
+      cells.report(Code.STALE_OBSERVATION, "observed_at", "Observed on an earlier date than its session");
+    } else if (day.isAfter(batch.session())) {
+      cells.report(Code.FUTURE_OBSERVATION, "observed_at", "Observed on a later date than its session");
+    }
+    return observed;
+  }
+
+  // --- Across files. Each check needs all its files, whose absence is already reported. ---
+
+  private void checkAcrossFiles() {
+    LocalDate opening = manifest.openingSession();
+    LocalDate closing = manifest.closingSession();
+    checkCashPresent(Role.OPENING_CASH, opening);
+    checkCashPresent(Role.CONTROL_CASH, closing);
+    checkFxPresent(opening);
+    checkFxPresent(closing);
+    if (!wasRead(Role.INSTRUMENTS, closing)) {
+      return;
+    }
+    Set<String> inBook = resolveMentions();
+    for (String id : inBook) {
+      checkPricePresent(id, opening);
+      checkPricePresent(id, closing);
+    }
+    for (Entitlement action : unsupportedActions) {
+      if (inBook.contains(action.instrumentId())) {
+        action.cells().report(Code.UNSUPPORTED_ACTION, "action_type",
+            "This corporate action is not modelled, so the book cannot be valued");
+      }
+    }
+    if (wasRead(Role.ACTIVITY, closing) && wasRead(Role.ACTIONS, closing)) {
+      pairDividends(inBook);
+    }
+  }
+
+  /** Reports ids that no effective instrument matches, and returns the known ones the book involves. */
+  private Set<String> resolveMentions() {
+    Set<String> inBook = new LinkedHashSet<>();
+    for (Mention m : mentions) {
+      List<InstrumentVersion> versions = versionsById.getOrDefault(m.instrumentId(), List.of());
+      if (versions.stream().noneMatch(v -> v.covers(m.on()))) {
+        m.cells().report(Code.UNKNOWN_INSTRUMENT, "instrument_id", "No instrument is effective under this id");
+      } else if (m.partOfBook()) {
+        inBook.add(m.instrumentId());
+      }
+    }
+    return inBook;
+  }
+
+  /**
+   * One notice needs one receipt. A notice alone is an entitlement Atlas does not model. Income alone may be
+   * a duplicate or a misclassified deposit, which would turn a contribution into profit.
+   */
+  private void pairDividends(Set<String> inBook) {
+    Map<String, List<Entitlement>> unpaired = new HashMap<>();
+    for (Entitlement notice : notices) {
+      if (inBook.contains(notice.instrumentId())) {
+        unpaired.computeIfAbsent(notice.instrumentId(), k -> new ArrayList<>()).add(notice);
+      }
+    }
+    for (Entitlement receipt : receipts) {
+      List<Entitlement> waiting = unpaired.getOrDefault(receipt.instrumentId(), List.of());
+      if (waiting.isEmpty()) {
+        receipt.cells().report(Code.UNMATCHED_INCOME, "instrument_id", "No dividend notice supports this income");
+      } else {
+        waiting.removeFirst();
+      }
+    }
+    for (Entitlement notice : notices) {
+      if (unpaired.getOrDefault(notice.instrumentId(), List.of()).contains(notice)) {
+        notice.cells().report(Code.UNMATCHED_DIVIDEND, "instrument_id", "No income was booked for this dividend");
+      }
+    }
+  }
+
+  private void checkCashPresent(Role role, LocalDate session) {
+    if (Integer.valueOf(0).equals(rowsRead.get(key(role, session)))) {
+      report(Code.MISSING_CASH, fileOf(role, session), "No cash balance is stated. A zero balance needs a row");
+    }
+  }
+
+  private void checkFxPresent(LocalDate session) {
+    for (String quote : FX_QUOTES) {
+      if (wasRead(Role.FX, session) && !keys.contains(key(Role.FX, session) + "|" + quote)) {
+        report(Code.MISSING_FX, fileOf(Role.FX, session), "No EUR/" + quote + " rate for " + session);
+      }
+    }
+  }
+
+  private void checkPricePresent(String id, LocalDate session) {
+    if (wasRead(Role.PRICES, session) && !keys.contains(key(Role.PRICES, session) + "|" + id)) {
+      report(Code.MISSING_PRICE, fileOf(Role.PRICES, session), "No " + session + " price for instrument " + id);
+    }
+  }
+
+  private boolean wasRead(Role role, LocalDate session) {
+    return rowsRead.containsKey(key(role, session));
+  }
+
+  private String fileOf(Role role, LocalDate session) {
+    return manifest.batches().stream()
+        .filter(b -> b.role() == role && b.session().equals(session))
+        .findFirst().orElseThrow().file();
+  }
+
+  private void report(Code code, String file, String message) {
+    problems.add(new Problem(code, file, null, null, null, message));
+  }
+
+  private static String key(Role role, LocalDate session) {
+    return role + "|" + session;
+  }
+}

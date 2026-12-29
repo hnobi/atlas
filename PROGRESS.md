@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: A, reviewed, and all four review defects are fixed.** B to E have not started. API, React, file ingestion and the pilot do not exist yet.
+**Current stage: B1, complete and awaiting review.** Stage A is reviewed and merged into `main`. B2 to E have not started. There is no API, React app, source mapping or pilot yet.
 
 Evidence below was observed on 2026-12-28 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -10,6 +10,8 @@ Evidence below was observed on 2026-12-28 with JDK 21.0.4 and Python 3.15.3 on m
 | A2 | `ValuationTest`, 10 passed. Worked close from the contract plus separate hand arithmetic | Review |
 | A3 | `CloseTest` 10 and `MainTest` 39 passed. Clear, breach, blocked and invalid cases, including a break and a breach together | Review |
 | Reference | `close.py` unchanged, its 8 tests pass. `tests/crosscheck_java.py`: 300 of 300 generated books agree (85 clear, 31 breach, 68 blocked, 116 invalid). Figures are compared on the 184 that are valid | Rerun after any calculation change |
+| B1 | `ValidateTest` 46, `CsvReaderTest` 3 and `TradingCalendarTest` 3 passed, 120 Java tests in total. Mixed cash basis and an unsupported split are refused at their exact rows. Row counts were checked against Python's `csv` module on the example set | Review |
+| B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
 
 ## Where Java and the Python reference differ
@@ -37,9 +39,38 @@ No calculation errors were found. Each fix began with a failing test in `MainTes
 | 3. The report omits the start date, limit, shocks, input digest and build version | Fixed. Agreed additions to the report: `start`, `max_weight`, `shocks`, `input_sha256` and `build_version`. Rejected files have their digest logged to stderr |
 | 4. Malformed Unicode IDs merged in the output | Fixed. Invalid, exit 2 |
 
-Proposed for B: supply the control statement as a separate file with its own digest and source.
+The control statement is a separate file with its own digest and source since B1.
+
+## B1 choices where the contract is silent
+
+Each errs towards refusing the file. Confirm them against a real source in B2.
+
+| Topic | Choice |
+|---|---|
+| Batches | One file per role and session, so prices and FX are two files each. File names have no spaces |
+| Calendar | Supplied and pinned by checksum. Every weekday must be a session or a stated closure |
+| Closing price time | Observed at or after the close, on the same exchange date |
+| FX time | Observed on the session's own date in the fixing zone. A US session on a day without an ECB fix is refused |
+| `price_unit` | `USD`, meaning dollars per share |
+| `valid_to` | Inclusive. Empty means still valid |
+| Symbols | One symbol under two IDs on the same dates is refused, even at different venues |
+| Events outside the window | Listed in the report and not treated as errors |
+| Dividends | Each `CASH_DIVIDEND` notice needs exactly one `INCOME` event in the window, and the reverse |
+| Unsupported actions | Block only if the instrument is in the book |
+| Independence | Refused if the control and the ledger name the same producing system |
 
 ## Remaining gaps
+
+B1:
+
+- All B1 evidence uses fabricated files. No real export has been seen, so this does not count towards the pilot.
+- Accepted files are not turned into a close yet. That needs a source for the mandate (limit and shocks), which has no file role.
+- Only the canonical columns are read. Source mappings and the external valuation comparison are B2.
+- Different producing-system names do not prove independence, and the calendar is only as good as its source.
+- Files are checked, not stored. Corrected versions and their predecessors arrive with stage C.
+
+The JSON calculator from stage A:
+
 
 - Not checked, by design of this format: whether the dates are consecutive sessions, price and FX timing, corporate actions, cash basis, and whether the control file is truly independent. These belong to B.
 - Events carry no timestamps, so activity from outside the period is not detected.

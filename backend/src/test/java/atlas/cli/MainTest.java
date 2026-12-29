@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import atlas.ingestion.SourceFile;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -249,7 +250,7 @@ class MainTest {
   @Test
   void refusesAFileOneByteOverTheLimit() throws IOException {
     String text = JSON.writeValueAsString(book);
-    String full = text + " ".repeat(Main.MAX_INPUT_BYTES - text.getBytes(StandardCharsets.UTF_8).length);
+    String full = text + " ".repeat(SourceFile.MAX_BYTES - text.getBytes(StandardCharsets.UTF_8).length);
     assertEquals(0, runText(full).exit());
     assertInvalid(runText(full + " "));
   }

@@ -98,7 +98,7 @@ final class ReportWriter {
     return value == null ? null : value.toPlainString();
   }
 
-  private static String render(ObjectNode root) {
+  static String render(ObjectNode root) {
     // A fixed newline keeps the bytes identical on every operating system.
     DefaultIndenter indent = new DefaultIndenter("  ", "\n");
     DefaultPrettyPrinter printer = new DefaultPrettyPrinter();

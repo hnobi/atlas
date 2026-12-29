@@ -52,6 +52,23 @@ sed 's/"243.36"/"0"/' example/book.json > backend/target/demo/invalid.json
 
 The JVM itself also exits 1 when it cannot start, for example if the jar is missing. Automation should require a JSON `status` as well as the exit code.
 
+## Batch validation (ticket B1)
+
+Checks a set of CSV files against the input contract before any calculation. It does not calculate a close yet. Build the jar as above, then:
+
+```sh
+# Accepted, exit 0
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar validate example/batches/manifest.json; echo "exit $?"
+# Refused, exit 2: settled cash in control-cash.csv and a split in actions.csv, each with its row and line
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar validate example/batches-rejected/manifest.json; echo "exit $?"
+# Also show the first 20 rows of each file, with the columns in error
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar validate --preview example/batches-rejected/manifest.json
+```
+
+Both sets are fabricated around the public prices and rates in Sources.md. `manifest.json` names every file with its role, session, source, times, SHA-256, row count, mapping and coverage, and pins the calendar file. After editing a CSV, update its `sha256` and `row_count`, or the file is refused.
+
+Exit 0 means the files are well formed and complete, not that the book reconciles. In the report, `row` counts data rows from 1 and `line` is the line in the file. Without `--preview`, cell values are not repeated, but missing-price errors name the instrument. Treat reports on real files as private.
+
 ## Claude Code
 
 Open Claude Code in the extracted atlas folder and paste the first instruction.
