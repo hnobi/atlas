@@ -1,6 +1,7 @@
 package atlas.report;
 
 import static atlas.domain.Decimals.display;
+import static atlas.domain.InvalidInputException.require;
 
 import atlas.domain.Attribution;
 import atlas.domain.CloseResult;
@@ -23,6 +24,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,11 +45,11 @@ public final class Trace {
   public record Line(String label, String calculation, @Nullable String usd, String gbp, List<Source> sources) {}
 
   /** The USD amount is left out for currency, which has none. */
-  public record Driver(String name, @Nullable String usd, String gbp, List<Line> lines) {}
+  public record Driver(String name, @Nullable String usd, String gbp) {}
 
   /** Rounding is what the displayed drivers miss of the displayed P&L. It is not an unexplained difference. */
   public record Bridge(String timeZone, Instant openingClose, Instant closingClose, String openingUsd,
-      String openingGbp, String netFlowUsd, String netFlowGbp, List<Line> flows, List<Driver> drivers,
+      String openingGbp, String netFlowUsd, String netFlowGbp, List<Driver> drivers,
       String roundingGbp, String residualGbp, String pnlGbp, String closingUsd, String closingGbp,
       String openingBook, String externalValuation) {}
 
@@ -60,7 +62,7 @@ public final class Trace {
   public record CashStep(String eventId, String occurredAt, String type, @Nullable String instrumentId,
       String calculation, String effect, String balance, Source source) {}
 
-  public record Cash(Stated opening, List<CashStep> steps, String expected, Stated reported, String difference) {}
+  public record Cash(Stated opening, String expected, Stated reported, String difference) {}
 
   public record Quote(String price, String observedAt, String availableAt, String sourceId, Source source) {}
 
@@ -103,7 +105,20 @@ public final class Trace {
     result.book().instruments().forEach(i -> instruments.putIfAbsent(i.id(), i));
   }
 
-  public Bridge bridge() {
+  /** The rows behind one driver, or behind the flows, largest first whatever the sign. */
+  public List<Line> lines(String name) {
+    if (name.equals("CURRENCY")) {
+      return List.of(currencyLine());
+    }
+    List<Amount> amounts = amounts().get(name);
+    require(amounts != null, "driver must be FLOWS, MARKET, EXECUTION, INCOME, FEES or CURRENCY");
+    return amounts.stream()
+        .sorted(Comparator.comparing((Amount a) -> a.usd().abs()).reversed().thenComparing(Amount::label))
+        .map(a -> new Line(a.label(), a.calculation(), plain(a.usd()),
+            display(a.usd().multiply(valuation.closingFx())), a.sources())).toList();
+  }
+
+  private Map<String, List<Amount>> amounts() {
     List<Amount> flows = new ArrayList<>();
     List<Amount> market = new ArrayList<>();
     List<Amount> execution = new ArrayList<>();
@@ -135,41 +150,41 @@ public final class Trace {
         }
       }
     }
+    return Map.of("FLOWS", flows, "MARKET", market, "EXECUTION", execution, "INCOME", income, "FEES", fees);
+  }
+
+  public Bridge bridge() {
+    Map<String, List<Amount>> amounts = amounts();
     Attribution a = valuation.attribution();
-    List<Driver> drivers = List.of(driver("MARKET", market, a.market()), driver("EXECUTION", execution, a.execution()),
-        driver("INCOME", income, a.income()), driver("FEES", fees, a.fees()), currency());
+    List<Driver> drivers = List.of(driver("MARKET", amounts, a.market()), driver("EXECUTION", amounts, a.execution()),
+        driver("INCOME", amounts, a.income()), driver("FEES", amounts, a.fees()),
+        new Driver("CURRENCY", null, display(a.currency())));
     BigDecimal shown = drivers.stream().map(d -> new BigDecimal(d.gbp())).reduce(BigDecimal.ZERO, BigDecimal::add);
     return new Bridge(set.calendar().zone().getId(), set.calendar().closeOf(opening), set.calendar().closeOf(closing),
         plain(valuation.openingUsd()), display(valuation.openingGbp()), plain(valuation.ledger().netFlow()),
-        display(valuation.flowGbp()), lines(flows), drivers,
+        display(valuation.flowGbp()), drivers,
         new BigDecimal(display(a.economicPnl())).subtract(shown).toPlainString(), display(a.residual()),
         display(a.economicPnl()), plain(valuation.closingUsd()), display(valuation.closingGbp()),
         result.openingStatus().name(), result.externalStatus().name());
   }
 
-  private Driver currency() {
+  private Line currencyLine() {
     String calculation = plain(valuation.openingUsd()) + " × (" + rate(valuation.closingFx()) + " − "
         + rate(valuation.openingFx()) + ") GBP per USD, rates shown to 8 places";
     List<Source> sources = new ArrayList<>();
     for (LocalDate session : List.of(closing, opening)) {
       rows(Role.FX, session).forEach(row -> sources.add(source(Role.FX, session, row)));
     }
-    String gbp = display(valuation.attribution().currency());
-    return new Driver("CURRENCY", null, gbp, List.of(new Line("Opening book", calculation, null, gbp, sources)));
+    return new Line("Opening book", calculation, null, display(valuation.attribution().currency()), sources);
   }
 
   /** The lines must add up to the driver exactly, or the explanation would be of something else. */
-  private Driver driver(String name, List<Amount> amounts, BigDecimal gbp) {
-    BigDecimal usd = amounts.stream().map(Amount::usd).reduce(BigDecimal.ZERO, BigDecimal::add);
+  private Driver driver(String name, Map<String, List<Amount>> amounts, BigDecimal gbp) {
+    BigDecimal usd = amounts.get(name).stream().map(Amount::usd).reduce(BigDecimal.ZERO, BigDecimal::add);
     if (usd.multiply(valuation.closingFx()).compareTo(gbp) != 0) {
       throw new IllegalStateException("The lines of " + name + " do not add up to it");
     }
-    return new Driver(name, plain(usd), display(gbp), lines(amounts));
-  }
-
-  private List<Line> lines(List<Amount> amounts) {
-    return amounts.stream().map(a -> new Line(a.label(), a.calculation(), plain(a.usd()),
-        display(a.usd().multiply(valuation.closingFx())), a.sources())).toList();
+    return new Driver(name, plain(usd), display(gbp));
   }
 
   public List<Holding> holdings() {
@@ -183,6 +198,14 @@ public final class Trace {
   }
 
   public Cash cash() {
+    Stated reported = stated(Role.CONTROL_CASH, closing, r -> true, "amount");
+    BigDecimal expected = valuation.ledger().cash();
+    return new Cash(stated(Role.OPENING_CASH, opening, r -> true, "amount"), plain(expected), reported,
+        plain(expected.subtract(new BigDecimal(reported.amount()))));
+  }
+
+  /** Every event that moved cash, in the order applied. */
+  public List<CashStep> cashSteps() {
     BigDecimal balance = result.book().openingCash();
     List<CashStep> steps = new ArrayList<>();
     for (Event event : result.book().events()) {
@@ -213,10 +236,7 @@ public final class Trace {
       steps.add(new CashStep(event.id(), row(event).values().get("occurred_at"), type, instrument, calculation,
           plain(effect), plain(balance), source(event)));
     }
-    Stated reported = stated(Role.CONTROL_CASH, closing, r -> true, "amount");
-    BigDecimal expected = valuation.ledger().cash();
-    return new Cash(stated(Role.OPENING_CASH, opening, r -> true, "amount"), steps, plain(expected), reported,
-        plain(expected.subtract(new BigDecimal(reported.amount()))));
+    return steps;
   }
 
   /** Empty if neither the book nor the statement knows the instrument. */

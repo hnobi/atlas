@@ -12,10 +12,10 @@ export type RunDetail = Schemas['RunView']
 export type Exception = Schemas['ExceptionView']
 export type Bridge = Schemas['Bridge']
 export type Driver = Schemas['Driver']
-export type Line = Schemas['Line']
 export type Source = Schemas['Source']
 export type Stated = Schemas['Stated']
 export type Cash = Schemas['Cash']
+export type CashStep = Schemas['CashStep']
 export type Holding = Schemas['Holding']
 export type Instrument = Schemas['InstrumentTrace']
 export type Quote = Schemas['Quote']
@@ -180,6 +180,22 @@ export const api = {
 
   cash: (bookId: string, runId: string, signal: AbortSignal) =>
     answer(client.GET('/v1/books/{bookId}/runs/{runId}/cash', { params: { path: { bookId, runId } }, signal })),
+
+  lines: (bookId: string, runId: string, driver: string, cursor: string | undefined, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs/{runId}/bridge/lines', {
+        params: { path: { bookId, runId }, query: { driver, cursor } },
+        signal,
+      }),
+    ),
+
+  cashSteps: (bookId: string, runId: string, cursor: string | undefined, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs/{runId}/cash/steps', {
+        params: { path: { bookId, runId }, query: { cursor } },
+        signal,
+      }),
+    ),
 
   risk: (bookId: string, runId: string, signal: AbortSignal) =>
     answer(client.GET('/v1/books/{bookId}/runs/{runId}/risk', { params: { path: { bookId, runId } }, signal })),

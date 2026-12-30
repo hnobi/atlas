@@ -147,6 +147,20 @@ class ValidateTest extends BatchSetTestBase {
     assertTrue(validate().text().contains("larger than 1 MB"));
   }
 
+  /** Each file is small enough alone. The supplier chooses how many there are. */
+  @Test
+  void aSetWithTooManyLargeFilesIsRefused() throws IOException {
+    String header = Files.readString(dir.resolve("activity.csv")).lines().findFirst().orElseThrow() + "\n";
+    String large = header + "x".repeat(15 * 1024 * 1024);
+    for (String name : List.of("activity", "prices-opening", "prices-closing", "instruments")) {
+      supply(name + ".csv", large, 1);
+    }
+    assertFalse(validate().text().contains("64 MB"), "60 MB are not too much");
+    supply("opening-positions.csv", large, 1);
+    assertEquals(2, validate().exit());
+    assertTrue(validate().text().contains("larger than 64 MB together"));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"policy", "calendar"})
   void anOversizedPolicyOrCalendarIsRefused(String name) throws IOException {

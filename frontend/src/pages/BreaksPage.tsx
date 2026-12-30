@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { api, ApiError, type Exception, type Investigation } from '../api/client'
+import { api, ApiError, type Cash, type Exception, type Investigation } from '../api/client'
 import { describe, utc } from '../format'
 import { useRequestKey } from '../requestKey'
-import { Answer, Badge, Failure, PageTitle, TableBox } from '../ui'
+import { Answer, Badge, Failure, Loading, PageTitle, TableBox } from '../ui'
 import { useRun } from './RunLayout'
 import { CashTrace, InstrumentTrace } from './Trace'
+import { More, usePages } from './usePages'
 
 export function BreaksPage() {
   const { run } = useRun()
@@ -119,7 +120,7 @@ function Evidence({ exception: e }: { exception: Exception }) {
     <>
       {e.kind === 'CASH' && (
         <Answer query={cash} what="the cash entries">
-          {(c) => <CashTrace cash={c} />}
+          {(c) => <CashEntries cash={c} />}
         </Answer>
       )}
       {instrumentId !== undefined && (
@@ -138,6 +139,23 @@ function Evidence({ exception: e }: { exception: Exception }) {
           <Link to={`/books/${book.id}/runs/${run.id}`}>See how Atlas reached its figures</Link>
         </p>
       )}
+    </>
+  )
+}
+
+function CashEntries({ cash }: { cash: Cash }) {
+  const { book, run, scope } = useRun()
+  const { rows, more } = usePages([...scope, 'cash steps'], (cursor, signal) =>
+    api.cashSteps(book.id, run.id, cursor, signal),
+  )
+  return (
+    <>
+      {rows ? (
+        <CashTrace cash={cash} steps={rows} unfinished={more.exists} />
+      ) : (
+        !more.error && <Loading what="the cash entries" />
+      )}
+      <More more={more} what="entries" />
     </>
   )
 }

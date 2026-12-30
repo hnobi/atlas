@@ -82,10 +82,15 @@ public final class BatchValidator {
 
   /** For files that arrive. */
   public static ValidationResult validate(SourceFile manifestFile, InputFiles files) {
+    return validate(readArriving(manifestFile), Limits.withinSetSize(manifestFile, files), true);
+  }
+
+  /** What a set says it is, before any of its files is read. */
+  public static RunManifest readArriving(SourceFile manifestFile) {
     Limits.requireSettings(manifestFile);
     RunManifest manifest = RunManifest.read(manifestFile.content());
     Limits.requireRows(manifest);
-    return validate(manifest, files, true);
+    return manifest;
   }
 
   /** For files that Atlas accepted earlier, whatever its limits were then. */

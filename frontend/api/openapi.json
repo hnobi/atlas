@@ -534,6 +534,75 @@
         "tags" : [ "api-controller" ]
       }
     },
+    "/v1/books/{bookId}/runs/{runId}/bridge/lines" : {
+      "get" : {
+        "operationId" : "bridgeLines",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "query",
+          "name" : "driver",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "cursor",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "default" : "0"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 50
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PageViewLine"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
     "/v1/books/{bookId}/runs/{runId}/cash" : {
       "get" : {
         "operationId" : "cash",
@@ -560,6 +629,68 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/Cash"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/cash/steps" : {
+      "get" : {
+        "operationId" : "cashSteps",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "query",
+          "name" : "cursor",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "default" : "0"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 50
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PageViewCashStep"
                 }
               }
             },
@@ -1826,12 +1957,6 @@
           "externalValuation" : {
             "type" : "string"
           },
-          "flows" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/Line"
-            }
-          },
           "netFlowGbp" : {
             "type" : "string"
           },
@@ -1864,7 +1989,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "closingClose", "closingGbp", "closingUsd", "drivers", "externalValuation", "flows", "netFlowGbp", "netFlowUsd", "openingBook", "openingClose", "openingGbp", "openingUsd", "pnlGbp", "residualGbp", "roundingGbp", "timeZone" ]
+        "required" : [ "closingClose", "closingGbp", "closingUsd", "drivers", "externalValuation", "netFlowGbp", "netFlowUsd", "openingBook", "openingClose", "openingGbp", "openingUsd", "pnlGbp", "residualGbp", "roundingGbp", "timeZone" ]
       },
       "Cash" : {
         "type" : "object",
@@ -1880,15 +2005,9 @@
           },
           "reported" : {
             "$ref" : "#/components/schemas/Stated"
-          },
-          "steps" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/CashStep"
-            }
           }
         },
-        "required" : [ "difference", "expected", "opening", "reported", "steps" ]
+        "required" : [ "difference", "expected", "opening", "reported" ]
       },
       "CashStep" : {
         "type" : "object",
@@ -2020,12 +2139,6 @@
           "gbp" : {
             "type" : "string"
           },
-          "lines" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/Line"
-            }
-          },
           "name" : {
             "type" : "string"
           },
@@ -2033,7 +2146,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "gbp", "lines", "name" ]
+        "required" : [ "gbp", "name" ]
       },
       "DriversView" : {
         "type" : "object",
@@ -2514,6 +2627,21 @@
         },
         "required" : [ "items" ]
       },
+      "PageViewCashStep" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CashStep"
+            }
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "items" ]
+      },
       "PageViewExceptionView" : {
         "type" : "object",
         "properties" : {
@@ -2536,6 +2664,21 @@
             "type" : "array",
             "items" : {
               "$ref" : "#/components/schemas/Holding"
+            }
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "items" ]
+      },
+      "PageViewLine" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Line"
             }
           },
           "nextCursor" : {

@@ -213,10 +213,10 @@ const detail = (id: string, changes = {}) => ({
 const line = { label: 'fill-9', calculation: '1 × (2 − 3)', usd: '-1.00', gbp: '-0.80', sources: [{ file: 'activity.csv', row: 4, line: 5 }] }
 const bridge = {
   timeZone: 'America/New_York', openingClose: '2025-01-02T21:00:00Z', closingClose: '2025-01-03T21:00:00Z',
-  openingUsd: '125', openingGbp: '100.00', netFlowUsd: '0', netFlowGbp: '0.00', flows: [],
+  openingUsd: '125', openingGbp: '100.00', netFlowUsd: '0', netFlowGbp: '0.00',
   drivers: [
-    { name: 'MARKET', usd: '-12.50', gbp: '-10.01', lines: [line] },
-    { name: 'CURRENCY', gbp: '0.02', lines: [] },
+    { name: 'MARKET', usd: '-12.50', gbp: '-10.01' },
+    { name: 'CURRENCY', gbp: '0.02' },
   ],
   roundingGbp: '-0.01', residualGbp: '0.00', pnlGbp: '-10.00', closingUsd: '112.5', closingGbp: '90.00',
   openingBook: 'UNVERIFIED', externalValuation: 'UNVERIFIED',
@@ -234,15 +234,69 @@ const at = (path: string) => `GET /v1/books/a/runs/${path}`
 const books = { 'GET /v1/books': { items: [book('a')] } }
 
 test('a driver shows its signed amounts and opens the rows behind it', async () => {
-  serve({ ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge })
+  serve({ ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge, [at('r1/bridge/lines')]: { items: [line] } })
   open('/books/a/runs/r1')
   const table = within(await screen.findByRole('region', { name: 'Drivers of the P&L' }))
   expect(within(table.getByRole('row', { name: /^Market/ })).getByText('−£10.01')).toBeTruthy()
   expect(within(table.getByRole('row', { name: /^Currency/ })).getByText('None')).toBeTruthy()
   table.getByRole('button', { name: 'Market' }).focus()
   await userEvent.keyboard('{Enter}')
-  expect(screen.getByRole('row', { name: /fill-9.*activity.csv row 4/ })).toBeTruthy()
+  expect(await screen.findByRole('row', { name: /fill-9.*activity.csv row 4/ })).toBeTruthy()
   expect(screen.getAllByText('America/New_York')).toHaveLength(1)
+})
+
+/** Answers with one item a page, and refuses the last page once. */
+function paged<T>(items: T[]) {
+  let refused = false
+  return async (request: Request) => {
+    const n = Number(new URL(request.url).searchParams.get('cursor') ?? 0)
+    if (n === items.length - 1 && !refused) {
+      refused = true
+      return json({ code: 'X', message: 'Not now', traceId: 't' }, 400)
+    }
+    return json({ items: [items[n]], nextCursor: n + 1 < items.length ? String(n + 1) : undefined })
+  }
+}
+
+test('a long driver is shown a page at a time, and a page that fails can be asked for again', async () => {
+  const lines = ['fill-1', 'fill-2', 'fill-3'].map((label) => ({ ...line, label }))
+  const server = serve({
+    ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge, [at('r1/bridge/lines')]: paged(lines),
+  })
+  open('/books/a/runs/r1?driver=MARKET')
+  await screen.findByRole('row', { name: /fill-1/ })
+  expect(screen.queryByRole('row', { name: /fill-2/ })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Show more rows' }))
+  await screen.findByRole('row', { name: /fill-2/ })
+  await userEvent.click(screen.getByRole('button', { name: 'Show more rows' }))
+  await screen.findByText(/Not now/)
+  expect(screen.getByRole('row', { name: /fill-1/ })).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await screen.findByRole('row', { name: /fill-3/ })
+  expect(screen.queryByRole('button', { name: 'Show more rows' })).toBeNull()
+  expect(new URL(server.requests.at(-1)!.url).searchParams.get('driver')).toBe('MARKET')
+})
+
+test('cash that is not all shown says so between the entries and the total', async () => {
+  const steps = [1, 2, 3].map((n) => ({
+    eventId: `flow-${n}`, occurredAt: '2025-01-03T10:00:00-05:00', type: 'FLOW', calculation: '1', effect: '1',
+    balance: String(n), source: { file: 'activity.csv', row: n, line: n + 1 },
+  }))
+  const stated = { amount: '0.00', file: 'c.csv', producingSystem: 's', source: { file: 'c.csv', row: 1, line: 2 } }
+  serve({
+    ...books, [at('r1')]: detail('r1', { data: 'BLOCKED', risk: 'PROVISIONAL', exceptions: [cashBreak] }),
+    [at('r1/bridge')]: bridge, [at('r1/exceptions/x1')]: { exception: cashBreak, notes: [], assignees: [], version: '"0"' },
+    [at('r1/cash')]: { opening: stated, expected: '3', reported: stated, difference: '3' }, [at('r1/cash/steps')]: paged(steps),
+  })
+  open('/books/a/runs/r1/breaks?exception=x1')
+  await screen.findByText(/More entries come here/)
+  await userEvent.click(screen.getByRole('button', { name: 'Show more entries' }))
+  await screen.findByRole('row', { name: /flow-2/ })
+  expect(screen.getByText(/More entries come here/)).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: 'Show more entries' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+  await screen.findByRole('row', { name: /flow-3/ })
+  expect(screen.queryByText(/More entries come here/)).toBeNull()
 })
 
 test('blocked figures are marked provisional and a superseded run links to its replacement', async () => {
@@ -301,10 +355,11 @@ test('someone else assigning first is explained, and the comment being written s
     ...books, [at('r1')]: detail('r1', { data: 'BLOCKED', risk: 'PROVISIONAL', exceptions: [cashBreak] }),
     [at('r1/bridge')]: bridge, [at('r1/exceptions/x1')]: exception,
     [at('r1/cash')]: {
-      opening: { amount: '10.00', file: 'o.csv', producingSystem: 's', source: { file: 'o.csv', row: 1, line: 2 } }, steps: [],
+      opening: { amount: '10.00', file: 'o.csv', producingSystem: 's', source: { file: 'o.csv', row: 1, line: 2 } },
       expected: '10.00', difference: '1.00',
       reported: { amount: '9.00', file: 'c.csv', producingSystem: 's', source: { file: 'c.csv', row: 1, line: 2 } },
     },
+    [at('r1/cash/steps')]: { items: [] },
     'POST /v1/books/a/runs/r1/exceptions/x1/assignments': async () =>
       json({ code: 'EXCEPTION_CHANGED', message: 'm', traceId: 't' }, 412),
   })

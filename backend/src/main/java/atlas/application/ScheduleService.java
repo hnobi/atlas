@@ -58,10 +58,13 @@ public final class ScheduleService {
   private static final Duration CALCULATION_LIMIT = Duration.ofMinutes(15);
   private static final Duration CALENDAR_NOTICE = Duration.ofDays(14);
 
-  /** A set in the inbox that can be stored. */
-  private record Arrival(String folder, SourceFile manifest, HashMap<String, SourceFile> files, RunManifest set) {}
+  /** A folder of the inbox with a set that is not stored yet. Its files are not read yet either. */
+  private record Waiting(Path folder, LocalDate session, Instant cutoff) {}
 
-  private record Inbox(List<Arrival> arrivals, List<Condition> wrong) {}
+  /** A set that can be stored, with all its files in memory. */
+  private record Arrival(SourceFile manifest, HashMap<String, SourceFile> files) {}
+
+  private record Inbox(List<Waiting> waiting, List<Condition> wrong) {}
 
   public record Verified(Stored stored, int runs, List<UUID> unreproducible) {
     public boolean sound() {
@@ -142,7 +145,14 @@ public final class ScheduleService {
   private void check(Schedule s) {
     Instant now = clock.instant();
     Inbox inbox = read(s, now);
-    for (Arrival a : inbox.arrivals()) {
+    for (Waiting w : inbox.waiting()) { // One at a time, because many sets do not fit in memory together.
+      Arrival a;
+      try {
+        a = arrival(s, w.folder());
+      } catch (InvalidInputException | RefusedException e) {
+        inbox.wrong().add(new Condition(Kind.REFUSED_INPUT, label(w.folder()), null, null));
+        continue;
+      }
       database.inTransaction(c -> {
         BookStore.lock(c, s.book().bookId());
         return BookStore.storeManifest(c, s.book(), a.manifest(), a.files(), ACTOR, null);
@@ -184,7 +194,7 @@ public final class ScheduleService {
 
   /** Each folder of the inbox holds one set. Nothing in it is changed. */
   private Inbox read(Schedule s, Instant now) {
-    List<Arrival> arrivals = new ArrayList<>();
+    List<Waiting> waiting = new ArrayList<>();
     List<Condition> wrong = new ArrayList<>();
     try (DirectoryStream<Path> folders = Files.newDirectoryStream(Path.of(s.inbox()))) {
       for (Path folder : folders) {
@@ -192,9 +202,10 @@ public final class ScheduleService {
           continue; // Still being copied, perhaps. If it never settles, the deadline passes.
         }
         try {
-          Arrival a = arrival(s, folder);
-          if (a != null) {
-            arrivals.add(a);
+          SourceFile manifest = InputFiles.in(folder).open("manifest.json");
+          if (!database.inTransaction(c -> BookStore.hasManifest(c, s.book().bookId(), manifest.sha256()))) {
+            RunManifest set = BatchValidator.readArriving(manifest);
+            waiting.add(new Waiting(folder, set.closingSession(), set.knowledgeCutoff()));
           }
         } catch (InvalidInputException | RefusedException e) {
           wrong.add(new Condition(Kind.REFUSED_INPUT, label(folder), null, null));
@@ -204,9 +215,9 @@ public final class ScheduleService {
       wrong.add(new Condition(Kind.INBOX_UNAVAILABLE, "inbox", null, null));
     }
     // A later cutoff corrects an earlier one, so it has to be calculated after it.
-    arrivals.sort(Comparator.comparing((Arrival a) -> a.set().closingSession())
-        .thenComparing(a -> a.set().knowledgeCutoff()).thenComparing(Arrival::folder));
-    return new Inbox(arrivals, wrong);
+    waiting.sort(Comparator.comparing(Waiting::session).thenComparing(Waiting::cutoff)
+        .thenComparing(w -> label(w.folder())));
+    return new Inbox(waiting, wrong);
   }
 
   private static boolean settled(Path folder, Instant now) throws IOException {
@@ -221,12 +232,8 @@ public final class ScheduleService {
     return !Files.getLastModifiedTime(folder).toInstant().isAfter(limit);
   }
 
-  /** Null if this set is stored already. */
   private Arrival arrival(Schedule s, Path folder) {
     SourceFile manifest = InputFiles.in(folder).open("manifest.json");
-    if (database.inTransaction(c -> BookStore.hasManifest(c, s.book().bookId(), manifest.sha256()))) {
-      return null;
-    }
     HashMap<String, SourceFile> files = new HashMap<>();
     ValidationResult set = BatchValidator.validate(manifest, InputFiles.recording(InputFiles.in(folder), files));
     require(set.accepted(), "The set has errors");
@@ -236,7 +243,7 @@ public final class ScheduleService {
       References.check(c, s.book(), set.manifest());
       return null;
     });
-    return new Arrival(label(folder), manifest, files, set.manifest());
+    return new Arrival(manifest, files);
   }
 
   /** The name comes from whoever delivers files, so only a plain one is repeated. */

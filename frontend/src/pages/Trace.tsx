@@ -1,4 +1,4 @@
-import type { Cash, Instrument, Quote, Source, Stated } from '../api/client'
+import type { Cash, CashStep, Instrument, Quote, Source, Stated } from '../api/client'
 import { digits, money, words } from '../format'
 import { Fact, TableBox } from '../ui'
 
@@ -11,7 +11,8 @@ const time = (text: string) => text.replace('T', ' ')
 
 const stated = (s: Stated) => (s.source ? `${s.file} row ${s.source.row}, from ${s.producingSystem}` : `No row in ${s.file}`)
 
-export function CashTrace({ cash }: { cash: Cash }) {
+/** Unfinished says that entries are missing from the middle, so nobody adds up what is shown. */
+export function CashTrace({ cash, steps, unfinished }: { cash: Cash; steps: CashStep[]; unfinished: boolean }) {
   return (
     <TableBox label="Cash from the opening book to the statement">
       <table>
@@ -35,7 +36,7 @@ export function CashTrace({ cash }: { cash: Cash }) {
             <td />
             <td>{stated(cash.opening)}</td>
           </tr>
-          {cash.steps.map((s) => (
+          {steps.map((s) => (
             <tr key={s.eventId}>
               <th scope="row">
                 {words(s.type)} {s.eventId}
@@ -52,6 +53,11 @@ export function CashTrace({ cash }: { cash: Cash }) {
               </td>
             </tr>
           ))}
+          {unfinished && (
+            <tr>
+              <td colSpan={6}>More entries come here. They are not shown yet.</td>
+            </tr>
+          )}
           <Compare
             expected={money(cash.expected, '$')}
             reported={money(cash.reported.amount, '$')}

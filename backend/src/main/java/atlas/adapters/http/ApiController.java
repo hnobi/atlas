@@ -197,14 +197,12 @@ class ApiController {
     return books.export(user.getSubject(), bookId, runId).getBytes(StandardCharsets.UTF_8);
   }
 
-  /** Sorted, then by instrument ID. The figures never change, so the cursor is a position. */
+  /** Sorted, then by instrument ID. */
   @GetMapping("/books/{bookId}/runs/{runId}/holdings")
   PageView<Holding> holdings(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
       @PathVariable UUID runId, @RequestParam(defaultValue = "value") String sort,
       @RequestParam(defaultValue = "true") boolean descending, @RequestParam(defaultValue = "0") String cursor,
       @RequestParam(defaultValue = "50") int limit) {
-    require(limit >= 1 && limit <= MAX_PAGE, "limit must be from 1 to " + MAX_PAGE);
-    require(cursor.matches("[0-9]{1,9}"), "cursor must be a nextCursor from an earlier page");
     Comparator<Holding> order = switch (sort) {
       case "value" -> Comparator.comparing(h -> new BigDecimal(h.valueUsd()));
       case "units" -> Comparator.comparing(h -> new BigDecimal(h.units()));
@@ -214,20 +212,34 @@ class ApiController {
     };
     List<Holding> sorted = books.trace(user.getSubject(), bookId, runId).holdings().stream()
         .sorted((descending ? order.reversed() : order).thenComparing(Holding::instrumentId)).toList();
-    int from = Math.min(Integer.parseInt(cursor), sorted.size());
-    int to = Math.min(from + limit, sorted.size());
-    return new PageView<>(sorted.subList(from, to), to < sorted.size() ? String.valueOf(to) : null);
+    return page(sorted, cursor, limit);
   }
 
-  /** How the opening value became the closing value, down to source rows. */
+  /** How the opening value became the closing value. */
   @GetMapping("/books/{bookId}/runs/{runId}/bridge")
   Trace.Bridge bridge(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
     return books.trace(user.getSubject(), bookId, runId).bridge();
   }
 
+  /** The source rows behind one driver, or behind the net flows as FLOWS. Largest first, then by label. */
+  @GetMapping("/books/{bookId}/runs/{runId}/bridge/lines")
+  PageView<Trace.Line> bridgeLines(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @PathVariable UUID runId, @RequestParam String driver, @RequestParam(defaultValue = "0") String cursor,
+      @RequestParam(defaultValue = "50") int limit) {
+    return page(books.trace(user.getSubject(), bookId, runId).lines(driver), cursor, limit);
+  }
+
   @GetMapping("/books/{bookId}/runs/{runId}/cash")
   Trace.Cash cash(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
     return books.trace(user.getSubject(), bookId, runId).cash();
+  }
+
+  /** Every entry between the opening and the expected cash, in the order applied. */
+  @GetMapping("/books/{bookId}/runs/{runId}/cash/steps")
+  PageView<Trace.CashStep> cashSteps(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @PathVariable UUID runId, @RequestParam(defaultValue = "0") String cursor,
+      @RequestParam(defaultValue = "50") int limit) {
+    return page(books.trace(user.getSubject(), bookId, runId).cashSteps(), cursor, limit);
   }
 
   @GetMapping("/books/{bookId}/runs/{runId}/instruments/{instrumentId}")
@@ -345,6 +357,15 @@ class ApiController {
 
   private JsonNode figures(OidcUser user, UUID bookId, UUID runId) {
     return Views.read(books.figures(user.getSubject(), bookId, runId));
+  }
+
+  /** Only for figures of a finished run. They never change, so the cursor is a position. */
+  private static <T> PageView<T> page(List<T> items, String cursor, int limit) {
+    require(limit >= 1 && limit <= MAX_PAGE, "limit must be from 1 to " + MAX_PAGE);
+    require(cursor.matches("[0-9]{1,9}"), "cursor must be a nextCursor from an earlier page");
+    int from = Math.min(Integer.parseInt(cursor), items.size());
+    int to = Math.min(from + limit, items.size());
+    return new PageView<>(items.subList(from, to), to < items.size() ? String.valueOf(to) : null);
   }
 
   private static <T> PageView<T> all(List<T> items) {

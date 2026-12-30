@@ -140,6 +140,7 @@ class HoldingsBenchmark extends ApiTestBase {
     read("Book list", "/v1/books");
     read("Run", path);
     read("Bridge", path + "/bridge");
+    read("Bridge rows, first page", path + "/bridge/lines?driver=MARKET");
     read("Holdings, first page", path + "/holdings");
     read("One holding", path + "/instruments/" + Workload.id(0));
     read("Risk", path + "/risk");

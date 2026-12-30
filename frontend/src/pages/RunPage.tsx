@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
-import { api, type Bridge, type Driver, type Line } from '../api/client'
+import { api, type Bridge, type Driver } from '../api/client'
 import { isNegative, money, words } from '../format'
-import { Answer, Fact, PageTitle, TableBox } from '../ui'
+import { Answer, Fact, Loading, PageTitle, TableBox } from '../ui'
 import { useRun } from './RunLayout'
 import { Sources } from './Trace'
+import { More, usePages } from './usePages'
 
 const CHECKS: Record<string, string> = {
   VERIFIED: 'Agrees',
@@ -58,7 +59,7 @@ export function RunPage() {
 function Drivers({ bridge }: { bridge: Bridge }) {
   const [params, setParams] = useSearchParams()
   const selected = params.get('driver')
-  const lines = selected === 'FLOWS' ? bridge.flows : bridge.drivers.find((d) => d.name === selected)?.lines
+  const known = selected === 'FLOWS' || bridge.drivers.some((d) => d.name === selected)
   const select = (name: string) => setParams(name === selected ? {} : { driver: name }, { replace: true })
   const row = (name: string, label: string, usd: string | undefined, gbp: string) => (
     <tr key={name} className={name === selected ? 'selected' : undefined}>
@@ -104,7 +105,7 @@ function Drivers({ bridge }: { bridge: Bridge }) {
       <p className="quiet">
         Unexplained difference {money(bridge.residualGbp, '£', true)}. Each line is rounded only for display.
       </p>
-      {selected && lines && <Lines title={selected === 'FLOWS' ? 'Net flows' : words(selected)} lines={lines} />}
+      {selected && known && <Lines key={selected} driver={selected} />}
     </section>
   )
 }
@@ -132,15 +133,23 @@ function Bars({ drivers }: { drivers: Driver[] }) {
   )
 }
 
-function Lines({ title, lines }: { title: string; lines: Line[] }) {
+function Lines({ driver }: { driver: string }) {
+  const { book, run, scope } = useRun()
+  const title = driver === 'FLOWS' ? 'Net flows' : words(driver)
+  const { rows, more } = usePages([...scope, 'lines', driver], (cursor, signal) =>
+    api.lines(book.id, run.id, driver, cursor, signal),
+  )
   return (
     <section aria-labelledby="lines" aria-live="polite">
       <h3 id="lines">{title}: source rows</h3>
-      {lines.length === 0 ? (
+      {!rows ? (
+        !more.error && <Loading what="the rows" />
+      ) : rows.length === 0 ? (
         <p>No row of any file contributed to this.</p>
       ) : (
         <TableBox label={`Rows behind ${title.toLowerCase()}`}>
           <table>
+            <caption>Largest first, whether a gain or a loss.</caption>
             <thead>
               <tr>
                 <th scope="col">Entry</th>
@@ -151,7 +160,7 @@ function Lines({ title, lines }: { title: string; lines: Line[] }) {
               </tr>
             </thead>
             <tbody>
-              {lines.map((l) => (
+              {rows.map((l) => (
                 <tr key={l.label}>
                   <th scope="row">{l.label}</th>
                   <td>{l.calculation}</td>
@@ -166,6 +175,7 @@ function Lines({ title, lines }: { title: string; lines: Line[] }) {
           </table>
         </TableBox>
       )}
+      <More more={more} what="rows" />
     </section>
   )
 }

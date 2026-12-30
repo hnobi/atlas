@@ -348,6 +348,28 @@ class ScheduleIT extends DatabaseTestBase {
     assertEquals(3, count("incident where kind <> 'CALENDAR_ENDING'"));
   }
 
+  /** The files are read after the order is decided, and a set that turns out to be wrong does not stop the next. */
+  @Test
+  void setsThatWaitTogetherAreTakenInOrderAndOneBadOneIsSkipped() throws Exception {
+    deliver(nextDay, "a-monday", DUE);
+    deliver(dir, "z-friday", DUE);
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T09:00:00Z"));
+    deliver(dir, "a-friday-corrected", DUE);
+    replace("control-cash.csv", "8579.00", "8578.00");
+    Files.writeString(dir.resolve("activity.csv"), "not what the manifest attests");
+    deliver(dir, "b-broken", DUE);
+    at(NEXT_DUE).check();
+    assertEquals(List.of("REFUSED_INPUT b-broken"), open());
+    assertEquals(3, count("manifest"));
+    assertEquals(0, atlas("work").exit());
+    at(NEXT_DUE.plusSeconds(60)).check();
+    JsonNode runs = atlas("history", ORGANISATION, BOOK).json().get("runs");
+    assertEquals(3, runs.size(), "the first Friday set is calculated before its correction");
+    assertEquals(1, count("run where supersedes_id is not null"));
+    assertEquals(1, count("run m join run f on f.id = m.previous_run_id where f.supersedes_id is not null"));
+    assertEquals(List.of("REFUSED_INPUT b-broken"), open());
+  }
+
   @Test
   void aSetForAnotherBookIsRefusedAndAMissingInboxIsNoticed() throws Exception {
     assertEquals(0, atlas("register", ORGANISATION, "Other").exit());

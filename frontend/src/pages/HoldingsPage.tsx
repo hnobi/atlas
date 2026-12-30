@@ -1,11 +1,12 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useLayoutEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
 import { api, type Holding, type HoldingOrder } from '../api/client'
 import { digits, money } from '../format'
-import { Answer, Badge, Failure, Loading, PageTitle, TableBox } from '../ui'
+import { Answer, Badge, Loading, PageTitle, TableBox } from '../ui'
 import { useRun } from './RunLayout'
 import { InstrumentTrace } from './Trace'
+import { More, usePages } from './usePages'
 
 const COLUMNS: { sort: HoldingOrder['sort']; label: string }[] = [
   { sort: 'instrument', label: 'Instrument' },
@@ -23,24 +24,18 @@ export function HoldingsPage() {
   const { book, run, scope } = useRun()
   const [params, setParams] = useSearchParams()
   const order = orderFrom(params)
-  const holdings = useInfiniteQuery({
-    queryKey: [...scope, 'holdings', order],
-    queryFn: ({ pageParam, signal }) => api.holdings(book.id, run.id, order, pageParam, signal),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.nextCursor,
-    staleTime: Infinity,
-  })
+  const { rows, more } = usePages([...scope, 'holdings', order], (cursor, signal) =>
+    api.holdings(book.id, run.id, order, cursor, signal),
+  )
   const change = (values: Record<string, string>) => {
     const next = new URLSearchParams(params)
     Object.entries(values).forEach(([name, value]) => (value ? next.set(name, value) : next.delete(name)))
     setParams(next, { replace: true })
   }
   const opened = params.get('instrument')
-  const rows = holdings.data?.pages.flatMap((p) => p.items)
   return (
     <>
       <PageTitle>Holdings</PageTitle>
-      {holdings.isError && <Failure error={holdings.error} onRetry={() => void holdings.refetch()} />}
       {rows?.length === 0 ? (
         <p>This book holds only cash. No positions are missing.</p>
       ) : (
@@ -78,22 +73,18 @@ export function HoldingsPage() {
             <tbody>
               {rows?.map((h) => (
                 <Row key={h.instrumentId} holding={h} onOpen={() => change({ instrument: h.instrumentId })} />
-              )) ?? (
+              )) ?? (!more.error && (
                 <tr>
                   <td colSpan={7}>
                     <Loading what="holdings" />
                   </td>
                 </tr>
-              )}
+              ))}
             </tbody>
           </table>
         </TableBox>
       )}
-      {holdings.hasNextPage && (
-        <button type="button" onClick={() => void holdings.fetchNextPage()} disabled={holdings.isFetchingNextPage}>
-          Show more holdings
-        </button>
-      )}
+      <More more={more} what="holdings" />
       <p className="quiet">Contribution is price, trading, income and fees. Currency is worked out for the whole book.</p>
       {opened && <Drawer key={opened} instrumentId={opened} onClose={() => change({ instrument: '' })} />}
     </>

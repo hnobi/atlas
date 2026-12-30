@@ -250,6 +250,21 @@ abstract class ApiTestBase extends DatabaseTestBase {
     return run;
   }
 
+  /** Every item of a paged list, in order, read a few at a time. */
+  static List<JsonNode> pages(Session who, String path, int limit) throws Exception {
+    List<JsonNode> items = new ArrayList<>();
+    String start = path + (path.contains("?") ? "&" : "?") + "limit=" + limit;
+    for (String next = start; next != null;) {
+      Reply page = who.get(next);
+      assertEquals(200, page.status(), next);
+      assertTrue(page.json().get("items").size() <= limit);
+      page.json().get("items").forEach(items::add);
+      JsonNode cursor = page.json().get("nextCursor");
+      next = cursor == null ? null : start + "&cursor=" + cursor.asText();
+    }
+    return items;
+  }
+
   /** The line a source points at, so that a wrong file, row or line cannot pass. */
   String sourceLine(JsonNode source) throws IOException {
     List<String> lines = Files.readAllLines(dir.resolve(source.get("file").asText()));

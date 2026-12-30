@@ -430,7 +430,7 @@ class ApiIT extends ApiTestBase {
         run + "/inputs", run + "/history", run + "/reviews", run + "/publications",
         run + "/publications/{publicationId}", run + "/publications/{publicationId}/report.json",
         run + "/publications/{publicationId}/report.html", "/v1/books/{bookId}/publications",
-        run + "/bridge", run + "/cash", run + "/risk", run + "/changes",
+        run + "/bridge", run + "/bridge/lines", run + "/cash", run + "/cash/steps", run + "/risk", run + "/changes",
         run + "/instruments/{instrumentId}", run + "/scenarios", run + "/scenarios/{scenarioId}",
         run + "/exceptions/{exceptionId}", run + "/exceptions/{exceptionId}/comments",
         run + "/exceptions/{exceptionId}/assignments")), paths);
@@ -463,7 +463,7 @@ class ApiIT extends ApiTestBase {
       Reply reply = analyst.get(path.replace("{bookId}", bookId).replace("{runId}", id)
           .replace("{manifestId}", body.get("manifestId").asText()).replace("{instrumentId}", AAPL)
           .replace("{exceptionId}", "x1").replace("{scenarioId}", scenario).replace("{publicationId}", publication)
-          + (path.endsWith("/changes") ? "?since=" + id : ""));
+          + (path.endsWith("/changes") ? "?since=" + id : path.endsWith("/lines") ? "?driver=MARKET" : ""));
       assertEquals(200, reply.status(), path);
       conforms(api, schema, reply.json(), path);
     }
@@ -482,16 +482,55 @@ class ApiIT extends ApiTestBase {
     JsonNode cash = analyst.get(runPath(run) + "/cash").json();
     assertEquals("10000.00", cash.get("opening").get("amount").asText());
     List<String> balances = new ArrayList<>();
-    cash.get("steps").forEach(s -> balances.add(s.get("eventId").asText() + " " + s.get("balance").asText()));
+    List<JsonNode> steps = pages(analyst, runPath(run) + "/cash/steps", 1);
+    steps.forEach(s -> balances.add(s.get("eventId").asText() + " " + s.get("balance").asText()));
     assertEquals(List.of("flow-1 11000.00", "fill-1 8579.00"), balances);
     assertEquals("8579.00", cash.get("expected").asText());
     assertEquals("8578.00", cash.get("reported").get("amount").asText());
     assertEquals("1.00", cash.get("difference").asText());
-    assertTrue(sourceLine(cash.get("steps").get(1).get("source")).startsWith("fill-1,"));
+    assertTrue(sourceLine(steps.get(1).get("source")).startsWith("fill-1,"));
     assertTrue(sourceLine(cash.get("reported").get("source")).contains("8578.00"));
     assertTrue(sourceLine(cash.get("opening").get("source")).contains("10000.00"));
     // The limit is still broken, and still said to be.
     assertEquals(1, analyst.get(runPath(run) + "/risk").json().get("breaches").size());
+  }
+
+  private List<JsonNode> lines(String run, String driver) throws Exception {
+    return pages(analyst, runPath(run) + "/bridge/lines?driver=" + driver, 1);
+  }
+
+  /** Whoever reads only the first page sees what mattered most, and the last page is really the last. */
+  @Test
+  void longListsArePagedLargestFirstAndCashInTheOrderApplied() throws Exception {
+    List<String> flows = new ArrayList<>();
+    for (int i = 1; i <= 120; i++) {
+      String amount = (i % 2 == 0 ? "-" : "") + i;
+      append("activity.csv", "many-%03d,2025-01-03T11:00:00-05:00,%d,FLOW,,,,,%s".formatted(i, i + 2, amount));
+      flows.addFirst(amount);
+    }
+    replace("control-cash.csv", "8579.00", "8519.00"); // The new flows add up to -60.
+    String run = calculated(dir);
+    assertEquals("READY_FOR_REVIEW", analyst.get(runPath(run)).json().get("data").asText());
+
+    flows.addFirst("1000");
+    String path = runPath(run) + "/bridge/lines?driver=FLOWS";
+    assertEquals(50, analyst.get(path).json().get("items").size());
+    List<BigDecimal> shown = pages(analyst, path, 50).stream().map(l -> new BigDecimal(l.get("usd").asText())).toList();
+    assertEquals(flows, shown.stream().map(a -> a.stripTrailingZeros().toPlainString()).toList());
+
+    List<JsonNode> steps = pages(analyst, runPath(run) + "/cash/steps", 50);
+    assertEquals(122, steps.size());
+    BigDecimal balance = new BigDecimal(analyst.get(runPath(run) + "/cash").json().get("opening").get("amount").asText());
+    for (JsonNode s : steps) {
+      balance = balance.add(new BigDecimal(s.get("effect").asText()));
+      assertEquals(0, balance.compareTo(new BigDecimal(s.get("balance").asText())), s.toString());
+    }
+    assertEquals(0, balance.compareTo(new BigDecimal("8519.00")));
+
+    for (String bad : List.of("/bridge/lines?driver=TAX", "/bridge/lines", "/bridge/lines?driver=FEES&limit=101",
+        "/cash/steps?limit=0", "/cash/steps?cursor=-1")) {
+      assertEquals(400, analyst.get(runPath(run) + bad).status(), bad);
+    }
   }
 
   @Test
@@ -503,7 +542,12 @@ class ApiIT extends ApiTestBase {
     for (JsonNode d : bridge.get("drivers")) {
       assertEquals(reported.get(d.get("name").asText().toLowerCase(Locale.ROOT)), d.get("gbp"));
       sum = sum.add(new BigDecimal(d.get("gbp").asText()));
-      for (JsonNode line : d.get("lines")) {
+      List<JsonNode> lines = lines(run, d.get("name").asText());
+      if (d.has("usd")) {
+        assertEquals(0, new BigDecimal(d.get("usd").asText()).compareTo(lines.stream()
+            .map(l -> new BigDecimal(l.get("usd").asText())).reduce(BigDecimal.ZERO, BigDecimal::add)));
+      }
+      for (JsonNode line : lines) {
         assertFalse(line.get("sources").isEmpty());
         for (JsonNode source : line.get("sources")) {
           sourceLine(source);
@@ -513,11 +557,12 @@ class ApiIT extends ApiTestBase {
     assertEquals(bridge.get("pnlGbp").asText(), sum.toPlainString());
     JsonNode market = bridge.get("drivers").get(0);
     assertEquals("-49.00", market.get("usd").asText());
-    assertEquals("100 × (243.36 − 243.85)", market.get("lines").get(0).get("calculation").asText());
-    assertEquals(3, market.get("lines").get(0).get("sources").size());
+    assertEquals("100 × (243.36 − 243.85)", lines(run, "MARKET").getFirst().get("calculation").asText());
+    assertEquals(3, lines(run, "MARKET").getFirst().get("sources").size());
     assertEquals("13.60", bridge.get("drivers").get(1).get("usd").asText());
     assertEquals("-1", bridge.get("drivers").get(3).get("usd").asText());
-    assertEquals(4, bridge.get("drivers").get(4).get("lines").get(0).get("sources").size());
+    assertEquals(4, lines(run, "CURRENCY").getFirst().get("sources").size());
+    assertEquals(bridge.get("netFlowUsd").asText(), lines(run, "FLOWS").getFirst().get("usd").asText());
     assertEquals("America/New_York", bridge.get("timeZone").asText());
   }
 
@@ -729,7 +774,7 @@ class ApiIT extends ApiTestBase {
     String run = calculated(dir);
     grant("mo", "PORTFOLIO_MANAGER");
     for (Session outsider : List.of(new Session("mo"), new Session("stranger"))) {
-      for (String part : List.of("/bridge", "/cash", "/risk", "/holdings", "/instruments/" + AAPL,
+      for (String part : List.of("/bridge", "/bridge/lines?driver=MARKET", "/cash", "/cash/steps", "/risk", "/holdings", "/instruments/" + AAPL,
           "/exceptions/x1", "/changes?since=" + run, "/scenarios/" + UUID.randomUUID())) {
         assertEquals(404, outsider.get(runPath(run) + part).status(), part);
       }
@@ -805,15 +850,10 @@ class ApiIT extends ApiTestBase {
       }
     }
     int market = 0;
-    for (JsonNode driver : analyst.get(runPath(run) + "/bridge").json().get("drivers")) {
-      if (!driver.get("name").asText().equals("MARKET")) {
-        continue;
-      }
-      for (JsonNode line : driver.get("lines")) {
-        for (JsonNode source : line.get("sources")) {
-          assertTrue(sourceLine(source).contains(line.get("label").asText() + ","), line.toString());
-          market++;
-        }
+    for (JsonNode line : lines(run, "MARKET")) {
+      for (JsonNode source : line.get("sources")) {
+        assertTrue(sourceLine(source).contains(line.get("label").asText() + ","), line.toString());
+        market++;
       }
     }
     assertEquals(4 * 3, market, "a position and two prices for each holding");
