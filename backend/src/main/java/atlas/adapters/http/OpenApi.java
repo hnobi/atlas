@@ -1,5 +1,7 @@
 package atlas.adapters.http;
 
+import atlas.report.Comparison;
+import atlas.report.Trace;
 import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.media.Content;
@@ -31,7 +33,7 @@ class OpenApi {
           "application/json", new MediaType().schema(new Schema<>().$ref("#/components/schemas/ErrorView"))));
       api.getPaths().values().forEach(path -> path.readOperations().forEach(
           operation -> operation.getResponses().addApiResponse("default", error)));
-      Stream.of(Views.class.getDeclaredClasses(), ApiErrors.class.getDeclaredClasses())
+      Stream.of(Views.class, ApiErrors.class, Trace.class, Comparison.class).map(Class::getDeclaredClasses)
           .flatMap(Stream::of).filter(Class::isRecord).forEach(type -> schemas.forEach((name, schema) -> {
             // A generic record appears once for each type it holds, with that type added to its name.
             if (name.equals(type.getSimpleName())
@@ -39,8 +41,10 @@ class OpenApi {
               schema.setRequired(required(type));
             }
           }));
-      Schema<?> body = schemas.get("RunBody");
-      body.setRequired(List.copyOf(body.getProperties().keySet()));
+      for (String name : List.of("RunBody", "CommentBody", "ScenarioBody")) {
+        Schema<?> body = schemas.get(name);
+        body.setRequired(List.copyOf(body.getProperties().keySet()));
+      }
     };
   }
 

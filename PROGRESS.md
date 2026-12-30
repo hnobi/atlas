@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: D1, complete and awaiting review.** An import can be completed in the browser, and blocked books come first. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2, C1 and C2 are merged, with no separate review recorded. There has been no pilot.
+**Current stage: D2, complete and awaiting review.** In the browser, a cash discrepancy can be traced to its source rows, a shock tested and two revisions compared. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2, C1, C2 and D1 are merged, with no separate review recorded. There has been no pilot.
 
 Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -19,6 +19,8 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | C2 test strength | Nine deliberate faults each made the suite fail: receipt not rechecked under the lock, retry skipping the permission check, stale revision accepted, CSRF off, portfolio manager reading unpublished runs, run readable through another book, revoked grant still working, live lease stolen, report not reproducible. One-off, not saved | |
 | D1 | 16 component tests and 4 browser tests passed, with 142 unit tests and 35 on PostgreSQL. In Chrome against the packaged jar: a set with errors is explained cell by cell and refused, a second set is imported by one person and calculated by another, and its blocked book moves above one that is first by name. Pages are checked for accessibility faults with axe and for sideways scrolling at 390 px. Four faults that no test had caught were found by looking at the screenshots, and fixed | Review |
 | D1 test strength | Seven deliberate faults. Six made a suite fail at once: retry with a new key, old rows under a new filter, private data kept after the session ends, blocked runs not first, preview without the role, API change not in the approved description. The seventh, one cache shared by all books, was not caught until a test was added. One-off, not saved | |
+| D2 | 147 unit tests, 45 on PostgreSQL (29 of them in `ApiIT`), 28 component tests and 6 browser tests passed. In Chrome against the packaged jar: a statement one dollar short is followed to `activity.csv` and `control-cash.csv`, assigned and commented on. Equity is shocked by −100% without changing the report. The corrected set makes revision 2, and the comparison shows the one changed cell, who imported it and why. Every driver shown is compared with the API's answer. Pages are checked with axe and for sideways scrolling at 1440 and 390 px, with screenshots of clear, breach, provisional and unavailable runs. The worked example's stress of £22,962.24 is unchanged, and the Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A D1 database with a stored run was upgraded and read back | Review |
+| D2 test strength | Fourteen deliberate faults each made a suite fail: stale assignment accepted, scenario open to readers, unreproducible figures explained, fee left out of the cash trace, holdings sorted as text, comment on a missing exception, wrong source line, policy change not compared, one cache for all runs, stale result not marked, blocked not marked provisional, percent sent as given, header lost while sorting, amounts passed through a number. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
 
@@ -122,13 +124,34 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Stale data | Book, person and filter are part of every cache key. Loading shows a placeholder and never the previous rows |
 | No answer | The app says the outcome is unknown and repeats the same request with the same key |
 
+## D2 choices where the contract is silent
+
+| Topic | Choice |
+|---|---|
+| Explanations | Recalculated from the stored files on each request and not stored. Refused with 409 if any figure differs from the stored report. The build version may differ |
+| Exceptions | Stay in the stored report, numbered by position. Only what people say about them has a table, so there is no second copy to disagree |
+| Scenario split | The equity effect is taken at the closing rate. The currency effect falls on the shocked book. Together they are the whole change |
+| Assigning | Needs `If-Match` with the version seen, and fails with 412 if anyone added to the exception since. A comment does not need it |
+| Who can be assigned | Analysts and Operations on that book |
+| Reason for a correction | Asked for at import and optional. Sent in the form and not in the address, because addresses end up in logs |
+| Comparison titles | "As calculated first" and not "As originally published", because nothing can be published before D3 |
+
 ## Remaining gaps
+
+D2:
+
+- Importing the original files again after a correction still returns the old, superseded run. If the first version was right after all, there is no way back to it. This needs a decision.
+- Each page of a run recalculates it. Not measured with a large book.
+- A change of the calculation code that alters any figure makes older runs impossible to explain with the new version. Their reports stay readable.
+- Comments and owners stay with the run they were made on. They are not carried to its replacement.
+- The external file gives totals only, so a valuation gap cannot be traced to an instrument.
+- Nobody is told when something is assigned to them. There is no list of one person's exceptions across books.
+- On a phone, the wider tables scroll sideways inside their box.
 
 D1:
 
-- A run has no page of its own yet, so the queue says that a run is blocked but not why. That is D2.
 - A session that is late today is not noticed, only gaps before a later one. That needs the scheduler in E1.
-- "Owner" in the filters means who submitted the run. Assigning exceptions comes with D2.
+- The queue filters by who submitted a run and not by who owns its exceptions.
 - Only the canonical columns can be imported, so there is no mapping step on the page. It depends on B2.
 - Signing in again returns to the book list and not to the page that was open.
 - Tried only in Chrome. The accessibility checks are automatic, and nobody has used it with a screen reader.
@@ -141,13 +164,13 @@ C2:
 - Sessions end after 30 idle minutes. The tests end them directly and do not wait.
 - The lease expiry after a kill is set by the test. Nobody waited the five minutes.
 - A job that fails for good can only be seen in the run list. There is no command to retry it.
-- Not built: scenarios, reviews, `If-Match`, comments and assignments, and publications (D2 and D3), and the record of who viewed a report. No rate limits.
+- Not built: reviews and publications (D3), and the record of who viewed a report. No rate limits.
 
 C1:
 
 - The triggers stop ordinary changes. The table owner can still remove them, so a hosted setup needs a separate application role.
 - Going back to an earlier version of a file returns the old, superseded run instead of making it current again.
-- Not created yet: tables for exceptions, investigation, reviews and publications, which later tickets need.
+- Not created yet: tables for reviews and publications, which D3 needs.
 
 B1 and B2:
 

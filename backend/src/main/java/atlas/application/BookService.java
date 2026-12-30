@@ -8,6 +8,9 @@ import atlas.adapters.BookStore.Receipt;
 import atlas.adapters.BookStore.RequestKey;
 import atlas.adapters.BookStore.StoredManifest;
 import atlas.adapters.Database;
+import atlas.adapters.InvestigationStore;
+import atlas.adapters.InvestigationStore.Note;
+import atlas.adapters.InvestigationStore.Scenario;
 import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
@@ -15,12 +18,21 @@ import atlas.adapters.RunStore.Result;
 import atlas.adapters.RunStore.RunFilter;
 import atlas.application.BookRole.Action;
 import atlas.application.RefusedException.Kind;
+import atlas.domain.ClosingBook;
 import atlas.domain.InvalidInputException;
+import atlas.domain.Shocks;
 import atlas.ingestion.BatchValidator;
 import atlas.ingestion.InputFiles;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
+import atlas.report.Comparison;
+import atlas.report.Comparison.Cell;
+import atlas.report.Comparison.Figure;
+import atlas.report.Trace;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -44,17 +56,19 @@ public final class BookService {
   public record RunRequest(
       UUID manifestId, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff, long bookRevision) {}
 
-  /** The result is null until the run has been calculated. */
-  public record RunDetail(HistoryEntry run, Result result) {}
+  /** The result is null until the run has been calculated. Owners are by exception ID. */
+  public record RunDetail(HistoryEntry run, Result result, Map<String, String> owners) {}
 
   private interface Store {
     UUID run(Connection c, GrantedBook book, long revision) throws SQLException;
   }
 
   private final Database database;
+  private final RunService calculations;
 
   public BookService(Database database) {
     this.database = database;
+    this.calculations = new RunService(database);
   }
 
   /** Returns false if there is no such book. */
@@ -122,10 +136,13 @@ public final class BookService {
 
   /** Stores a complete, valid set and returns its manifest ID. Nothing is stored if any row is refused. */
   public UUID importSet(
-      String actor, UUID bookId, String key, SourceFile manifest, Map<String, SourceFile> files) {
+      String actor, UUID bookId, String key, SourceFile manifest, Map<String, SourceFile> files, String reason) {
+    if (reason != null) {
+      requireProse(reason);
+    }
     TreeMap<String, String> digests = new TreeMap<>();
     files.forEach((name, file) -> digests.put(name, file.sha256()));
-    String payload = digest(manifest.sha256() + digests);
+    String payload = digest(manifest.sha256() + digests + (reason == null ? "" : reason));
     RequestKey request = new RequestKey(bookId, actor, "IMPORT", key);
     Optional<UUID> earlier = database.inTransaction(c -> {
       authorise(c, actor, bookId, Action.IMPORT);
@@ -139,7 +156,7 @@ public final class BookService {
     RunManifest set = accepted(validate(manifest, files, used));
     return once(request, payload, Action.IMPORT, (c, book, revision) -> {
       requireSameBook(book, set);
-      return BookStore.storeManifest(c, book.key(), manifest, used, actor);
+      return BookStore.storeManifest(c, book.key(), manifest, used, actor, reason);
     });
   }
 
@@ -182,7 +199,18 @@ public final class BookService {
 
   public RunDetail run(String actor, UUID bookId, UUID runId) {
     return database.inTransaction(c -> new RunDetail(
-        readable(c, actor, bookId, runId), RunStore.result(c, runId).orElse(null)));
+        readable(c, actor, bookId, runId), RunStore.result(c, runId).orElse(null), owners(c, runId)));
+  }
+
+  /** The latest assignment of each exception. One that was handed back has none. */
+  private static Map<String, String> owners(Connection c, UUID runId) throws SQLException {
+    Map<String, String> owners = new HashMap<>();
+    for (Note n : InvestigationStore.notes(c, runId)) {
+      if (n.kind().equals("ASSIGNMENT")) {
+        owners.put(n.exceptionId(), n.assignee());
+      }
+    }
+    return owners;
   }
 
   /** The stored report, whatever its outcome. */
@@ -215,6 +243,131 @@ public final class BookService {
       readable(c, actor, bookId, runId);
       return RunStore.inputDigests(c, runId);
     });
+  }
+
+  /** Everything needed to explain a run's figures. */
+  public Trace trace(String actor, UUID bookId, UUID runId) {
+    figures(actor, bookId, runId);
+    Evidence evidence = calculations.evidence(runId);
+    return new Trace(evidence.set(), evidence.result());
+  }
+
+  /** The changes from one run to another for the same sessions. */
+  public record Changes(HistoryEntry before, HistoryEntry after, ImportEntry beforeImport, ImportEntry afterImport,
+      List<Cell> inputs, List<Figure> policy, List<Figure> outputs) {}
+
+  public Changes compare(String actor, UUID bookId, UUID beforeId, UUID afterId) {
+    ObjectMapper json = new ObjectMapper();
+    RunDetail before = run(actor, bookId, beforeId);
+    RunDetail after = run(actor, bookId, afterId);
+    if (!before.run().openingSession().equals(after.run().openingSession())
+        || !before.run().closingSession().equals(after.run().closingSession())) {
+      throw rejected("DIFFERENT_SESSIONS", "Only runs for the same two sessions can be compared");
+    }
+    if (before.result() == null || after.result() == null) {
+      throw new RefusedException(Kind.NOT_FOUND, "NOT_CALCULATED", "One of these runs has not been calculated");
+    }
+    ValidationResult old = calculations.parsed(beforeId);
+    ValidationResult now = calculations.parsed(afterId);
+    try {
+      return new Changes(before.run(), after.run(), importBehind(bookId, before.run()),
+          importBehind(bookId, after.run()), Comparison.inputs(old, now), Comparison.policy(old, now),
+          Comparison.outputs(json.readTree(before.result().report()), json.readTree(after.result().report())));
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("A stored report is not JSON", e);
+    }
+  }
+
+  private ImportEntry importBehind(UUID bookId, HistoryEntry run) {
+    return run.manifestId() == null ? null
+        : database.inTransaction(c -> BookStore.importOf(c, bookId, run.manifestId())).orElse(null);
+  }
+
+  /** What has been said about a run's exceptions, and who could take one on. */
+  public record Investigation(List<Note> notes, List<String> assignees) {}
+
+  public Investigation investigation(String actor, UUID bookId, UUID runId) {
+    return database.inTransaction(c -> {
+      readable(c, actor, bookId, runId);
+      return new Investigation(InvestigationStore.notes(c, runId), InvestigationStore.assignees(c, bookId));
+    });
+  }
+
+  public UUID comment(String actor, UUID bookId, UUID runId, String exceptionId, String key, String text) {
+    requireProse(text);
+    String payload = digest(runId + " " + exceptionId + " " + text);
+    return once(new RequestKey(bookId, actor, "COMMENT", key), payload, Action.RUN, (c, book, revision) -> {
+      requireException(c, actor, bookId, runId, exceptionId);
+      return InvestigationStore.comment(c, book.organisationId(), runId, exceptionId, actor, text);
+    });
+  }
+
+  /** The version is the number of notes the person had seen. A null assignee hands the exception back. */
+  public UUID assign(String actor, UUID bookId, UUID runId, String exceptionId, String key, String assignee,
+      int version) {
+    String payload = digest(runId + " " + exceptionId + " " + version + " " + assignee);
+    return once(new RequestKey(bookId, actor, "ASSIGN", key), payload, Action.RUN, (c, book, revision) -> {
+      requireException(c, actor, bookId, runId, exceptionId);
+      if (assignee != null && !InvestigationStore.assignees(c, bookId).contains(assignee)) {
+        throw rejected("UNKNOWN_ASSIGNEE", "This person cannot work on this book");
+      }
+      long now = InvestigationStore.notes(c, runId).stream().filter(n -> n.exceptionId().equals(exceptionId)).count();
+      if (now != version) {
+        throw new RefusedException(Kind.STALE, "EXCEPTION_CHANGED", "Someone added to this exception first");
+      }
+      return InvestigationStore.assign(c, book.organisationId(), runId, exceptionId, actor, assignee);
+    });
+  }
+
+  private static void requireException(Connection c, String actor, UUID bookId, UUID runId, String exceptionId)
+      throws SQLException {
+    readable(c, actor, bookId, runId);
+    Result result = RunStore.result(c, runId).orElseThrow(BookService::notFound);
+    try {
+      int count = new ObjectMapper().readTree(result.report()).path("exceptions").size();
+      if (!exceptionId.matches("x[1-9][0-9]{0,8}") || Integer.parseInt(exceptionId.substring(1)) > count) {
+        throw notFound();
+      }
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("A stored report is not JSON", e);
+    }
+  }
+
+  /** A what-if on a finished run. It is stored beside the run and never changes it. */
+  public UUID scenario(String actor, UUID bookId, UUID runId, String key, String equityShock, String usdShock) {
+    Shocks shocks;
+    try {
+      shocks = new Shocks(shock(equityShock), shock(usdShock));
+    } catch (InvalidInputException e) {
+      throw rejected("INVALID_SHOCK", e.getMessage());
+    }
+    String payload = digest(runId + " " + shocks);
+    return once(new RequestKey(bookId, actor, "SCENARIO", key), payload, Action.RUN, (c, book, revision) -> {
+      readable(c, actor, bookId, runId);
+      ClosingBook close = RunStore.closingBook(c, runId).orElseThrow(
+          () -> new RefusedException(Kind.NOT_FOUND, "NO_FIGURES", "This run has no figures to shock"));
+      return InvestigationStore.insertScenario(
+          c, book.organisationId(), runId, shocks, close.stress(shocks), Build.version(), actor);
+    });
+  }
+
+  private static BigDecimal shock(String text) {
+    InvalidInputException.require(text != null && text.matches("[+-]?[0-9]{1,3}(\\.[0-9]{1,12})?"),
+        "A shock must be a decimal fraction, such as -0.20");
+    return new BigDecimal(text);
+  }
+
+  public Scenario scenario(String actor, UUID bookId, UUID runId, UUID scenarioId) {
+    return database.inTransaction(c -> {
+      readable(c, actor, bookId, runId);
+      return InvestigationStore.scenario(c, runId, scenarioId).orElseThrow(BookService::notFound);
+    });
+  }
+
+  private static void requireProse(String text) {
+    InvalidInputException.require(text != null && !text.isBlank() && text.length() <= 4000
+        && text.chars().noneMatch(ch -> Character.isISOControl(ch) && ch != '\n' && ch != '\t')
+        && StandardCharsets.UTF_8.newEncoder().canEncode(text), "Text must have 1 to 4000 ordinary characters");
   }
 
   /** Does the work and records its receipt in one transaction, or returns what the same request did before. */

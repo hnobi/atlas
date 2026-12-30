@@ -46,12 +46,12 @@ public final class BookStore {
   /** An import with the latest run made from it, if any. */
   public record ImportEntry(UUID manifestId, LocalDate openingSession, LocalDate closingSession,
       OffsetDateTime knowledgeCutoff, String importedBy, OffsetDateTime receivedAt, UUID runId,
-      boolean runSuperseded) {}
+      boolean runSuperseded, String reason) {}
 
   // Every stored manifest passed the validator, so its dates are known to parse.
   private static final String IMPORTS = """
       select * from (
-        select m.id, m.book_id, m.imported_by, m.received_at,
+        select m.id, m.book_id, m.imported_by, m.received_at, m.reason,
           (body ->> 'opening_session')::date as opening_session,
           (body ->> 'closing_session')::date as closing_session,
           (body ->> 'knowledge_cutoff')::timestamptz as knowledge_cutoff, latest.id as run_id,
@@ -66,7 +66,8 @@ public final class BookStore {
   private static final Sql.RowMapper<ImportEntry> IMPORT = r -> new ImportEntry(uuid(r, "id"),
       r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
       r.getObject("knowledge_cutoff", OffsetDateTime.class), r.getString("imported_by"),
-      r.getObject("received_at", OffsetDateTime.class), uuid(r, "run_id"), r.getBoolean("run_superseded"));
+      r.getObject("received_at", OffsetDateTime.class), uuid(r, "run_id"), r.getBoolean("run_superseded"),
+      r.getString("reason"));
 
   private BookStore() {}
 
@@ -165,7 +166,8 @@ public final class BookStore {
 
   /** Returns the earlier import if this book already has the same set. The book must be locked. */
   public static UUID storeManifest(
-      Connection c, BookKey book, SourceFile manifest, Map<String, SourceFile> files, String importedBy)
+      Connection c, BookKey book, SourceFile manifest, Map<String, SourceFile> files, String importedBy,
+      String reason)
       throws SQLException {
     Optional<UUID> existing = one(c, "select id from manifest where book_id = ? and sha256 = ?",
         r -> uuid(r, "id"), book.bookId(), manifest.sha256());
@@ -174,8 +176,9 @@ public final class BookStore {
     }
     UUID id = UUID.randomUUID();
     RunStore.storeFiles(c, book.organisationId(), manifest, files);
-    execute(c, "insert into manifest (organisation_id, id, book_id, sha256, imported_by) values (?, ?, ?, ?, ?)",
-        book.organisationId(), id, book.bookId(), manifest.sha256(), importedBy);
+    execute(c, "insert into manifest (organisation_id, id, book_id, sha256, imported_by, reason) "
+        + "values (?, ?, ?, ?, ?, ?)",
+        book.organisationId(), id, book.bookId(), manifest.sha256(), importedBy, reason);
     for (Map.Entry<String, SourceFile> file : files.entrySet()) {
       execute(c, "insert into manifest_file (organisation_id, manifest_id, name, sha256) values (?, ?, ?, ?)",
           book.organisationId(), id, file.getKey(), file.getValue().sha256());

@@ -43,6 +43,10 @@ export default async function start() {
     atlas('grant', ORGANISATION, BOOK, 'ana', 'ANALYST')
     atlas('grant', ORGANISATION, 'A quiet book', 'ana', 'ANALYST')
     atlas('grant', ORGANISATION, BOOK, 'rita', 'REVIEWER')
+    atlas('register', ORGANISATION, 'Investigation book')
+    atlas('grant', ORGANISATION, 'Investigation book', 'olga', 'OPERATIONS')
+    atlas('grant', ORGANISATION, 'Investigation book', 'ana', 'ANALYST')
+    atlas('grant', ORGANISATION, 'Investigation book', 'rita', 'REVIEWER')
 
     const server = spawn(JAVA, ['-jar', JAR, 'serve'], { env, stdio: ['ignore', 'ignore', 'inherit'] })
     stops.push(() => server.kill())

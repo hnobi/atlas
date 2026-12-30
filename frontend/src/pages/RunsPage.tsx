@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { api, ApiError, type Import, type Run, type RunFilter } from '../api/client'
 import { useBook } from '../App'
 import { pollDelay, riskState, runState, utc } from '../format'
@@ -239,7 +239,12 @@ function RunLine({ run, canRun, busy, onCalculate }: CalculateProps & { run: Run
   const outdated = run.openingSuperseded && !run.supersededBy
   return (
     <tr>
-      <th scope="row">{run.closingDate}</th>
+      <th scope="row">
+        <Link to={run.id}>
+          {run.closingDate}
+          <span className="hidden"> revision {run.revision}</span>
+        </Link>
+      </th>
       <td>
         {run.openingDate}
         {outdated && <Badge text="Corrected since" tone="bad" />}

@@ -45,6 +45,7 @@ final class ApiErrors {
       case FORBIDDEN -> HttpStatus.FORBIDDEN;
       case CONFLICT -> HttpStatus.CONFLICT;
       case REJECTED -> HttpStatus.UNPROCESSABLE_CONTENT;
+      case STALE -> HttpStatus.PRECONDITION_FAILED;
     };
     if (e.problems().isEmpty()) {
       return error(status, e.code(), e.getMessage());

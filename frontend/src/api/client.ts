@@ -8,6 +8,23 @@ export type Import = Schemas['ImportView']
 export type Preview = Schemas['PreviewView']
 export type Batch = Schemas['PreviewBatch']
 export type Problem = Schemas['ProblemView']
+export type RunDetail = Schemas['RunView']
+export type Exception = Schemas['ExceptionView']
+export type Bridge = Schemas['Bridge']
+export type Driver = Schemas['Driver']
+export type Line = Schemas['Line']
+export type Source = Schemas['Source']
+export type Stated = Schemas['Stated']
+export type Cash = Schemas['Cash']
+export type Holding = Schemas['Holding']
+export type Instrument = Schemas['InstrumentTrace']
+export type Quote = Schemas['Quote']
+export type Investigation = Schemas['InvestigationView']
+export type Risk = Schemas['Risk']
+export type Scenario = Schemas['ScenarioView']
+export type Changes = Schemas['ChangesView']
+export type Cell = Schemas['Cell']
+export type Figure = Schemas['Figure']
 type ErrorBody = Schemas['ErrorView']
 
 /** A refusal from the server. Status 0 means no answer arrived, so the outcome is unknown. */
@@ -71,17 +88,18 @@ export interface FileSet {
   files: File[]
 }
 
-function form(set: FileSet): FormData {
+function form(set: FileSet, reason = ''): FormData {
   const data = new FormData()
   data.append('manifest', set.manifest, set.manifest.name)
   set.files.forEach((f) => data.append('files', f, f.name))
+  if (reason) data.append('reason', reason)
   return data
 }
 
 // The generated type describes the parts of the form as text. The serialiser below sends the real files.
-const upload = (set: FileSet) => ({
+const upload = (set: FileSet, reason?: string) => ({
   body: { manifest: '', files: [] as string[] },
-  bodySerializer: () => form(set),
+  bodySerializer: () => form(set, reason),
   signal: AbortSignal.timeout(TIMEOUT_MS),
 })
 
@@ -93,6 +111,11 @@ export interface RunFilter {
   to?: string
   submittedBy?: string
   current: boolean
+}
+
+export interface HoldingOrder {
+  sort: 'value' | 'units' | 'contribution' | 'instrument'
+  descending: boolean
 }
 
 export const api = {
@@ -127,11 +150,11 @@ export const api = {
       }),
     ),
 
-  importSet: (bookId: string, set: FileSet) =>
+  importSet: (bookId: string, set: FileSet, reason: string) =>
     answer(
       client.POST('/v1/books/{bookId}/manifests', {
         params: { path: { bookId }, header: { 'Idempotency-Key': set.key } },
-        ...upload(set),
+        ...upload(set, reason),
       }),
     ),
 
@@ -141,6 +164,101 @@ export const api = {
         params: { path: { bookId }, header: { 'Idempotency-Key': key } },
         body,
         signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  run: (bookId: string, runId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/runs/{runId}', { params: { path: { bookId, runId } }, signal })),
+
+  bridge: (bookId: string, runId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/runs/{runId}/bridge', { params: { path: { bookId, runId } }, signal })),
+
+  cash: (bookId: string, runId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/runs/{runId}/cash', { params: { path: { bookId, runId } }, signal })),
+
+  risk: (bookId: string, runId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/runs/{runId}/risk', { params: { path: { bookId, runId } }, signal })),
+
+  holdings: (bookId: string, runId: string, order: HoldingOrder, cursor: string | undefined, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs/{runId}/holdings', {
+        params: { path: { bookId, runId }, query: { ...order, cursor } },
+        signal,
+      }),
+    ),
+
+  instrument: (bookId: string, runId: string, instrumentId: string, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs/{runId}/instruments/{instrumentId}', {
+        params: { path: { bookId, runId, instrumentId } },
+        signal,
+      }),
+    ),
+
+  investigation: (bookId: string, runId: string, exceptionId: string, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs/{runId}/exceptions/{exceptionId}', {
+        params: { path: { bookId, runId, exceptionId } },
+        signal,
+      }),
+    ),
+
+  comment: (bookId: string, runId: string, exceptionId: string, key: string, text: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/runs/{runId}/exceptions/{exceptionId}/comments', {
+        params: { path: { bookId, runId, exceptionId }, header: { 'Idempotency-Key': key } },
+        body: { text },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  /** The version is that of the exception the person was looking at. No assignee hands it back. */
+  assign: (bookId: string, runId: string, exceptionId: string, key: string, version: string, assignee?: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/runs/{runId}/exceptions/{exceptionId}/assignments', {
+        params: {
+          path: { bookId, runId, exceptionId },
+          header: { 'Idempotency-Key': key, 'If-Match': version },
+        },
+        body: { assignee },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  createScenario: (bookId: string, runId: string, key: string, body: Schemas['ScenarioBody']) =>
+    answer(
+      client.POST('/v1/books/{bookId}/runs/{runId}/scenarios', {
+        params: { path: { bookId, runId }, header: { 'Idempotency-Key': key } },
+        body,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  scenario: (bookId: string, runId: string, scenarioId: string, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs/{runId}/scenarios/{scenarioId}', {
+        params: { path: { bookId, runId, scenarioId } },
+        signal,
+      }),
+    ),
+
+  revisions: (bookId: string, runId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/runs/{runId}/history', { params: { path: { bookId, runId } }, signal })),
+
+  /** The newest 100. An older session is reached from its run. */
+  sessions: (bookId: string, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs', {
+        params: { path: { bookId }, query: { current: true, order: 'newest', limit: 100 } },
+        signal,
+      }),
+    ),
+
+  changes: (bookId: string, before: string, after: string, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs/{runId}/changes', {
+        params: { path: { bookId, runId: after }, query: { since: before } },
+        signal,
       }),
     ),
 

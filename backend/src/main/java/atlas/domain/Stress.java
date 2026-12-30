@@ -14,4 +14,11 @@ public final class Stress {
         .multiply(baseline.closingFx())
         .multiply(BigDecimal.ONE.add(shocks.usdInGbp()));
   }
+
+  /** The same shock, split into its two effects. FX is GBP per USD. */
+  public static StressResult explain(BigDecimal cash, BigDecimal equity, BigDecimal fx, Shocks shocks) {
+    BigDecimal shocked = cash.add(equity.multiply(BigDecimal.ONE.add(shocks.equity())));
+    return new StressResult(cash.add(equity).multiply(fx), equity.multiply(shocks.equity()).multiply(fx),
+        shocked.multiply(fx).multiply(shocks.usdInGbp()));
+  }
 }

@@ -1,22 +1,30 @@
 package atlas.adapters.http;
 
+import static atlas.domain.Decimals.display;
+
 import atlas.adapters.BookStore.BookStatus;
 import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.BookStore.ImportEntry;
+import atlas.adapters.InvestigationStore.Note;
+import atlas.adapters.InvestigationStore.Scenario;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
 import atlas.adapters.http.ApiErrors.ProblemView;
 import atlas.application.BookService.BookOverview;
+import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
 import atlas.ingestion.Problem;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.ValidationResult;
+import atlas.report.Comparison.Cell;
+import atlas.report.Comparison.Figure;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -59,10 +67,11 @@ final class Views {
 
   /** An accepted import, with the latest run made from it. */
   record ImportView(UUID manifestId, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff,
-      String importedBy, Instant receivedAt, @Nullable UUID runId, boolean runSuperseded) {
+      String importedBy, Instant receivedAt, @Nullable UUID runId, boolean runSuperseded,
+      @Nullable String reason) {
     static ImportView of(ImportEntry i) {
       return new ImportView(i.manifestId(), i.openingSession(), i.closingSession(), i.knowledgeCutoff().toInstant(),
-          i.importedBy(), i.receivedAt().toInstant(), i.runId(), i.runSuperseded());
+          i.importedBy(), i.receivedAt().toInstant(), i.runId(), i.runSuperseded(), i.reason());
     }
   }
 
@@ -138,49 +147,85 @@ final class Views {
       @Nullable String actualPct, @Nullable String item, @Nullable String reason, @Nullable String measure,
       @Nullable String expected, @Nullable String reported, @Nullable String previousClose,
       @Nullable String opening, @Nullable String amountGbp, @Nullable String atlasGbp,
-      @Nullable String externalGbp, @Nullable String differenceGbp) {}
+      @Nullable String externalGbp, @Nullable String differenceGbp, @Nullable String difference,
+      @Nullable String assignee) {}
 
   record RunView(UUID id, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff, int revision,
-      String job, @Nullable String data, @Nullable String risk, String review, @Nullable UUID supersedes,
+      @Schema(allowableValues = {"QUEUED", "RUNNING", "SUCCEEDED", "FAILED"}) String job,
+      @Schema(allowableValues = {"INVALID", "BLOCKED", "READY_FOR_REVIEW"}) @Nullable String data,
+      @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk, String review, @Nullable UUID supersedes,
       @Nullable UUID supersededBy, boolean openingSuperseded, Instant recordedAt, String submittedBy,
-      String currency, @Nullable String openingValue, @Nullable String netFlow, @Nullable String closingValue,
-      @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
+      @Nullable UUID openedFrom, String currency, @Nullable String openingValue, @Nullable String netFlow,
+      @Nullable String closingValue, @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
       List<ExceptionView> exceptions) {
     static RunView of(RunDetail detail) {
       HistoryEntry r = detail.run();
       JsonNode report = detail.result() == null ? JSON.createObjectNode() : read(detail.result().report());
       return new RunView(r.runId(), r.openingSession(), r.closingSession(), r.knowledgeCutoff().toInstant(),
           r.revision(), r.jobState(), r.dataState(), r.riskState(), "DRAFT", r.supersedes(), r.supersededBy(),
-          r.openingSuperseded(), r.recordedAt().toInstant(), r.submittedBy(), "GBP", text(report, "opening_gbp"),
+          r.openingSuperseded(), r.recordedAt().toInstant(), r.submittedBy(), r.previousRunId(),
+          "GBP", text(report, "opening_gbp"),
           text(report, "flow_gbp"), text(report, "closing_gbp"), text(report, "pnl_gbp"),
-          text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report));
+          text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()));
     }
   }
 
-  record HoldingView(String instrumentId, String units, String weightPct, String localDriversGbp) {}
-
   record DriversView(String market, String execution, String income, String fees, String currency, String residual) {}
+
+  record NoteView(UUID id, @Schema(allowableValues = {"COMMENT", "ASSIGNMENT"}) String kind, String actor,
+      @Nullable String text, @Nullable String assignee, Instant recordedAt) {
+    static NoteView of(Note n) {
+      return new NoteView(n.id(), n.kind(), n.actor(), n.body(), n.assignee(), n.recordedAt().toInstant());
+    }
+  }
+
+  /** The version is the ETag to send back as If-Match when assigning. */
+  record InvestigationView(ExceptionView exception, @Nullable String assignee, List<NoteView> notes,
+      List<String> assignees, String version) {}
+
+  record NoteAddedView(UUID id) {}
+
+  record ScenarioView(UUID id, UUID runId, String equityShock, String usdInGbpShock, String baselineGbp,
+      String equityEffectGbp, String currencyEffectGbp, String stressedGbp, String changeGbp, boolean provisional,
+      String modelVersion, String createdBy, Instant createdAt) {
+    static ScenarioView of(Scenario s, boolean provisional) {
+      return new ScenarioView(s.id(), s.runId(), s.shocks().equity().toPlainString(),
+          s.shocks().usdInGbp().toPlainString(), display(s.result().baselineGbp()),
+          display(s.result().equityEffectGbp()), display(s.result().currencyEffectGbp()),
+          display(s.result().stressedGbp()), display(s.result().changeGbp()), provisional, s.modelVersion(),
+          s.createdBy(), s.createdAt().toInstant());
+    }
+  }
+
+  /** The import is left out for a run submitted from the command line. */
+  record ChangesView(RunRow before, RunRow after, @Nullable ImportView beforeImport,
+      @Nullable ImportView afterImport, List<Cell> inputs, List<Figure> policy, List<Figure> outputs) {
+    static ChangesView of(Changes c) {
+      return new ChangesView(RunRow.of(c.before()), RunRow.of(c.after()),
+          c.beforeImport() == null ? null : ImportView.of(c.beforeImport()),
+          c.afterImport() == null ? null : ImportView.of(c.afterImport()), c.inputs(), c.policy(), c.outputs());
+    }
+  }
 
   record InputsView(String manifestSha256, String buildVersion, @Nullable UUID openedFrom, List<NamedDigest> files) {}
 
   /** The report is stored and never changes, so an exception's position is a stable ID within its run. */
-  static List<ExceptionView> exceptions(JsonNode report) {
+  static List<ExceptionView> exceptions(JsonNode report, Map<String, String> owners) {
     List<ExceptionView> views = new ArrayList<>();
     for (JsonNode e : report.path("exceptions")) {
       String kind = text(e, "kind");
-      views.add(new ExceptionView("x" + (views.size() + 1), kind, text(e, "id"),
+      String id = "x" + (views.size() + 1);
+      String expected = text(e, "expected");
+      String reported = text(e, "reported");
+      views.add(new ExceptionView(id, kind, text(e, "id"),
           kind.equals("WEIGHT") ? text(report, "max_weight") : null, text(e, "actual_pct"), text(e, "item"),
-          text(e, "reason"), text(e, "measure"), text(e, "expected"), text(e, "reported"),
+          text(e, "reason"), text(e, "measure"), expected, reported,
           text(e, "previous_close"), text(e, "opening"), text(e, "amount_gbp"), text(e, "atlas_gbp"),
-          text(e, "external_gbp"), text(e, "difference_gbp")));
+          text(e, "external_gbp"), text(e, "difference_gbp"),
+          expected == null || reported == null ? null
+              : new BigDecimal(expected).subtract(new BigDecimal(reported)).toPlainString(),
+          owners.get(id)));
     }
-    return views;
-  }
-
-  static List<HoldingView> holdings(JsonNode report) {
-    List<HoldingView> views = new ArrayList<>();
-    report.path("holdings").properties().forEach(h -> views.add(new HoldingView(h.getKey(),
-        text(h.getValue(), "units"), text(h.getValue(), "weight_pct"), text(h.getValue(), "local_drivers_gbp"))));
     return views;
   }
 

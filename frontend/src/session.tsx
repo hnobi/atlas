@@ -38,4 +38,5 @@ export const useSubject = () => useContext(Subject)
 export const keys = {
   books: (subject: string) => [subject, 'books'],
   book: (subject: string, bookId: string) => [subject, 'book', bookId],
+  run: (subject: string, bookId: string, runId: string) => [subject, 'book', bookId, 'run', runId],
 }

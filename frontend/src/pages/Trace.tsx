@@ -1,0 +1,193 @@
+import type { Cash, Instrument, Quote, Source, Stated } from '../api/client'
+import { digits, money, words } from '../format'
+import { Fact, TableBox } from '../ui'
+
+export function Sources({ sources }: { sources: (Source | undefined)[] }) {
+  return sources.map((s) => (s ? `${s.file} row ${s.row}` : 'No row')).join(', ')
+}
+
+/** Times are as the source wrote them, with its own offset. */
+const time = (text: string) => text.replace('T', ' ')
+
+const stated = (s: Stated) => (s.source ? `${s.file} row ${s.source.row}, from ${s.producingSystem}` : `No row in ${s.file}`)
+
+export function CashTrace({ cash }: { cash: Cash }) {
+  return (
+    <TableBox label="Cash from the opening book to the statement">
+      <table>
+        <caption>Every entry, in the order applied. Amounts are in USD.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Entry</th>
+            <th scope="col" className="number">Effect</th>
+            <th scope="col" className="number">Cash after</th>
+            <th scope="col">Time</th>
+            <th scope="col">Calculation</th>
+            <th scope="col">Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Opening cash</th>
+            <td />
+            <td className="number">{money(cash.opening.amount, '$')}</td>
+            <td />
+            <td />
+            <td>{stated(cash.opening)}</td>
+          </tr>
+          {cash.steps.map((s) => (
+            <tr key={s.eventId}>
+              <th scope="row">
+                {words(s.type)} {s.eventId}
+              </th>
+              <td className="number">{money(s.effect, '$', true)}</td>
+              <td className="number">{money(s.balance, '$')}</td>
+              <td>{time(s.occurredAt)}</td>
+              <td>
+                {s.calculation}
+                {s.instrumentId && ` (${s.instrumentId})`}
+              </td>
+              <td>
+                <Sources sources={[s.source]} />
+              </td>
+            </tr>
+          ))}
+          <Compare
+            expected={money(cash.expected, '$')}
+            reported={money(cash.reported.amount, '$')}
+            from={stated(cash.reported)}
+            difference={money(cash.difference, '$', true)}
+          />
+        </tbody>
+      </table>
+    </TableBox>
+  )
+}
+
+function Compare(p: { expected: string; reported: string; from: string; difference: string }) {
+  return (
+    <>
+      <tr className="total">
+        <th scope="row">Expected</th>
+        <td />
+        <td className="number">{p.expected}</td>
+        <td colSpan={2} />
+        <td>Calculated from the rows above</td>
+      </tr>
+      <tr>
+        <th scope="row">Reported</th>
+        <td />
+        <td className="number">{p.reported}</td>
+        <td colSpan={2} />
+        <td>{p.from}</td>
+      </tr>
+      <tr className="total">
+        <th scope="row">Expected less reported</th>
+        <td />
+        <td className="number">{p.difference}</td>
+        <td colSpan={2} />
+        <td />
+      </tr>
+    </>
+  )
+}
+
+export function InstrumentTrace({ trace }: { trace: Instrument }) {
+  return (
+    <>
+      <dl>
+        <Fact name="Symbol and venue">
+          {trace.symbol ?? '–'} {trace.venue}
+        </Fact>
+        <Fact name="Value">
+          {money(trace.valueUsd, '$')} or {money(trace.valueGbp, '£')}
+        </Fact>
+        <Fact name="Share of the book">{trace.weightPct === undefined ? '–' : `${trace.weightPct}%`}</Fact>
+        <Fact name="Contribution before currency">{money(trace.localPnlGbp, '£', true)}</Fact>
+      </dl>
+      <TableBox label="Units from the opening book to the statement">
+        <table>
+          <caption>Every fill and dividend, in the order applied. Prices are in USD.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Entry</th>
+              <th scope="col" className="number">Units</th>
+              <th scope="col" className="number">Units after</th>
+              <th scope="col">Time</th>
+              <th scope="col">Details</th>
+              <th scope="col">Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Opening units</th>
+              <td />
+              <td className="number">{trace.opening.amount ? digits(trace.opening.amount) : 'Not held'}</td>
+              <td />
+              <td />
+              <td>{stated(trace.opening)}</td>
+            </tr>
+            {trace.steps.map((s) => (
+              <tr key={s.eventId}>
+                <th scope="row">
+                  {words(s.type)} {s.eventId}
+                </th>
+                <td className="number">{s.units ? digits(s.units) : '–'}</td>
+                <td className="number">{digits(s.unitsAfter)}</td>
+                <td>{time(s.occurredAt)}</td>
+                <td>
+                  {s.price ? `At ${money(s.price, '$')}, fee ${money(s.fee, '$')}` : `Cash ${money(s.amount, '$', true)}`}
+                </td>
+                <td>
+                  <Sources sources={[s.source]} />
+                </td>
+              </tr>
+            ))}
+            <Compare
+              expected={trace.expected === undefined ? 'Not in the book' : digits(trace.expected)}
+              reported={trace.reported.amount === undefined ? 'Not reported' : digits(trace.reported.amount)}
+              from={stated(trace.reported)}
+              difference={trace.difference === undefined ? '–' : digits(trace.difference)}
+            />
+          </tbody>
+        </table>
+      </TableBox>
+      <TableBox label="Prices and rates used">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Price or rate</th>
+              <th scope="col" className="number">Value</th>
+              <th scope="col">Observed</th>
+              <th scope="col">Available</th>
+              <th scope="col">Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            <Price name="Opening price in USD" quote={trace.openingPrice} />
+            <Price name="Closing price in USD" quote={trace.closingPrice} />
+            {trace.rates.map((r) => (
+              <Price
+                key={`${r.session} ${r.currency}`}
+                name={`${r.currency} per EUR, ${r.session}`}
+                quote={{ ...r, price: r.perEuro }}
+              />
+            ))}
+          </tbody>
+        </table>
+      </TableBox>
+    </>
+  )
+}
+
+function Price({ name, quote }: { name: string; quote?: Quote }) {
+  return (
+    <tr>
+      <th scope="row">{name}</th>
+      <td className="number">{quote ? digits(quote.price) : 'No price'}</td>
+      <td>{quote ? time(quote.observedAt) : '–'}</td>
+      <td>{quote ? time(quote.availableAt) : '–'}</td>
+      <td>{quote ? `${quote.source.file} row ${quote.source.row}, ${quote.sourceId}` : '–'}</td>
+    </tr>
+  )
+}

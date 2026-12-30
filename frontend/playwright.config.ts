@@ -7,5 +7,5 @@ export default defineConfig({
   workers: 1,
   timeout: 30_000,
   reporter: 'list',
-  use: { channel: 'chrome', viewport: { width: 1440, height: 900 }, trace: 'retain-on-failure' },
+  use: { channel: 'chrome', viewport: { width: 1440, height: 900 }, trace: 'retain-on-failure', actionTimeout: 10_000 },
 })

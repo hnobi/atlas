@@ -2,35 +2,44 @@ package atlas.adapters.http;
 
 import static atlas.domain.InvalidInputException.require;
 
+import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.RunStore.Cursor;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.RunFilter;
 import atlas.adapters.http.Views.BookView;
+import atlas.adapters.http.Views.ChangesView;
 import atlas.adapters.http.Views.DriversView;
 import atlas.adapters.http.Views.ExceptionView;
-import atlas.adapters.http.Views.HoldingView;
 import atlas.adapters.http.Views.ImportView;
 import atlas.adapters.http.Views.InputsView;
+import atlas.adapters.http.Views.InvestigationView;
 import atlas.adapters.http.Views.ManifestView;
 import atlas.adapters.http.Views.MeView;
+import atlas.adapters.http.Views.NoteAddedView;
+import atlas.adapters.http.Views.NoteView;
 import atlas.adapters.http.Views.PageView;
 import atlas.adapters.http.Views.PreviewView;
 import atlas.adapters.http.Views.RunAcceptedView;
 import atlas.adapters.http.Views.RunRow;
 import atlas.adapters.http.Views.RunView;
+import atlas.adapters.http.Views.ScenarioView;
 import atlas.adapters.http.Views.WaitingView;
 import atlas.application.BookService;
 import atlas.application.BookService.RunDetail;
 import atlas.application.BookService.RunRequest;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.SourceFile;
+import atlas.report.Trace;
+import atlas.report.Trace.Holding;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +61,7 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/v1")
@@ -108,9 +118,9 @@ class ApiController {
   @ResponseStatus(HttpStatus.CREATED)
   ManifestView importSet(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
       @RequestHeader("Idempotency-Key") String key, @RequestPart MultipartFile manifest,
-      @RequestPart List<MultipartFile> files) throws IOException {
-    return new ManifestView(books.importSet(
-        user.getSubject(), bookId, checked(key), SourceFile.of(manifest.getBytes()), named(files)));
+      @RequestPart List<MultipartFile> files, @RequestPart(required = false) String reason) throws IOException {
+    return new ManifestView(books.importSet(user.getSubject(), bookId, checked(key),
+        SourceFile.of(manifest.getBytes()), named(files), reason));
   }
 
   private static Map<String, SourceFile> named(List<MultipartFile> files) throws IOException {
@@ -180,16 +190,130 @@ class ApiController {
     return books.report(user.getSubject(), bookId, runId).getBytes(StandardCharsets.UTF_8);
   }
 
+  /** Sorted, then by instrument ID. The figures never change, so the cursor is a position. */
   @GetMapping("/books/{bookId}/runs/{runId}/holdings")
-  PageView<HoldingView> holdings(
-      @AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
-    return all(Views.holdings(figures(user, bookId, runId)));
+  PageView<Holding> holdings(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @PathVariable UUID runId, @RequestParam(defaultValue = "value") String sort,
+      @RequestParam(defaultValue = "true") boolean descending, @RequestParam(defaultValue = "0") String cursor,
+      @RequestParam(defaultValue = "50") int limit) {
+    require(limit >= 1 && limit <= MAX_PAGE, "limit must be from 1 to " + MAX_PAGE);
+    require(cursor.matches("[0-9]{1,9}"), "cursor must be a nextCursor from an earlier page");
+    Comparator<Holding> order = switch (sort) {
+      case "value" -> Comparator.comparing(h -> new BigDecimal(h.valueUsd()));
+      case "units" -> Comparator.comparing(h -> new BigDecimal(h.units()));
+      case "contribution" -> Comparator.comparing(h -> new BigDecimal(h.localDriversGbp()));
+      case "instrument" -> Comparator.comparing(Holding::instrumentId);
+      default -> throw new InvalidInputException("sort must be value, units, contribution or instrument");
+    };
+    List<Holding> sorted = books.trace(user.getSubject(), bookId, runId).holdings().stream()
+        .sorted((descending ? order.reversed() : order).thenComparing(Holding::instrumentId)).toList();
+    int from = Math.min(Integer.parseInt(cursor), sorted.size());
+    int to = Math.min(from + limit, sorted.size());
+    return new PageView<>(sorted.subList(from, to), to < sorted.size() ? String.valueOf(to) : null);
+  }
+
+  /** How the opening value became the closing value, down to source rows. */
+  @GetMapping("/books/{bookId}/runs/{runId}/bridge")
+  Trace.Bridge bridge(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
+    return books.trace(user.getSubject(), bookId, runId).bridge();
+  }
+
+  @GetMapping("/books/{bookId}/runs/{runId}/cash")
+  Trace.Cash cash(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
+    return books.trace(user.getSubject(), bookId, runId).cash();
+  }
+
+  @GetMapping("/books/{bookId}/runs/{runId}/instruments/{instrumentId}")
+  Trace.InstrumentTrace instrument(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @PathVariable UUID runId, @PathVariable String instrumentId) {
+    return books.trace(user.getSubject(), bookId, runId).instrumentTrace(instrumentId)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+  }
+
+  @GetMapping("/books/{bookId}/runs/{runId}/risk")
+  Trace.Risk risk(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
+    return books.trace(user.getSubject(), bookId, runId).risk();
+  }
+
+  /** What changed from the other run to this one. */
+  @GetMapping("/books/{bookId}/runs/{runId}/changes")
+  ChangesView changes(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId,
+      @RequestParam UUID since) {
+    return ChangesView.of(books.compare(user.getSubject(), bookId, since, runId));
+  }
+
+  /** Shocks are decimal fractions: "-0.20" means a fall of 20%. */
+  record ScenarioBody(String equityShock, String usdInGbpShock) {}
+
+  @PostMapping(path = "/books/{bookId}/runs/{runId}/scenarios", consumes = MediaType.APPLICATION_JSON_VALUE)
+  @ResponseStatus(HttpStatus.CREATED)
+  ScenarioView createScenario(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @PathVariable UUID runId, @RequestHeader("Idempotency-Key") String key, @RequestBody ScenarioBody body) {
+    UUID id = books.scenario(
+        user.getSubject(), bookId, runId, checked(key), body.equityShock(), body.usdInGbpShock());
+    return scenario(user, bookId, runId, id);
+  }
+
+  @GetMapping("/books/{bookId}/runs/{runId}/scenarios/{scenarioId}")
+  ScenarioView scenario(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId,
+      @PathVariable UUID scenarioId) {
+    boolean provisional = !"READY_FOR_REVIEW".equals(books.run(user.getSubject(), bookId, runId).run().dataState());
+    return ScenarioView.of(books.scenario(user.getSubject(), bookId, runId, scenarioId), provisional);
+  }
+
+  @GetMapping("/books/{bookId}/runs/{runId}/exceptions/{exceptionId}")
+  ResponseEntity<InvestigationView> exception(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @PathVariable UUID runId, @PathVariable String exceptionId) {
+    ExceptionView exception = found(user, bookId, runId).stream()
+        .filter(e -> e.id().equals(exceptionId)).findFirst()
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    BookService.Investigation all = books.investigation(user.getSubject(), bookId, runId);
+    List<Note> notes = all.notes().stream().filter(n -> n.exceptionId().equals(exceptionId)).toList();
+    String assignee = notes.stream().filter(n -> n.kind().equals("ASSIGNMENT")).reduce((a, b) -> b)
+        .map(Note::assignee).orElse(null);
+    String version = "\"" + notes.size() + "\"";
+    return ResponseEntity.ok().eTag(version).body(new InvestigationView(
+        exception, assignee, notes.stream().map(NoteView::of).toList(), all.assignees(), version));
+  }
+
+  record CommentBody(String text) {}
+
+  @PostMapping(path = "/books/{bookId}/runs/{runId}/exceptions/{exceptionId}/comments",
+      consumes = MediaType.APPLICATION_JSON_VALUE)
+  @ResponseStatus(HttpStatus.CREATED)
+  NoteAddedView comment(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId,
+      @PathVariable String exceptionId, @RequestHeader("Idempotency-Key") String key,
+      @RequestBody CommentBody body) {
+    return new NoteAddedView(
+        books.comment(user.getSubject(), bookId, runId, exceptionId, checked(key), body.text()));
+  }
+
+  /** Leave the assignee out to hand the exception back. */
+  record AssignmentBody(String assignee) {}
+
+  @PostMapping(path = "/books/{bookId}/runs/{runId}/exceptions/{exceptionId}/assignments",
+      consumes = MediaType.APPLICATION_JSON_VALUE)
+  @ResponseStatus(HttpStatus.CREATED)
+  NoteAddedView assign(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId,
+      @PathVariable String exceptionId, @RequestHeader("Idempotency-Key") String key,
+      @RequestHeader(name = "If-Match", required = false) String version, @RequestBody AssignmentBody body) {
+    if (version == null) {
+      throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED);
+    }
+    require(version.matches("\"[0-9]{1,9}\""), "If-Match must be the exception's ETag");
+    return new NoteAddedView(books.assign(user.getSubject(), bookId, runId, exceptionId, checked(key),
+        body.assignee(), Integer.parseInt(version.replace("\"", ""))));
   }
 
   @GetMapping("/books/{bookId}/runs/{runId}/exceptions")
   PageView<ExceptionView> exceptions(
       @AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
-    return all(Views.exceptions(figures(user, bookId, runId)));
+    return all(found(user, bookId, runId));
+  }
+
+  private List<ExceptionView> found(OidcUser user, UUID bookId, UUID runId) {
+    figures(user, bookId, runId); // Refuses a run without figures.
+    return RunView.of(books.run(user.getSubject(), bookId, runId)).exceptions();
   }
 
   /** What moved the value, in GBP. */

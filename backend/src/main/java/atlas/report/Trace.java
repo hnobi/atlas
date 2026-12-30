@@ -1,0 +1,344 @@
+package atlas.report;
+
+import static atlas.domain.Decimals.display;
+
+import atlas.domain.Attribution;
+import atlas.domain.CloseResult;
+import atlas.domain.Concentration;
+import atlas.domain.Event;
+import atlas.domain.Finding;
+import atlas.domain.HoldingValue;
+import atlas.domain.Instrument;
+import atlas.domain.Stress;
+import atlas.domain.StressResult;
+import atlas.domain.Valuation;
+import atlas.ingestion.BatchResult;
+import atlas.ingestion.BatchRow;
+import atlas.ingestion.Role;
+import atlas.ingestion.ValidationResult;
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
+
+/** Follows each figure of a run back to its source rows. USD and units are exact, GBP is rounded to pence. */
+public final class Trace {
+  /** Rows count from 1 after the header. Lines count from 1 at the top of the file. */
+  public record Source(String file, int row, int line) {}
+
+  public record Line(String label, String calculation, @Nullable String usd, String gbp, List<Source> sources) {}
+
+  /** The USD amount is left out for currency, which has none. */
+  public record Driver(String name, @Nullable String usd, String gbp, List<Line> lines) {}
+
+  /** Rounding is what the displayed drivers miss of the displayed P&L. It is not an unexplained difference. */
+  public record Bridge(String timeZone, Instant openingClose, Instant closingClose, String openingUsd,
+      String openingGbp, String netFlowUsd, String netFlowGbp, List<Line> flows, List<Driver> drivers,
+      String roundingGbp, String residualGbp, String pnlGbp, String closingUsd, String closingGbp,
+      String openingBook, String externalValuation) {}
+
+  public record Holding(String instrumentId, @Nullable String symbol, String units, String priceUsd,
+      String valueUsd, String valueGbp, String weightPct, String localDriversGbp, boolean overLimit) {}
+
+  /** Left out where the file has no row, which is not the same as a stated zero. */
+  public record Stated(@Nullable String amount, @Nullable Source source, String file, String producingSystem) {}
+
+  public record CashStep(String eventId, String occurredAt, String type, @Nullable String instrumentId,
+      String calculation, String effect, String balance, Source source) {}
+
+  public record Cash(Stated opening, List<CashStep> steps, String expected, Stated reported, String difference) {}
+
+  public record Quote(String price, String observedAt, String availableAt, String sourceId, Source source) {}
+
+  /** One published rate. Both are quoted per euro. */
+  public record Rate(LocalDate session, String currency, String perEuro, String observedAt, String availableAt,
+      String sourceId, Source source) {}
+
+  public record UnitStep(String eventId, String occurredAt, String type, @Nullable String units,
+      @Nullable String price, @Nullable String fee, @Nullable String amount, String unitsAfter, Source source) {}
+
+  public record InstrumentTrace(String instrumentId, @Nullable String symbol, @Nullable String venue,
+      Stated opening, @Nullable Quote openingPrice, @Nullable Quote closingPrice, List<Rate> rates, List<UnitStep> steps,
+      @Nullable String expected, Stated reported, @Nullable String difference, @Nullable String valueUsd,
+      @Nullable String valueGbp, @Nullable String weightPct, @Nullable String localPnlUsd,
+      @Nullable String localPnlGbp) {}
+
+  /** Weights are fractions, to every digit held, because a breach can be smaller than two decimals show. */
+  public record Breach(String instrumentId, String actual, String excess, String excessBps) {}
+
+  public record Risk(String maxWeight, List<Breach> breaches, String equityShock, String usdInGbpShock,
+      String baselineGbp, String equityEffectGbp, String currencyEffectGbp, String stressedGbp,
+      String changeGbp) {}
+
+  private record Amount(String label, String calculation, BigDecimal usd, List<Source> sources) {}
+
+  private final ValidationResult set;
+  private final CloseResult result;
+  private final Valuation valuation;
+  private final LocalDate opening;
+  private final LocalDate closing;
+
+  public Trace(ValidationResult set, CloseResult result) {
+    this.set = set;
+    this.result = result;
+    this.valuation = result.valuation();
+    this.opening = set.manifest().openingSession();
+    this.closing = set.manifest().closingSession();
+  }
+
+  public Bridge bridge() {
+    List<Amount> flows = new ArrayList<>();
+    List<Amount> market = new ArrayList<>();
+    List<Amount> execution = new ArrayList<>();
+    List<Amount> income = new ArrayList<>();
+    List<Amount> fees = new ArrayList<>();
+    for (Instrument i : result.book().instruments()) {
+      if (i.openingUnits().signum() != 0) {
+        market.add(new Amount(i.id(), plain(i.openingUnits()) + " × (" + plain(i.closingPrice()) + " − "
+            + plain(i.openingPrice()) + ")", i.openingUnits().multiply(i.closingPrice().subtract(i.openingPrice())),
+            sources(List.of(instrumentRow(Role.OPENING_POSITIONS, opening, i.id()),
+                instrumentRow(Role.PRICES, opening, i.id()), instrumentRow(Role.PRICES, closing, i.id())))));
+      }
+    }
+    for (Event event : result.book().events()) {
+      Source source = source(event);
+      switch (event) {
+        case Event.Flow f -> flows.add(new Amount(f.id(), plain(f.amount()), f.amount(), List.of(source)));
+        case Event.Income i ->
+            income.add(new Amount(i.id() + " " + i.instrumentId(), plain(i.amount()), i.amount(), List.of(source)));
+        case Event.Trade t -> {
+          BigDecimal close = instrument(t.instrumentId()).orElseThrow().closingPrice();
+          String label = t.id() + " " + t.instrumentId();
+          execution.add(new Amount(label, plain(t.units()) + " × (" + plain(close) + " − " + plain(t.price()) + ")",
+              t.units().multiply(close.subtract(t.price())),
+              sources(List.of(Optional.of(source), instrumentRow(Role.PRICES, closing, t.instrumentId())))));
+          if (t.fee().signum() != 0) {
+            fees.add(new Amount(label, "−" + plain(t.fee()), t.fee().negate(), List.of(source)));
+          }
+        }
+      }
+    }
+    Attribution a = valuation.attribution();
+    List<Driver> drivers = List.of(driver("MARKET", market, a.market()), driver("EXECUTION", execution, a.execution()),
+        driver("INCOME", income, a.income()), driver("FEES", fees, a.fees()), currency());
+    BigDecimal shown = drivers.stream().map(d -> new BigDecimal(d.gbp())).reduce(BigDecimal.ZERO, BigDecimal::add);
+    return new Bridge(set.calendar().zone().getId(), set.calendar().closeOf(opening), set.calendar().closeOf(closing),
+        plain(valuation.openingUsd()), display(valuation.openingGbp()), plain(valuation.ledger().netFlow()),
+        display(valuation.flowGbp()), lines(flows), drivers,
+        new BigDecimal(display(a.economicPnl())).subtract(shown).toPlainString(), display(a.residual()),
+        display(a.economicPnl()), plain(valuation.closingUsd()), display(valuation.closingGbp()),
+        result.openingStatus().name(), result.externalStatus().name());
+  }
+
+  private Driver currency() {
+    String calculation = plain(valuation.openingUsd()) + " × (" + rate(valuation.closingFx()) + " − "
+        + rate(valuation.openingFx()) + ") GBP per USD, rates shown to 8 places";
+    List<Source> sources = new ArrayList<>();
+    for (LocalDate session : List.of(closing, opening)) {
+      rows(Role.FX, session).forEach(row -> sources.add(source(Role.FX, session, row)));
+    }
+    String gbp = display(valuation.attribution().currency());
+    return new Driver("CURRENCY", null, gbp, List.of(new Line("Opening book", calculation, null, gbp, sources)));
+  }
+
+  /** The lines must add up to the driver exactly, or the explanation would be of something else. */
+  private Driver driver(String name, List<Amount> amounts, BigDecimal gbp) {
+    BigDecimal usd = amounts.stream().map(Amount::usd).reduce(BigDecimal.ZERO, BigDecimal::add);
+    if (usd.multiply(valuation.closingFx()).compareTo(gbp) != 0) {
+      throw new IllegalStateException("The lines of " + name + " do not add up to it");
+    }
+    return new Driver(name, plain(usd), display(gbp), lines(amounts));
+  }
+
+  private List<Line> lines(List<Amount> amounts) {
+    return amounts.stream().map(a -> new Line(a.label(), a.calculation(), plain(a.usd()),
+        display(a.usd().multiply(valuation.closingFx())), a.sources())).toList();
+  }
+
+  public List<Holding> holdings() {
+    BigDecimal limit = result.policy().maxWeight();
+    List<String> over = Concentration.breaches(valuation, limit).stream()
+        .map(f -> ((Finding.Weight) f).instrumentId()).toList();
+    return valuation.holdings().stream().map(h -> new Holding(h.instrumentId(), reference(h.instrumentId(), "symbol"),
+        plain(h.units()), plain(instrument(h.instrumentId()).orElseThrow().closingPrice()), plain(h.valueUsd()),
+        display(h.valueUsd().multiply(valuation.closingFx())), percent(Concentration.weight(h, valuation)),
+        display(h.localPnlUsd().multiply(valuation.closingFx())), over.contains(h.instrumentId()))).toList();
+  }
+
+  public Cash cash() {
+    BigDecimal balance = result.book().openingCash();
+    List<CashStep> steps = new ArrayList<>();
+    for (Event event : result.book().events()) {
+      String type;
+      String instrument = null;
+      String calculation;
+      BigDecimal effect;
+      switch (event) {
+        case Event.Flow f -> {
+          type = "FLOW";
+          effect = f.amount();
+          calculation = plain(f.amount());
+        }
+        case Event.Income i -> {
+          type = "INCOME";
+          instrument = i.instrumentId();
+          effect = i.amount();
+          calculation = plain(i.amount());
+        }
+        case Event.Trade t -> {
+          type = "TRADE";
+          instrument = t.instrumentId();
+          effect = t.units().multiply(t.price()).add(t.fee()).negate();
+          calculation = "−(" + plain(t.units()) + " × " + plain(t.price()) + ") − " + plain(t.fee());
+        }
+      }
+      balance = balance.add(effect);
+      steps.add(new CashStep(event.id(), row(event).values().get("occurred_at"), type, instrument, calculation,
+          plain(effect), plain(balance), source(event)));
+    }
+    Stated reported = stated(Role.CONTROL_CASH, closing, r -> true, "amount");
+    BigDecimal expected = valuation.ledger().cash();
+    return new Cash(stated(Role.OPENING_CASH, opening, r -> true, "amount"), steps, plain(expected), reported,
+        plain(expected.subtract(new BigDecimal(reported.amount()))));
+  }
+
+  /** Empty if neither the book nor the statement knows the instrument. */
+  public Optional<InstrumentTrace> instrumentTrace(String id) {
+    Predicate<Map<String, String>> same = v -> v.get("instrument_id").equals(id);
+    Stated reported = stated(Role.CONTROL_POSITIONS, closing, same, "units");
+    Optional<Instrument> held = instrument(id);
+    if (held.isEmpty() && reported.source() == null) {
+      return Optional.empty();
+    }
+    List<UnitStep> steps = new ArrayList<>();
+    BigDecimal units = held.map(Instrument::openingUnits).orElse(BigDecimal.ZERO);
+    for (Event event : result.book().events()) {
+      String at = row(event).values().get("occurred_at");
+      if (event instanceof Event.Trade t && t.instrumentId().equals(id)) {
+        units = units.add(t.units());
+        steps.add(new UnitStep(t.id(), at, "TRADE", plain(t.units()), plain(t.price()), plain(t.fee()), null,
+            plain(units), source(t)));
+      } else if (event instanceof Event.Income i && i.instrumentId().equals(id)) {
+        steps.add(new UnitStep(i.id(), at, "INCOME", null, null, null, plain(i.amount()), plain(units), source(i)));
+      }
+    }
+    BigDecimal expected = valuation.ledger().units().get(id);
+    String difference = expected == null || reported.amount() == null ? null
+        : plain(expected.subtract(new BigDecimal(reported.amount())));
+    Optional<HoldingValue> value = valuation.holdings().stream().filter(h -> h.instrumentId().equals(id)).findFirst();
+    return Optional.of(new InstrumentTrace(id, reference(id, "symbol"), reference(id, "venue"),
+        stated(Role.OPENING_POSITIONS, opening, same, "units"), quote(opening, id), quote(closing, id), rates(), steps,
+        expected == null ? null : plain(expected), reported, difference,
+        value.map(h -> plain(h.valueUsd())).orElse(null),
+        value.map(h -> display(h.valueUsd().multiply(valuation.closingFx()))).orElse(null),
+        value.map(h -> percent(Concentration.weight(h, valuation))).orElse(null),
+        value.map(h -> plain(h.localPnlUsd())).orElse(null),
+        value.map(h -> display(h.localPnlUsd().multiply(valuation.closingFx()))).orElse(null)));
+  }
+
+  public Risk risk() {
+    BigDecimal limit = result.policy().maxWeight();
+    List<Breach> breaches = Concentration.breaches(valuation, limit).stream().map(f -> {
+      Finding.Weight w = (Finding.Weight) f;
+      BigDecimal excess = w.actual().subtract(limit);
+      // Significant digits, not places: a tiny excess must never read as zero.
+      return new Breach(w.instrumentId(), plain(w.actual()), plain(excess),
+          plain(excess.movePointRight(4).round(new MathContext(4, RoundingMode.HALF_EVEN))));
+    }).toList();
+    StressResult s = Stress.explain(valuation.ledger().cash(),
+        valuation.closingUsd().subtract(valuation.ledger().cash()), valuation.closingFx(), result.policy().shocks());
+    return new Risk(plain(limit), breaches, plain(result.policy().shocks().equity()),
+        plain(result.policy().shocks().usdInGbp()), display(s.baselineGbp()), display(s.equityEffectGbp()),
+        display(s.currencyEffectGbp()), display(s.stressedGbp()), display(s.changeGbp()));
+  }
+
+  private Optional<Instrument> instrument(String id) {
+    return result.book().instruments().stream().filter(i -> i.id().equals(id)).findFirst();
+  }
+
+  private @Nullable String reference(String id, String column) {
+    String on = closing.toString(); // Dates in this format sort as text.
+    return rows(Role.INSTRUMENTS, closing).stream().map(BatchRow::values)
+        .filter(v -> v.get("instrument_id").equals(id) && v.get("valid_from").compareTo(on) <= 0
+            && (v.get("valid_to").isEmpty() || v.get("valid_to").compareTo(on) >= 0))
+        .map(v -> v.get(column)).findFirst().orElse(null);
+  }
+
+  private Stated stated(Role role, LocalDate session, Predicate<Map<String, String>> which, String column) {
+    BatchResult batch = batch(role, session);
+    Optional<BatchRow> row = batch.rows().stream().filter(r -> which.test(r.values())).findFirst();
+    return new Stated(row.map(r -> r.values().get(column)).orElse(null),
+        row.map(r -> source(role, session, r)).orElse(null), batch.manifest().file(),
+        batch.manifest().producingSystem());
+  }
+
+  private @Nullable Quote quote(LocalDate session, String id) {
+    return instrumentRow(Role.PRICES, session, id).map(s -> {
+      Map<String, String> v = rows(Role.PRICES, session).get(s.row() - 1).values();
+      return new Quote(v.get("raw_close"), v.get("observed_at"), v.get("available_at"), v.get("source_id"), s);
+    }).orElse(null);
+  }
+
+  private List<Rate> rates() {
+    List<Rate> rates = new ArrayList<>();
+    for (LocalDate session : List.of(opening, closing)) {
+      for (BatchRow row : rows(Role.FX, session)) {
+        Map<String, String> v = row.values();
+        rates.add(new Rate(session, v.get("quote_ccy"), v.get("rate"), v.get("observed_at"), v.get("available_at"),
+            v.get("source_id"), source(Role.FX, session, row)));
+      }
+    }
+    return rates;
+  }
+
+  private BatchRow row(Event event) {
+    return rows(Role.ACTIVITY, closing).stream().filter(r -> r.values().get("event_id").equals(event.id()))
+        .findFirst().orElseThrow();
+  }
+
+  private Source source(Event event) {
+    return source(Role.ACTIVITY, closing, row(event));
+  }
+
+  private Source source(Role role, LocalDate session, BatchRow row) {
+    return new Source(batch(role, session).manifest().file(), row.number(), row.line());
+  }
+
+  private Optional<Source> instrumentRow(Role role, LocalDate session, String id) {
+    return rows(role, session).stream().filter(r -> r.values().get("instrument_id").equals(id)).findFirst()
+        .map(r -> source(role, session, r));
+  }
+
+  private static List<Source> sources(List<Optional<Source>> found) {
+    return found.stream().flatMap(Optional::stream).toList();
+  }
+
+  private List<BatchRow> rows(Role role, LocalDate session) {
+    return batch(role, session).rows();
+  }
+
+  private BatchResult batch(Role role, LocalDate session) {
+    return set.batches().stream()
+        .filter(b -> b.manifest().role() == role && b.manifest().session().equals(session))
+        .findFirst().orElseThrow();
+  }
+
+  private static String plain(BigDecimal value) {
+    return value.toPlainString();
+  }
+
+  private static String percent(BigDecimal fraction) {
+    return display(fraction.movePointRight(2));
+  }
+
+  private static String rate(BigDecimal value) {
+    return value.setScale(8, RoundingMode.HALF_EVEN).toPlainString();
+  }
+}

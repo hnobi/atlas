@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import atlas.adapters.http.Server;
@@ -12,6 +13,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.CookieManager;
 import java.net.HttpCookie;
 import java.net.URI;
@@ -24,9 +26,11 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -136,6 +140,14 @@ class ApiIT extends DatabaseTestBase {
       return key == null ? r : r.header("Idempotency-Key", key);
     }
 
+    Reply send(String path, String key, String version, Map<String, String> body) throws Exception {
+      HttpRequest.Builder r = mutation(path, key).header("Content-Type", "application/json");
+      if (version != null) {
+        r.header("If-Match", version);
+      }
+      return send(r.POST(BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
+    }
+
     Reply submit(String key, ObjectNode body) throws IOException, InterruptedException {
       return send(mutation("/v1/books/" + bookId + "/runs", key).header("Content-Type", "application/json")
           .POST(BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
@@ -150,6 +162,10 @@ class ApiIT extends DatabaseTestBase {
     }
 
     private Reply post(String path, String key, Path folder) throws IOException, InterruptedException {
+      return post(path, key, folder, null);
+    }
+
+    Reply post(String path, String key, Path folder, String reason) throws IOException, InterruptedException {
       String boundary = "atlas-" + UUID.randomUUID();
       ByteArrayOutputStream body = new ByteArrayOutputStream();
       try (Stream<Path> files = Files.list(folder)) {
@@ -161,6 +177,10 @@ class ApiIT extends DatabaseTestBase {
           body.writeBytes(Files.readAllBytes(file));
           body.writeBytes("\r\n".getBytes(StandardCharsets.UTF_8));
         }
+      }
+      if (reason != null) {
+        body.writeBytes(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"reason\"\r\n\r\n" + reason
+            + "\r\n").getBytes(StandardCharsets.UTF_8));
       }
       body.writeBytes(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
       return send(mutation("/v1/books/" + bookId + path, key)
@@ -594,7 +614,10 @@ class ApiIT extends DatabaseTestBase {
         "/v1/books/{bookId}/manifests/preview", "/v1/books/{bookId}/manifests/{manifestId}",
         "/v1/books/{bookId}/waiting",
         "/v1/books/{bookId}/runs", run, run + "/report", run + "/holdings", run + "/exceptions", run + "/drivers",
-        run + "/inputs", run + "/history")), paths);
+        run + "/inputs", run + "/history", run + "/bridge", run + "/cash", run + "/risk", run + "/changes",
+        run + "/instruments/{instrumentId}", run + "/scenarios", run + "/scenarios/{scenarioId}",
+        run + "/exceptions/{exceptionId}", run + "/exceptions/{exceptionId}/comments",
+        run + "/exceptions/{exceptionId}/assignments")), paths);
 
     // The browser's client is generated from this file, so a change to the API has to be made there on purpose.
     Path approved = Path.of("..", "frontend", "api", "openapi.json");
@@ -605,6 +628,10 @@ class ApiIT extends DatabaseTestBase {
     ObjectNode body = imported(dir);
     String id = accepted(analyst.submit(key(), body));
     finished(id);
+    String scenario = analyst.send(runPath(id) + "/scenarios", key(), null,
+        Map.of("equityShock", "0", "usdInGbpShock", "0")).json().get("id").asText();
+    assertEquals(201, analyst.send(runPath(id) + "/exceptions/x1/comments", key(), null, Map.of("text", "Seen"))
+        .status());
     JsonNode preview = api.get("components").get("schemas").get("PreviewView");
     JsonNode error = api.get("components").get("schemas").get("ErrorView");
     conforms(api, error, operations.upload(key(), EXAMPLES.resolve("batches-rejected")).json(), "error");
@@ -616,9 +643,304 @@ class ApiIT extends DatabaseTestBase {
         continue;
       }
       JsonNode schema = get.get("responses").get("200").get("content").elements().next().get("schema");
-      conforms(api, schema, analyst.get(path.replace("{bookId}", bookId).replace("{runId}", id)
-          .replace("{manifestId}", body.get("manifestId").asText())).json(), path);
+      Reply reply = analyst.get(path.replace("{bookId}", bookId).replace("{runId}", id)
+          .replace("{manifestId}", body.get("manifestId").asText()).replace("{instrumentId}", AAPL)
+          .replace("{exceptionId}", "x1").replace("{scenarioId}", scenario)
+          + (path.endsWith("/changes") ? "?since=" + id : ""));
+      assertEquals(200, reply.status(), path);
+      conforms(api, schema, reply.json(), path);
     }
+  }
+
+  private String calculated(Path folder) throws Exception {
+    String run = accepted(analyst.submit(key(), imported(folder)));
+    finished(run);
+    return run;
+  }
+
+  /** The line a source points at, so that a wrong file, row or line cannot pass. */
+  private String sourceLine(JsonNode source) throws IOException {
+    List<String> lines = Files.readAllLines(dir.resolve(source.get("file").asText()));
+    assertEquals(source.get("row").asInt() + 1, source.get("line").asInt());
+    return lines.get(source.get("line").asInt() - 1);
+  }
+
+  /** The D2 demonstration, part one: a dollar short, followed to the rows on both sides. */
+  @Test
+  void aCashDiscrepancyIsTracedToItsRows() throws Exception {
+    replace("control-cash.csv", "8579.00", "8578.00");
+    String run = calculated(dir);
+    JsonNode found = analyst.get(runPath(run)).json();
+    assertEquals("BLOCKED", found.get("data").asText());
+    assertEquals("PROVISIONAL", found.get("risk").asText());
+    assertEquals("CASH", found.get("exceptions").get(0).get("kind").asText());
+
+    JsonNode cash = analyst.get(runPath(run) + "/cash").json();
+    assertEquals("10000.00", cash.get("opening").get("amount").asText());
+    List<String> balances = new ArrayList<>();
+    cash.get("steps").forEach(s -> balances.add(s.get("eventId").asText() + " " + s.get("balance").asText()));
+    assertEquals(List.of("flow-1 11000.00", "fill-1 8579.00"), balances);
+    assertEquals("8579.00", cash.get("expected").asText());
+    assertEquals("8578.00", cash.get("reported").get("amount").asText());
+    assertEquals("1.00", cash.get("difference").asText());
+    assertTrue(sourceLine(cash.get("steps").get(1).get("source")).startsWith("fill-1,"));
+    assertTrue(sourceLine(cash.get("reported").get("source")).contains("8578.00"));
+    assertTrue(sourceLine(cash.get("opening").get("source")).contains("10000.00"));
+    // The limit is still broken, and still said to be.
+    assertEquals(1, analyst.get(runPath(run) + "/risk").json().get("breaches").size());
+  }
+
+  @Test
+  void theBridgeAddsUpAndPointsAtItsRows() throws Exception {
+    String run = calculated(dir);
+    JsonNode bridge = analyst.get(runPath(run) + "/bridge").json();
+    JsonNode reported = analyst.get(runPath(run) + "/drivers").json();
+    BigDecimal sum = new BigDecimal(bridge.get("roundingGbp").asText());
+    for (JsonNode d : bridge.get("drivers")) {
+      assertEquals(reported.get(d.get("name").asText().toLowerCase(Locale.ROOT)), d.get("gbp"));
+      sum = sum.add(new BigDecimal(d.get("gbp").asText()));
+      for (JsonNode line : d.get("lines")) {
+        assertFalse(line.get("sources").isEmpty());
+        for (JsonNode source : line.get("sources")) {
+          sourceLine(source);
+        }
+      }
+    }
+    assertEquals(bridge.get("pnlGbp").asText(), sum.toPlainString());
+    JsonNode market = bridge.get("drivers").get(0);
+    assertEquals("-49.00", market.get("usd").asText());
+    assertEquals("100 × (243.36 − 243.85)", market.get("lines").get(0).get("calculation").asText());
+    assertEquals(3, market.get("lines").get(0).get("sources").size());
+    assertEquals("13.60", bridge.get("drivers").get(1).get("usd").asText());
+    assertEquals("-1", bridge.get("drivers").get(3).get("usd").asText());
+    assertEquals(4, bridge.get("drivers").get(4).get("lines").get(0).get("sources").size());
+    assertEquals("America/New_York", bridge.get("timeZone").asText());
+  }
+
+  @Test
+  void aHoldingIsTracedFromOpeningUnitsToTheStatement() throws Exception {
+    replace("control-positions.csv", ",110", ",109");
+    append("instruments.csv", "US0000000001,TWO,XNAS,USD,USD,2020-01-01,");
+    append("control-positions.csv", "2025-01-03,US0000000001,5");
+    append("prices-opening.csv",
+        "US0000000001,2025-01-02,2025-01-02T16:00:00-05:00,2025-01-02T18:00:00-05:00,USD,2,px-1");
+    append("prices-closing.csv",
+        "US0000000001,2025-01-03,2025-01-03T16:00:00-05:00,2025-01-03T18:00:00-05:00,USD,3,px-2");
+    String run = calculated(dir);
+    JsonNode t = analyst.get(runPath(run) + "/instruments/" + AAPL).json();
+    assertEquals("AAPL", t.get("symbol").asText());
+    assertEquals("100", t.get("opening").get("amount").asText());
+    assertEquals("110", t.get("steps").get(0).get("unitsAfter").asText());
+    assertEquals("110", t.get("expected").asText());
+    assertEquals("109", t.get("reported").get("amount").asText());
+    assertEquals("1", t.get("difference").asText());
+    assertEquals("2025-01-03T16:00:00-05:00", t.get("closingPrice").get("observedAt").asText());
+    assertTrue(sourceLine(t.get("closingPrice").get("source")).contains("243.36"));
+
+    assertEquals(4, t.get("rates").size());
+    for (JsonNode rate : t.get("rates")) {
+      assertTrue(sourceLine(rate.get("source")).contains(
+          rate.get("observedAt").asText() + "," + rate.get("availableAt").asText() + ",EUR,"
+              + rate.get("currency").asText() + "," + rate.get("perEuro").asText()));
+    }
+
+    // Only the statement knows this one. Absence is not zero, so there is no expected figure or difference.
+    JsonNode stranger = analyst.get(runPath(run) + "/instruments/US0000000001").json();
+    assertEquals("5", stranger.get("reported").get("amount").asText());
+    assertFalse(stranger.has("expected"));
+    assertFalse(stranger.has("difference"));
+    assertEquals(404, analyst.get(runPath(run) + "/instruments/US0000000002").status());
+  }
+
+  @Test
+  void holdingsAreSortedAndPagedByTheServer() throws Exception {
+    append("instruments.csv", "US0000000001,TWO,XNAS,USD,USD,2020-01-01,");
+    append("opening-positions.csv", "2025-01-02,US0000000001,9");
+    append("control-positions.csv", "2025-01-03,US0000000001,9");
+    append("prices-opening.csv",
+        "US0000000001,2025-01-02,2025-01-02T16:00:00-05:00,2025-01-02T18:00:00-05:00,USD,2,px-1");
+    append("prices-closing.csv",
+        "US0000000001,2025-01-03,2025-01-03T16:00:00-05:00,2025-01-03T18:00:00-05:00,USD,3,px-2");
+    String path = runPath(calculated(dir)) + "/holdings";
+    JsonNode first = analyst.get(path + "?limit=1").json();
+    assertEquals(AAPL, first.get("items").get(0).get("instrumentId").asText());
+    assertTrue(first.get("items").get(0).get("overLimit").asBoolean());
+    JsonNode second = analyst.get(path + "?limit=1&cursor=" + first.get("nextCursor").asText()).json();
+    assertEquals("US0000000001", second.get("items").get(0).get("instrumentId").asText());
+    assertFalse(second.has("nextCursor"));
+    // 9 before 110: as numbers and not as text.
+    assertEquals("9", analyst.get(path + "?sort=units&descending=false").json().get("items").get(0).get("units").asText());
+    assertEquals(400, analyst.get(path + "?sort=colour").status());
+  }
+
+  /** The D2 demonstration, part two. */
+  @Test
+  void aScenarioIsStoredBesideTheRunAndNeverChangesIt() throws Exception {
+    String run = calculated(dir);
+    byte[] before = analyst.get(runPath(run) + "/report").body();
+    String path = runPath(run) + "/scenarios";
+    Map<String, String> shocks = Map.of("equityShock", "-0.20", "usdInGbpShock", "-0.05");
+    String key = key();
+    Reply made = analyst.send(path, key, null, shocks);
+    assertEquals(201, made.status(), () -> new String(made.body(), StandardCharsets.UTF_8));
+    JsonNode s = made.json();
+    assertEquals("28485.16", s.get("baselineGbp").asText());
+    assertEquals("22962.24", s.get("stressedGbp").asText());
+    assertEquals("-5522.92", s.get("changeGbp").asText());
+    assertEquals(run, s.get("runId").asText());
+    assertEquals(s, analyst.get(path + "/" + s.get("id").asText()).json());
+    assertEquals(s, analyst.send(path, key, null, shocks).json(), "a retry finds the same scenario");
+    assertEquals(1, count("scenario"));
+    assertEquals(409, analyst.send(path, key, null, Map.of("equityShock", "0", "usdInGbpShock", "0")).status());
+
+    Reply total = analyst.send(path, key(), null, Map.of("equityShock", "-1", "usdInGbpShock", "0"));
+    assertEquals(201, total.status());
+    assertEquals("6913.26", total.json().get("stressedGbp").asText()); // 8,579 of cash at 0.82993 / 1.0299
+    for (Map<String, String> bad : List.of(Map.of("equityShock", "0", "usdInGbpShock", "-1"),
+        Map.of("equityShock", "-1.01", "usdInGbpShock", "0"), Map.of("equityShock", "1e2", "usdInGbpShock", "0"),
+        Map.of("equityShock", "0"))) {
+      assertEquals(422, analyst.send(path, key(), null, bad).status(), bad.toString());
+    }
+    grant("rita", "REVIEWER");
+    assertEquals(403, new Session("rita").send(path, key(), null, shocks).status());
+    assertEquals(403, operations.send(path, key(), null, shocks).status());
+    assertEquals(2, count("scenario"));
+    assertArrayEquals(before, analyst.get(runPath(run) + "/report").body());
+    assertThrows(SQLException.class, () -> sql("delete from scenario"));
+  }
+
+  @Test
+  void anExceptionKeepsEverythingSaidAboutIt() throws Exception {
+    replace("control-cash.csv", "8579.00", "8578.00");
+    String run = calculated(dir);
+    String path = runPath(run) + "/exceptions/x1";
+    Reply start = analyst.get(path);
+    String version = start.raw().headers().firstValue("ETag").orElseThrow();
+    assertEquals(version, start.json().get("version").asText());
+    assertEquals(List.of("ana", "olga"), JSON.convertValue(start.json().get("assignees"), List.class));
+
+    assertEquals(201, analyst.send(path + "/assignments", key(), version, Map.of("assignee", "olga")).status());
+    assertEquals(412, analyst.send(path + "/assignments", key(), version, Map.of("assignee", "ana")).status());
+    assertEquals(428, analyst.send(path + "/assignments", key(), null, Map.of("assignee", "ana")).status());
+    assertEquals(400, analyst.send(path + "/assignments", key(), "*", Map.of("assignee", "ana")).status());
+    JsonNode listed = analyst.get(runPath(run) + "/exceptions").json().get("items").get(0);
+    assertEquals("olga", listed.get("assignee").asText());
+    assertEquals("1.00", listed.get("difference").asText());
+    String key = key();
+    Map<String, String> text = Map.of("text", "Asked the custodian.\n<b>Not markup</b>");
+    assertEquals(201, analyst.send(path + "/comments", key, null, text).status());
+    assertEquals(201, analyst.send(path + "/comments", key, null, text).status());
+    String now = analyst.get(path).json().get("version").asText();
+    assertEquals(422, analyst.send(path + "/assignments", key(), now, Map.of("assignee", "nobody")).status());
+    assertEquals(201, analyst.send(path + "/assignments", key(), now, Map.of()).status());
+
+    JsonNode all = analyst.get(path).json();
+    assertFalse(all.has("assignee"));
+    assertFalse(analyst.get(runPath(run)).json().get("exceptions").get(0).has("assignee"));
+    List<String> kinds = new ArrayList<>();
+    all.get("notes").forEach(n -> kinds.add(n.get("kind").asText()));
+    assertEquals(List.of("ASSIGNMENT", "COMMENT", "ASSIGNMENT"), kinds);
+    assertEquals("olga", all.get("notes").get(0).get("assignee").asText());
+    assertEquals(text.get("text"), all.get("notes").get(1).get("text").asText());
+
+    assertEquals(400, analyst.send(path + "/comments", key(), null, Map.of("text", " ")).status());
+    assertEquals(403, operations.send(path + "/comments", key(), null, text).status());
+    for (String missing : List.of("x0", "x9", "x01", "nonsense")) {
+      String other = runPath(run) + "/exceptions/" + missing;
+      assertEquals(404, analyst.get(other).status(), missing);
+      assertEquals(404, analyst.send(other + "/comments", key(), null, text).status(), missing);
+    }
+    // Talking about it does not resolve it.
+    assertEquals("BLOCKED", analyst.get(runPath(run)).json().get("data").asText());
+    assertThrows(
+        SQLException.class, () -> sql("update investigation_event set body = 'x'"));
+  }
+
+  /** Two people act on what they both saw. The second has to look again. */
+  @Test
+  void racingAssignmentsKeepOne() throws Exception {
+    replace("control-cash.csv", "8579.00", "8578.00");
+    String path = runPath(calculated(dir)) + "/exceptions/x1/assignments";
+    List<Integer> statuses = new ArrayList<>();
+    for (Reply r : together(List.<Callable<Reply>>of(
+        () -> analyst.send(path, key(), "\"0\"", Map.of("assignee", "ana")),
+        () -> analyst.send(path, key(), "\"0\"", Map.of("assignee", "olga"))))) {
+      statuses.add(r.status());
+    }
+    statuses.sort(null);
+    assertEquals(List.of(201, 412), statuses);
+    assertEquals(1, count("investigation_event"));
+  }
+
+  /** The D2 demonstration, part three. */
+  @Test
+  void twoRevisionsShowWhatChangedAndWhy() throws Exception {
+    replace("control-cash.csv", "8579.00", "8578.00");
+    String first = calculated(dir);
+    replace("control-cash.csv", "8578.00", "8579.00");
+    replace("prices-closing.csv", "243.36", "243.40");
+    editPolicy(p -> p.put("version", "2").put("max_weight", "0.80"));
+    String reason = "The custodian’s first statement was wrong";
+    assertEquals(400, operations.post("/manifests", key(), dir, "\u0007").status());
+    assertEquals(201, operations.post("/manifests", key(), dir, reason).status());
+    String second = calculated(dir);
+    JsonNode changes = analyst.get(runPath(second) + "/changes?since=" + first).json();
+    List<String> cells = new ArrayList<>();
+    for (JsonNode c : changes.get("inputs")) {
+      cells.add(c.get("role").asText() + " " + c.get("key").asText() + " " + c.get("column").asText() + " "
+          + c.get("before").asText() + " > " + c.get("after").asText());
+    }
+    assertEquals(List.of("CONTROL_CASH USD amount 8578.00 > 8579.00",
+        "PRICES " + AAPL + " raw_close 243.36 > 243.40"), cells.stream().sorted().toList());
+    List<String> policy = new ArrayList<>();
+    changes.get("policy").forEach(f -> policy.add(f.get("name").asText() + " " + f.get("after").asText()));
+    assertEquals(List.of("version 2", "max_weight 0.80"), policy);
+    Map<String, JsonNode> outputs = new HashMap<>();
+    changes.get("outputs").forEach(f -> outputs.put(f.get("name").asText(), f));
+    assertEquals("BLOCKED", outputs.get("status").get("before").asText());
+    assertEquals("READY_FOR_REVIEW", outputs.get("status").get("after").asText());
+    assertEquals("28485.16", outputs.get("closing_gbp").get("before").asText());
+    assertEquals("olga", changes.get("afterImport").get("importedBy").asText());
+    assertEquals(reason, changes.get("afterImport").get("reason").asText());
+
+    // A row that only one side has is shown against nothing, never against zero.
+    append("activity.csv", "flow-2,2025-01-03T11:00:00-05:00,3,FLOW,,,,,5");
+    JsonNode added = analyst.get(runPath(calculated(dir)) + "/changes?since=" + second).json().get("inputs");
+    assertEquals(9, added.size());
+    for (JsonNode c : added) {
+      assertEquals("flow-2", c.get("key").asText());
+      assertFalse(c.has("before") || c.has("beforeSource"));
+      assertTrue(sourceLine(c.get("afterSource")).startsWith("flow-2,"));
+    }
+
+    String later = calculated(nextDay);
+    assertEquals(422, analyst.get(runPath(second) + "/changes?since=" + later).status());
+    assertEquals(404, analyst.get(runPath(second) + "/changes?since=" + UUID.randomUUID()).status());
+  }
+
+  /** A portfolio manager sees only published reports, and there are none yet. */
+  @Test
+  void theNewRoutesKeepTheBoundary() throws Exception {
+    String run = calculated(dir);
+    grant("mo", "PORTFOLIO_MANAGER");
+    for (Session outsider : List.of(new Session("mo"), new Session("stranger"))) {
+      for (String part : List.of("/bridge", "/cash", "/risk", "/holdings", "/instruments/" + AAPL,
+          "/exceptions/x1", "/changes?since=" + run, "/scenarios/" + UUID.randomUUID())) {
+        assertEquals(404, outsider.get(runPath(run) + part).status(), part);
+      }
+    }
+  }
+
+  @Test
+  void figuresThatCannotBeReproducedAreNotExplained() throws Exception {
+    String run = calculated(dir);
+    sql("alter table run_result disable trigger all");
+    sql("update run_result set report = replace(report, '\"build_version\" : \"', '\"build_version\" : \"older ')");
+    assertEquals(200, analyst.get(runPath(run) + "/bridge").status());
+    sql("update run_result set report = replace(report, '28485.16', '28485.17')");
+    Reply refused = analyst.get(runPath(run) + "/bridge");
+    assertEquals(409, refused.status());
+    assertEquals("NOT_REPRODUCIBLE", refused.code());
   }
 
   /** Every field sent is documented with the right type. */

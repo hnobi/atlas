@@ -18,4 +18,10 @@ public record ClosingBook(
     units = Collections.unmodifiableMap(new LinkedHashMap<>(units));
     prices = Map.copyOf(prices);
   }
+
+  public StressResult stress(Shocks shocks) {
+    BigDecimal equity = units.entrySet().stream().map(e -> e.getValue().multiply(prices.get(e.getKey())))
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
+    return Stress.explain(cash, equity, fx.gbpPerUsd(), shocks);
+  }
 }

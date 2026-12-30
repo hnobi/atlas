@@ -2,7 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate, useOutletContext, useParams } from 'react-router'
 import { api, ApiError, type Book } from './api/client'
 import { BooksPage } from './pages/BooksPage'
+import { BreaksPage } from './pages/BreaksPage'
+import { HistoryPage } from './pages/HistoryPage'
+import { HoldingsPage } from './pages/HoldingsPage'
 import { ImportPage } from './pages/ImportPage'
+import { RiskPage } from './pages/RiskPage'
+import { RunLayout } from './pages/RunLayout'
+import { RunPage } from './pages/RunPage'
 import { RunsPage } from './pages/RunsPage'
 import { endSession, keys, ME, Subject, useSubject } from './session'
 import { Failure, Loading, PageTitle } from './ui'
@@ -37,6 +43,13 @@ export function App() {
           <Route path="books/:bookId" element={<BookLayout />}>
             <Route index element={<Navigate to="runs" replace />} />
             <Route path="runs" element={<RunsPage />} />
+            <Route path="runs/:runId" element={<RunLayout />}>
+              <Route index element={<RunPage />} />
+              <Route path="holdings" element={<HoldingsPage />} />
+              <Route path="breaks" element={<BreaksPage />} />
+              <Route path="risk" element={<RiskPage />} />
+            </Route>
+            <Route path="history" element={<HistoryPage />} />
             <Route path="imports" element={<ImportPage />} />
           </Route>
           <Route path="*" element={<NotFound what="page" />} />
@@ -122,7 +135,10 @@ function BookLayout() {
     // The key discards selected files and messages when the book changes.
     <div key={book.id}>
       <nav aria-label={book.name}>
-        <NavLink to="runs">Review queue</NavLink>
+        <NavLink to="runs" end>
+          Review queue
+        </NavLink>
+        <NavLink to="history">Compare revisions</NavLink>
         {book.roles.includes('OPERATIONS') && <NavLink to="imports">Import</NavLink>}
       </nav>
       <Outlet context={book} />

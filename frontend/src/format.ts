@@ -1,4 +1,4 @@
-import type { Problem, Run } from './api/client'
+import type { Exception, Problem, Run } from './api/client'
 
 /** The server sends UTC. Shown as UTC and labelled, so nobody has to guess the zone. */
 export function utc(instant: string): string {
@@ -8,7 +8,7 @@ export function utc(instant: string): string {
 export type Tone = 'bad' | 'warn' | 'good' | 'plain'
 
 /** Data first, risk separately: a clean close can still breach a limit, and a blocked one proves nothing. */
-export function runState(run: Run): { text: string; tone: Tone } {
+export function runState(run: Pick<Run, 'job' | 'data'>): { text: string; tone: Tone } {
   switch (run.job) {
     case 'QUEUED':
       return { text: 'Waiting to calculate', tone: 'plain' }
@@ -30,7 +30,7 @@ export function runState(run: Run): { text: string; tone: Tone } {
   }
 }
 
-export function riskState(run: Run): { text: string; tone: Tone } {
+export function riskState(run: Pick<Run, 'risk'>): { text: string; tone: Tone } {
   switch (run.risk) {
     case 'BREACH':
       return { text: 'Limit breach', tone: 'warn' }
@@ -73,4 +73,84 @@ export function pollDelay(runs: Run[], now: number): number | false {
   const started = runs.filter((r) => PENDING.includes(r.job)).map((r) => Date.parse(r.recordedAt))
   if (started.length === 0) return false
   return Math.min(15_000, Math.max(1_000, (now - Math.max(...started)) / 4))
+}
+
+/** Adds separators to the server's own digits. Nothing is parsed as a number, so nothing can be rounded. */
+export function digits(value: string): string {
+  const [, sign, whole = '', rest = ''] = /^([+-]?)(\d+)(\.\d+)?$/.exec(value) ?? []
+  if (!whole) return value
+  return (sign === '-' ? '−' : '') + whole.replace(/\B(?=(\d{3})+$)/g, ',') + rest
+}
+
+const isZero = (value: string) => /^[+-]?0*\.?0*$/.test(value)
+export const isNegative = (value: string) => value.startsWith('-') && !isZero(value)
+
+/** An amount with its currency sign. A signed one also shows a plus, so direction never depends on colour. */
+export function money(value: string | undefined, symbol: '£' | '$', signed = false): string {
+  if (value === undefined) return '–'
+  const text = digits(value)
+  const plus = signed && !text.startsWith('−') && !isZero(value) ? '+' : ''
+  return text.startsWith('−') ? `−${symbol}${text.slice(1)}` : `${plus}${symbol}${text}`
+}
+
+/** Moves the decimal point in the text itself: "-0.2" is "-20", and "-12.5" is "-0.125". */
+function shift(value: string, places: number): string {
+  const [, sign = '', whole = '', part = ''] = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value) ?? []
+  const room = Math.abs(places)
+  const all = '0'.repeat(room) + whole + part + '0'.repeat(room)
+  const point = room + whole.length + places
+  const before = all.slice(0, point).replace(/^0+(?=\d)/, '')
+  const after = all.slice(point).replace(/0+$/, '')
+  const text = after ? `${before}.${after}` : before
+  return sign === '-' && !isZero(text) ? `-${text}` : text
+}
+
+export const toPercent = (fraction: string) => shift(fraction, 2)
+
+/** Undefined if the text is not a percentage. The server still decides whether it is allowed. */
+export function toFraction(percent: string): string | undefined {
+  const text = percent.trim().replace('−', '-')
+  return /^[+-]?\d{1,4}(\.\d{1,8})?$/.test(text) ? shift(text, -2) : undefined
+}
+
+export const sameNumber = (a: string, b: string) => shift(a, 0) === shift(b, 0)
+
+/** One line on what is wrong, from the server's own figures. */
+export function describe(e: Exception): { title: string; expected?: string; observed?: string; difference?: string } {
+  switch (e.kind) {
+    case 'CASH':
+      return {
+        title: 'Cash differs from the statement',
+        expected: money(e.expected, '$'), observed: money(e.reported, '$'), difference: money(e.difference, '$', true),
+      }
+    case 'UNITS':
+      return {
+        title: `Units of ${e.instrumentId} differ from the statement`,
+        expected: e.expected === undefined ? 'Not in the book' : `${digits(e.expected)} units`,
+        observed: e.reported === undefined ? 'Not in the statement' : `${digits(e.reported)} units`,
+        difference: e.difference === undefined ? undefined : `${digits(e.difference)} units`,
+      }
+    case 'VALUATION':
+      return {
+        title: `${words(e.measure ?? '')} differs from the external valuation`,
+        expected: money(e.atlasGbp, '£'), observed: money(e.externalGbp, '£'),
+        difference: money(e.differenceGbp, '£', true),
+      }
+    case 'OPENING':
+      return {
+        title: `Opening ${words(e.item ?? '').toLowerCase()}${e.instrumentId ? ` of ${e.instrumentId}` : ''} differs from the previous close`,
+        expected: digits(e.previousClose ?? ''), observed: digits(e.opening ?? ''),
+      }
+    case 'PREVIOUS_CLOSE':
+      return { title: `No usable previous close: ${words(e.reason ?? '').toLowerCase()}` }
+    case 'RESIDUAL':
+      return { title: 'Part of the P&L is unexplained', difference: money(e.amountGbp, '£', true) }
+    case 'WEIGHT':
+      return {
+        title: `${e.instrumentId} is above the single-name limit`,
+        expected: `At most ${toPercent(e.limit ?? '')}%`, observed: `${e.actualPct}%`,
+      }
+    default:
+      return { title: words(e.kind) }
+  }
 }

@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { api, ApiError, type Batch, type FileSet, type Preview, type Problem } from '../api/client'
 import { useBook } from '../App'
 import { problemsCsv, utc, words } from '../format'
 import { keys, useSubject } from '../session'
-import { Failure, Loading, PageTitle, TableBox } from '../ui'
+import { Fact, Failure, Loading, PageTitle, TableBox } from '../ui'
 
 export function ImportPage() {
   const book = useBook()
@@ -61,9 +61,10 @@ function ChosenSet({ bookId, set }: { bookId: string; set: FileSet }) {
   const subject = useSubject()
   const client = useQueryClient()
   const [confirmed, setConfirmed] = useState(false)
+  const [why, setWhy] = useState('')
   const preview = useMutation({ mutationFn: () => api.preview(bookId, set) })
   const commit = useMutation({
-    mutationFn: () => api.importSet(bookId, set),
+    mutationFn: () => api.importSet(bookId, set, why.trim()),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: keys.books(subject) })
       void client.invalidateQueries({ queryKey: keys.book(subject, bookId) })
@@ -93,10 +94,23 @@ function ChosenSet({ bookId, set }: { bookId: string; set: FileSet }) {
           <section aria-labelledby="commit">
             <h2 id="commit">Import this set</h2>
             {preview.data.accepted && (
-              <label className="check">
-                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-                The row counts above match the source exports
-              </label>
+              <>
+                <label className="field">
+                  Reason, if this corrects an earlier import
+                  <textarea
+                    rows={2}
+                    maxLength={4000}
+                    value={why}
+                    // An unanswered request can only be repeated as it was.
+                    disabled={commit.isPending || commit.isError}
+                    onChange={(e) => setWhy(e.target.value)}
+                  />
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                  The row counts above match the source exports
+                </label>
+              </>
             )}
             <button
               type="button"
@@ -198,15 +212,6 @@ function PreviewResult({ preview }: { preview: Preview }) {
         <BatchRows key={b.file} batch={b} />
       ))}
     </section>
-  )
-}
-
-function Fact({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>{name}</dt>
-      <dd>{children}</dd>
-    </div>
   )
 }
 

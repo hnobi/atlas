@@ -9,6 +9,7 @@ import atlas.adapters.RunStore.Accepted;
 import atlas.adapters.RunStore.BookKey;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.Inputs;
+import atlas.application.RefusedException.Kind;
 import atlas.domain.ClosingBook;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.BatchManifest;
@@ -18,6 +19,7 @@ import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
 import atlas.report.ReportWriter;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -185,12 +187,51 @@ public final class RunService {
     return inputs;
   }
 
-  private Calculated calculate(Inputs inputs) {
+  /**
+   * Recalculates a run from its stored files. Refuses if anything but the build version differs from the
+   * stored report, because an explanation must be of the figures people have seen.
+   */
+  Evidence evidence(UUID runId) {
+    BatchSession session = session(inputs(runId));
+    if (session.result() == null) {
+      throw new RefusedException(Kind.NOT_FOUND, "NO_FIGURES", "This run's inputs were invalid, so it has no figures");
+    }
+    if (!sameFigures(ReportWriter.render(session.report()), result(runId).report())) {
+      throw new RefusedException(Kind.CONFLICT, "NOT_REPRODUCIBLE",
+          "This version of Atlas does not reproduce the stored report, so it cannot explain it");
+    }
+    return new Evidence(session.set(), session.result());
+  }
+
+  private static boolean sameFigures(String recalculated, String stored) {
+    try {
+      ObjectNode ours = (ObjectNode) JSON.readTree(recalculated);
+      ObjectNode theirs = (ObjectNode) JSON.readTree(stored);
+      ours.remove("build_version");
+      theirs.remove("build_version");
+      return ours.equals(theirs);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("A stored report is not JSON", e);
+    }
+  }
+
+  /** The parsed files of a run, whatever its outcome. */
+  ValidationResult parsed(UUID runId) {
+    Inputs inputs = inputs(runId);
+    return BatchValidator.validate(inputs.manifest(), InputFiles.of(inputs.files()));
+  }
+
+  private BatchSession session(Inputs inputs) {
     BatchSession session = BatchSession.of(inputs.manifest(), InputFiles.of(inputs.files()));
     if (inputs.previousRunId() != null) {
       session = session.openedFrom(
           database.inTransaction(c -> RunStore.closingBook(c, inputs.previousRunId())).orElse(null));
     }
+    return session;
+  }
+
+  private Calculated calculate(Inputs inputs) {
+    BatchSession session = session(inputs);
     String report = ReportWriter.render(session.report());
     if (session.result() == null) {
       return new Calculated(new RunStore.Result("INVALID", "UNAVAILABLE", report), null);

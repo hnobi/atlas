@@ -53,3 +53,23 @@ export function Failure({ error, onRetry, safe }: { error: Error; onRetry?: () =
     </div>
   )
 }
+
+export function Fact({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{name}</dt>
+      <dd>{children}</dd>
+    </div>
+  )
+}
+
+/** Shows an answer, or that it is loading, or why it failed. Never an older answer in its place. */
+export function Answer<T>({ query, what, children }: {
+  query: { data: T | undefined; error: Error | null; refetch: () => unknown }
+  what: string
+  children: (data: T) => ReactNode
+}) {
+  if (query.data !== undefined) return <>{children(query.data)}</>
+  if (query.error) return <Failure error={query.error} onRetry={() => void query.refetch()} />
+  return <Loading what={what} />
+}

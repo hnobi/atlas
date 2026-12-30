@@ -175,6 +175,24 @@ For work on the app, `npm run dev` in `frontend` serves it on <http://localhost:
 
 The client is generated from `frontend/api/openapi.json`. `./mvnw verify` fails if the server no longer matches it. After reviewing a change, copy `backend/target/openapi.json` over it.
 
+## Investigating a run (ticket D2)
+
+Select a session in the review queue to open its run: value and P&L down to source rows, holdings, exceptions, risk, and a comparison of two revisions. Build and start as above. If the database was made by an earlier version, run `atlas migrate` first. To follow a missing dollar from start to finish:
+
+1. As `olga`, import every file in `example/batches-cash-break`. Its statement reports one dollar less than the entries add up to.
+2. As `ana`, calculate it, open the run and choose Exceptions. The cash exception lists each entry with its file and row. Assign it or comment on it.
+3. On the Risk page, try other shocks. The official result does not change.
+4. As `olga`, import `example/batches` and give a reason. As `ana`, calculate it. The first run is kept and links to the new one.
+5. Choose Compare revisions to see the changed cell, who imported it, why, and what it did to the results.
+
+The same discrepancy without a server exits 1:
+
+```sh
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar close example/batches-cash-break/manifest.json; echo "exit $?"
+```
+
+Comments, assignments and what-if scenarios need the `ANALYST` role, are stored beside the run and cannot be changed later. Explanations are recalculated from the stored files each time, and are refused if the figures differ from the stored report.
+
 ## Claude Code
 
 Open Claude Code in the extracted atlas folder and paste the first instruction.

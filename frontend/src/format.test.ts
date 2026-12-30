@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Run } from './api/client'
-import { pollDelay, problemsCsv, riskState, runState, utc, words } from './format'
+import { describe, digits, isNegative, money, pollDelay, problemsCsv, riskState, runState, sameNumber, toFraction, toPercent, utc, words } from './format'
 import { filterFrom } from './pages/RunsPage'
 
 const run = (changes: Partial<Run>): Run => ({
@@ -70,4 +70,34 @@ test('filters come from the URL, and nonsense in it is ignored', () => {
     current: false,
   })
   expect(filterFrom(new URLSearchParams('status=constructor&from=yesterday&to=2025-99-99'))).toEqual({ current: true })
+})
+
+test('amounts keep every digit the server sent, and show their direction as text', () => {
+  expect(money('28485.16', '£')).toBe('£28,485.16')
+  expect(money('-5522.92', '£', true)).toBe('−£5,522.92')
+  expect(money('805.84', '£', true)).toBe('+£805.84')
+  expect(money('0.00', '£', true)).toBe('£0.00')
+  expect(money(undefined, '£')).toBe('–')
+  // A number type would lose the last digits of both.
+  expect(digits('12345678901234567.123456789012')).toBe('12,345,678,901,234,567.123456789012')
+  expect(isNegative('-0.00')).toBe(false)
+})
+
+test('percentages become fractions by moving the point, without arithmetic', () => {
+  for (const [percent, fraction] of [['-20', '-0.2'], ['-5', '-0.05'], ['12.5', '0.125'], ['0', '0'], ['-100', '-1'], ['0.1', '0.001'], ['-0', '0']]) {
+    expect(toFraction(percent!)).toBe(fraction)
+  }
+  expect(toFraction('−20')).toBe('-0.2')
+  for (const bad of ['', 'abc', '1e2', '-', '1,5', '20%']) expect(toFraction(bad)).toBeUndefined()
+  expect(toPercent('-0.20')).toBe('-20')
+  expect(toPercent('0.757302410845125')).toBe('75.7302410845125')
+  expect(toPercent('1')).toBe('100')
+  expect(sameNumber('-0.20', '-0.2')).toBe(true)
+  expect(sameNumber('-0.20', '-0.02')).toBe(false)
+})
+
+test('a missing row is never described as zero', () => {
+  const d = describe({ id: 'x1', kind: 'UNITS', instrumentId: 'I', reported: '5' })
+  expect(d.expected).toBe('Not in the book')
+  expect(d.difference).toBeUndefined()
 })

@@ -2,11 +2,22 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { App } from './App'
 import type { Batch } from './api/client'
 import { BatchRows } from './pages/ImportPage'
 import { createQueryClient } from './session'
+
+beforeAll(() => {
+  // The test page has no dialogs of its own. The browser tests cover the real ones.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+    this.dispatchEvent(new Event('close'))
+  }
+})
 
 afterEach(() => {
   cleanup()
@@ -193,4 +204,181 @@ test('a rejected cell is marked in words, and an unreadable file has no rows', (
   cleanup()
   render(<BatchRows batch={{ ...batch, rowsRead: undefined }} />)
   expect(document.body.textContent).toBe('')
+})
+
+const detail = (id: string, changes = {}) => ({
+  ...run('ana'), id, data: 'READY_FOR_REVIEW', risk: 'CLEAR', review: 'DRAFT', currency: 'GBP', openingValue: '100.00',
+  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], ...changes,
+})
+const line = { label: 'fill-9', calculation: '1 × (2 − 3)', usd: '-1.00', gbp: '-0.80', sources: [{ file: 'activity.csv', row: 4, line: 5 }] }
+const bridge = {
+  timeZone: 'America/New_York', openingClose: '2025-01-02T21:00:00Z', closingClose: '2025-01-03T21:00:00Z',
+  openingUsd: '125', openingGbp: '100.00', netFlowUsd: '0', netFlowGbp: '0.00', flows: [],
+  drivers: [
+    { name: 'MARKET', usd: '-12.50', gbp: '-10.01', lines: [line] },
+    { name: 'CURRENCY', gbp: '0.02', lines: [] },
+  ],
+  roundingGbp: '-0.01', residualGbp: '0.00', pnlGbp: '-10.00', closingUsd: '112.5', closingGbp: '90.00',
+  openingBook: 'UNVERIFIED', externalValuation: 'UNVERIFIED',
+}
+const risk = {
+  maxWeight: '0.75', breaches: [], equityShock: '-0.20', usdInGbpShock: '-0.05', baselineGbp: '90.00',
+  equityEffectGbp: '-10.00', currencyEffectGbp: '-4.00', stressedGbp: '76.00', changeGbp: '-14.00',
+}
+const scenario = (id: string, equityShock: string, stressedGbp: string) => ({
+  ...risk, id, runId: 'r1', equityShock, stressedGbp, provisional: false, modelVersion: '1', createdBy: 'ana',
+  createdAt: '2025-01-05T09:00:00Z',
+})
+const cashBreak = { id: 'x1', kind: 'CASH', expected: '10.00', reported: '9.00', difference: '1.00' }
+const at = (path: string) => `GET /v1/books/a/runs/${path}`
+const books = { 'GET /v1/books': { items: [book('a')] } }
+
+test('a driver shows its signed amounts and opens the rows behind it', async () => {
+  serve({ ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge })
+  open('/books/a/runs/r1')
+  const table = within(await screen.findByRole('region', { name: 'Drivers of the P&L' }))
+  expect(within(table.getByRole('row', { name: /^Market/ })).getByText('−£10.01')).toBeTruthy()
+  expect(within(table.getByRole('row', { name: /^Currency/ })).getByText('None')).toBeTruthy()
+  table.getByRole('button', { name: 'Market' }).focus()
+  await userEvent.keyboard('{Enter}')
+  expect(screen.getByRole('row', { name: /fill-9.*activity.csv row 4/ })).toBeTruthy()
+  expect(screen.getAllByText('America/New_York')).toHaveLength(1)
+})
+
+test('blocked figures are marked provisional and a superseded run links to its replacement', async () => {
+  const blocked = detail('r1', { data: 'BLOCKED', risk: 'PROVISIONAL', supersededBy: 'r2', exceptions: [cashBreak] })
+  serve({ ...books, [at('r1')]: blocked, [at('r1/bridge')]: bridge })
+  open('/books/a/runs/r1')
+  await screen.findByText('Provisional figures.')
+  expect(screen.getByRole('link', { name: 'Open the replacement' }).getAttribute('href')).toBe('/books/a/runs/r2')
+})
+
+test('a run without figures leaves the totals blank and offers no pages of figures', async () => {
+  const invalid = detail('r1', {
+    data: 'INVALID', risk: 'UNAVAILABLE', reason: 'Event fill-1 sells more than is held',
+    openingValue: undefined, netFlow: undefined, closingValue: undefined, pnl: undefined,
+  })
+  serve({ ...books, [at('r1')]: invalid })
+  open('/books/a/runs/r1/holdings')
+  await screen.findByText('Event fill-1 sells more than is held')
+  expect(document.body.textContent).not.toContain('£')
+  expect(screen.queryByRole('link', { name: 'Holdings' })).toBeNull()
+})
+
+test('an all-cash book is not described as missing its positions', async () => {
+  serve({ ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge, [at('r1/holdings')]: { items: [] } })
+  open('/books/a/runs/r1/holdings')
+  await screen.findByText(/holds only cash/)
+})
+
+test('shocks are sent as fractions, and changing one marks the result stale', async () => {
+  const server = serve({
+    ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge, [at('r1/risk')]: risk,
+    'POST /v1/books/a/runs/r1/scenarios': async () => json(scenario('s1', '-0.3', '55.55'), 201),
+  })
+  open('/books/a/runs/r1/risk')
+  const equity = await screen.findByLabelText(/^Equity prices, change in %/)
+  expect((equity as HTMLInputElement).value).toBe('-20')
+  await userEvent.clear(equity)
+  await userEvent.type(equity, '-30')
+  await userEvent.click(screen.getByRole('button', { name: 'Calculate' }))
+  await screen.findByText('£55.55')
+  const sent = server.requests.find((r) => r.method === 'POST')!
+  expect(await sent.json()).toEqual({ equityShock: '-0.3', usdInGbpShock: '-0.05' })
+  expect(screen.queryByText(/have changed since/)).toBeNull()
+
+  await userEvent.type(equity, '5')
+  expect(screen.getByText(/have changed since/)).toBeTruthy()
+  await userEvent.clear(equity)
+  expect((screen.getByRole('button', { name: 'Calculate' }) as HTMLButtonElement).disabled).toBe(true)
+  // The official result did not move.
+  expect(screen.getByText('£76.00')).toBeTruthy()
+})
+
+test('someone else assigning first is explained, and the comment being written survives', async () => {
+  const exception = { exception: cashBreak, notes: [], assignees: ['ana', 'olga'], version: '"0"' }
+  const server = serve({
+    ...books, [at('r1')]: detail('r1', { data: 'BLOCKED', risk: 'PROVISIONAL', exceptions: [cashBreak] }),
+    [at('r1/bridge')]: bridge, [at('r1/exceptions/x1')]: exception,
+    [at('r1/cash')]: {
+      opening: { amount: '10.00', file: 'o.csv', producingSystem: 's', source: { file: 'o.csv', row: 1, line: 2 } }, steps: [],
+      expected: '10.00', difference: '1.00',
+      reported: { amount: '9.00', file: 'c.csv', producingSystem: 's', source: { file: 'c.csv', row: 1, line: 2 } },
+    },
+    'POST /v1/books/a/runs/r1/exceptions/x1/assignments': async () =>
+      json({ code: 'EXCEPTION_CHANGED', message: 'm', traceId: 't' }, 412),
+  })
+  open('/books/a/runs/r1/breaks?exception=x1')
+  await userEvent.type(await screen.findByLabelText('Comment', { selector: 'textarea' }), 'Half written')
+  await userEvent.selectOptions(screen.getByLabelText('Assign to'), 'ana')
+  server.all[at('r1/exceptions/x1')] = {
+    ...exception, assignee: 'olga', version: '"1"',
+    notes: [{ id: 'n', kind: 'ASSIGNMENT', actor: 'other', assignee: 'olga', recordedAt: '2025-01-05T09:00:00Z' }],
+  }
+  await userEvent.click(screen.getByRole('button', { name: 'Assign' }))
+  await screen.findByText(/Someone added to this exception first/)
+  await screen.findByText('Assigned it to olga')
+  expect(server.requests.find((r) => r.method === 'POST')!.headers.get('If-Match')).toBe('"0"')
+  expect((screen.getByLabelText('Comment', { selector: 'textarea' }) as HTMLTextAreaElement).value).toBe('Half written')
+})
+
+test('comparison rows show both values, the source rows, who and why', async () => {
+  const revision = (id: string, n: number) => ({ ...run('ana'), id, revision: n })
+  const imported = { ...waitingImport, importedBy: 'olga', reason: 'Late dividend' }
+  serve({
+    ...books, 'GET /v1/books/a/runs': { items: [revision('r2', 2)] },
+    [at('r2/history')]: { items: [revision('r2', 2), revision('r1', 1)] },
+    [at('r2/changes')]: {
+      before: revision('r1', 1), after: revision('r2', 2), beforeImport: waitingImport, afterImport: imported,
+      inputs: [{
+        role: 'CONTROL_CASH', session: '2025-01-03', key: 'USD', column: 'amount', before: '9.00', after: '10.00',
+        beforeSource: { file: 'old.csv', row: 1, line: 2 }, afterSource: { file: 'new.csv', row: 1, line: 2 },
+      }],
+      policy: [], outputs: [{ name: 'pnl_gbp', before: '-1.00', after: '1.00', difference: '2.00' }],
+    },
+  })
+  open('/books/a/history')
+  await screen.findByRole('row', { name: /Control cash 2025-01-03, USD amount 9.00 10.00 old.csv row 1 new.csv row 1/ })
+  expect(screen.getByRole('row', { name: /P&L in GBP −1.00 1.00 2.00/ })).toBeTruthy()
+  expect(screen.getByText('Late dividend')).toBeTruthy()
+})
+
+test('a slow answer for one run never appears under another', async () => {
+  let late = (_: Response) => {}
+  serve({
+    ...books,
+    [at('r1')]: detail('r1', { supersededBy: 'r2' }), [at('r2')]: detail('r2', { closingValue: '77.00' }),
+    [at('r1/bridge')]: () => new Promise<Response>((resolve) => (late = resolve)),
+    [at('r2/bridge')]: () => new Promise<Response>(() => {}),
+  })
+  open('/books/a/runs/r1')
+  await userEvent.click(await screen.findByRole('link', { name: 'Open the replacement' }))
+  await screen.findByText('£77.00')
+  late(json(bridge))
+  await new Promise((r) => setTimeout(r, 50))
+  expect(screen.queryByText('−£10.01')).toBeNull()
+  expect(screen.queryByText('£90.00')).toBeNull()
+})
+
+test('closing the drawer returns to the list, and sorting keeps the keyboard where it was', async () => {
+  const holding = {
+    instrumentId: 'I1', symbol: 'ONE', units: '5', priceUsd: '2', valueUsd: '10', valueGbp: '8.00', weightPct: '50.00',
+    localDriversGbp: '0.00', overLimit: false,
+  }
+  const server = serve({
+    ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge, [at('r1/holdings')]: { items: [holding] },
+    [at('r1/instruments/I1')]: () => new Promise<Response>(() => {}),
+  })
+  open('/books/a/runs/r1/holdings')
+  await userEvent.click(await screen.findByRole('button', { name: 'ONE' }))
+  await screen.findByRole('dialog', { name: 'I1' })
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  server.all[at('r1/holdings')] = () => new Promise<Response>(() => {})
+  await userEvent.click(screen.getByRole('button', { name: 'Units' }))
+  await screen.findByText('Loading holdings…')
+  expect(screen.queryByText('ONE')).toBeNull()
+  expect(document.activeElement?.textContent).toContain('Units')
+  const asked = new URL(server.requests.at(-1)!.url).searchParams
+  expect([asked.get('sort'), asked.get('descending')]).toEqual(['units', 'true'])
 })
