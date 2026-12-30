@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -238,7 +239,7 @@ public final class BatchValidator {
     }
     InstrumentVersion version = new InstrumentVersion(id, symbol, from, to);
     List<InstrumentVersion> sameId = versionsById.computeIfAbsent(id, k -> new ArrayList<>());
-    List<InstrumentVersion> sameSymbol = versionsBySymbol.computeIfAbsent(symbol, k -> new ArrayList<>());
+    List<InstrumentVersion> sameSymbol = versionsBySymbol.computeIfAbsent(symbol.toUpperCase(Locale.ROOT), k -> new ArrayList<>());
     if (sameId.stream().anyMatch(version::overlaps)) {
       cells.report(Code.AMBIGUOUS_INSTRUMENT, "instrument_id", "Two versions of this instrument overlap");
     } else if (sameSymbol.stream().anyMatch(o -> !o.id().equals(id) && version.overlaps(o))) {

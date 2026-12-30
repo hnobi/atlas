@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: E1, complete and awaiting review.** Late files open an incident and hold back later sessions until they arrive, and a backup is restored to a second database where every run is recalculated. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2, C1, C2, D1, D2 and D3 are merged, with no separate review recorded. There has been no pilot.
+**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed on `review-fixes`, awaiting review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
 
 Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -26,6 +26,8 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | E1 | 147 unit tests, 66 on PostgreSQL (10 of them in `ScheduleIT`), 33 component tests and 8 browser tests passed. On a controlled clock: nothing is reported one second before the deadline and one incident is opened at it, Monday's set waits for Friday's, and both are calculated in order once Friday's arrives. Alerts are repeated until the receiver accepts them and contain no names. `infra/backup.sh` and `infra/restore.sh` were run by the tests: a run stored after the backup is absent from the copy, both restored runs recalculate to the stored figures, submitting the known manifest returns the original run, and an altered report is found by `atlas verify`. The README commands were run as written. In Chrome, an incident disappears without a reload once it is dealt with. The Python cross-check still agrees. A D3 database with a stored run was upgraded and verified | Review |
 | Repeated imports | Decided on 2026-12-30: importing the original files after a wrong correction makes a new revision. In `ReviewIT`, the original files come back as revision 3 with the same report bytes, their own reason and a new review, and are published. A late retry for the first import and two simultaneous requests add nothing. In `ScheduleIT`, an old folder in the inbox does not undo a correction. With this change 147 unit, 68 PostgreSQL, 33 component and 8 browser tests pass, 4 of 4 deliberate faults were caught, and an E1 database with two runs was upgraded and verified SOUND | Review |
 | Compose start | One command starts PostgreSQL, development sign-in, migrations and Atlas with its browser app. Observed on other ports: without the sample there are no books; with it, the stored report has the same bytes as `close` gives on this machine; in Chrome one person imports, a second calculates and submits, and a third approves; both ports refuse connections to this machine's network address; the container is read-only, not root, and holds no sample files; the data survives `down` and `up`; `verify` is SOUND and `infra/backup.sh` works. `ApiIT` checks that Atlas itself still listens on this machine only by default | Review |
+| Review fixes | 147 unit tests, 82 on PostgreSQL (12 of them in `FindingsIT`), 33 component and 8 browser tests passed. Each regression test failed before its fix. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A database of the version before was upgraded and verified SOUND: its next set was refused until the policy and calendar were registered. The history of 1,000 linked sessions takes about a second, with invented runs that hold no figures. The README commands for stored runs and schedules, and the Compose sample, were run | Independent review |
+| Review fixes test strength | Sixteen deliberate faults, at least one for each fix, each made its test fail. One-off, not saved | |
 | E1 test strength | Fourteen deliberate faults each made a suite fail: deadline ignored, later session not held back, half-copied set taken, refused set not reported, missing inbox not reported, set for another book taken, unusual folder name repeated, undelivered alert forgotten, ending calendar not reported, resolved incident left open, damaged run not noticed, backup checksum not compared, backup readable by others, late session shown twice. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
@@ -56,6 +58,42 @@ No calculation errors were found. Each fix began with a failing test in `MainTes
 | 4. Malformed Unicode IDs merged in the output | Fixed. Invalid, exit 2 |
 
 The control statement is a separate file with its own digest and source since B1.
+
+## Review of `a307b5b..4330cbf`
+
+All ten were reproduced on the packaged jar first. The calculation itself had no defect.
+
+| Defect | Fix |
+|---|---|
+| 1. A session after a missing one was calculated, approved and published | Refused with `PREVIOUS_SESSION_MISSING` until the gap is filled. A run stored earlier after a gap is held |
+| 2. A correction held only the next session | Every session that follows from it is held |
+| 3. An import could loosen its own policy under the same version | Policies are registered by an administrator, and an import must use the one in force |
+| 4. A cutoff with an offset of 16 hours made the book list fail for everyone | Offsets beyond 14 hours and the year 0 are refused |
+| 5. An older set arriving late replaced a correction | The schedule leaves it for a person |
+| 6. A changed calendar made two current runs for one session, and the next session crashed | Calendars are registered, and a run replaces the current one that closes on the same session |
+| 7. A correction waiting to be calculated did not hold later sessions | It holds its own session and every later one |
+| 8. Someone who submitted a run before it was rejected could approve it | Anyone who ever submitted it is refused |
+| 9. A cutoff with more than six decimal places could never be calculated | Compared to the microsecond, as the database keeps it |
+| 10. Symbols that differ only in case were accepted | Refused as ambiguous |
+
+Choices made while fixing them:
+
+| Topic | Choice |
+|---|---|
+| Who registers | `atlas register-policy` and `atlas register-calendar`, by whoever holds the database password, like grants. `atlas schedule` registers its calendar |
+| Policy in force | The latest effective date, then the latest recorded time, then the latest registered, among those effective by the close and recorded by the cutoff |
+| Correcting a calendar | A new version that covers every date of the earlier one. An older version serves only where both agree |
+| What counts as a waiting correction | Files that arrived after those of the current run and whose cutoff is not earlier. Before, any import that was not calculated held its session, even one that had been replaced |
+| Future cutoff | Refused, because nothing could be newer than it. Added with fix 5 |
+| Example with an external valuation | Its policy has its own ID now, because it shared an ID and version with a different one |
+
+Still open:
+
+- A policy or calendar registered later does not hold runs that were already calculated with the one before.
+- A waiting import cannot be dismissed. It stays listed until it is calculated.
+- Symbols that differ only in case may be real in some feeds, for example preferred shares. Check against the real source.
+- A manifest with a bad offset that was imported before the fix still makes the lists fail.
+- A yesterday's price relabelled as today's needs an independent valuation to be noticed. Receipt times and source names are what the manifest says.
 
 ## B1 choices where the contract is silent
 
@@ -148,7 +186,7 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 |---|---|
 | Second person | Whoever calculated the run cannot approve it either, not only whoever submitted it. The approver may also publish |
 | What makes a review stale | Any change to the run or to its book, including another session being calculated. The page then clears the acknowledgements and keeps the comment |
-| Correction imported, not calculated | Submitting, approving and publishing wait until it is calculated |
+| Correction imported, not calculated | Submitting, approving and publishing its session or a later one wait until it is calculated |
 | Rejecting | Always possible for a submitted run, even one that has been superseded |
 | Withdrawing an approval | Not possible. A correction makes a new revision |
 | Review state | Worked out from the decisions and the publication, and stored nowhere else |
@@ -170,7 +208,7 @@ Section 10 says a run is unique per book and manifest. Since the decision on rep
 | Gaps | A scheduled set is imported at once but not calculated until the session it opens from has been |
 | Who | Scheduled sets are imported and calculated by "scheduled import", which is not a person. An analyst still submits the run and a reviewer approves it |
 | Sets imported by hand | Never calculated by the schedule |
-| Corrections in the inbox | Calculated as a new revision. Of two sets for one session, the later knowledge cutoff comes last |
+| Corrections in the inbox | Calculated as a new revision, unless the knowledge cutoff is earlier than that of the current run |
 | End of the calendar | Reported 14 days ahead, because after it nothing would ever be late |
 | Breaches | Not an incident. They belong to the review |
 | Restoring | Always to a new database. Nothing overwrites or switches the current one |

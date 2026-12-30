@@ -3,14 +3,24 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { accessible, noSidewaysScroll, shot } from './people'
 
+type Change = [from: string, to: string]
+type Changes = Record<string, Change | Change[]>
+
+/** A higher limit, recorded after the cutoff of the example, and a cutoff at which it applies. */
+export const HIGHER_LIMIT: Changes = {
+  'policy.json': [['"version": "1"', '"version": "2"'], ['"0.75"', '"0.80"'], ['2025-01-01T09:00:00Z', '2025-01-04T08:30:00Z']],
+  'manifest.json': ['2025-01-04T08:00:00Z', '2025-01-04T09:00:00Z'],
+}
+
 /** The example set for one book, with some text replaced and the checksums made right again. */
-export function exampleFor(book: string, changes: Record<string, [string, string]> = {}) {
+export function exampleFor(book: string, changes: Changes = {}) {
   const folder = '../example/batches'
   const files = new Map(readdirSync(folder).map((f) => [f, readFileSync(`${folder}/${f}`, 'utf8')]))
-  const all: [string, [string, string]][] = [
+  const all: [string, Change][] = [
     ['policy.json', ['"Training mandate"', `"${book}"`]],
     ['manifest.json', ['"Training mandate"', `"${book}"`]],
-    ...Object.entries(changes),
+    ...Object.entries(changes).flatMap(([file, c]) =>
+      (Array.isArray(c[0]) ? (c as Change[]) : [c as Change]).map((one): [string, Change] => [file, one])),
   ]
   for (const [file, [from, to]] of all) {
     const old = files.get(file)!

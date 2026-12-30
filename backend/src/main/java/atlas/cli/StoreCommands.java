@@ -37,9 +37,11 @@ import java.util.function.Consumer;
 /** The commands that need a database. */
 final class StoreCommands {
   static final Set<String> NAMES = Set.of(
-      "migrate", "register", "submit", "work", "show", "history", "recheck", "grant", "revoke", "serve",
+      "migrate", "register", "register-policy", "register-calendar", "submit", "work", "show", "history", "recheck", "grant", "revoke", "serve",
       "schedule", "unschedule", "check", "status", "verify");
-  static final String USAGE = "Stored runs: atlas migrate, register <organisation> <book>, submit <manifest.json>,"
+  static final String USAGE = "Stored runs: atlas migrate, register <organisation> <book>,"
+      + " register-policy <organisation> <book> <policy.json>,"
+      + " register-calendar <organisation> <book> <calendar.json>, submit <manifest.json>,"
       + " work, show <run>, history <organisation> <book>, recheck <run>,"
       + " grant or revoke <organisation> <book> <subject> <role>, serve,"
       + " schedule <organisation> <book> <calendar.json> <first session> <deadline after close, such as PT6H> <inbox>,"
@@ -66,6 +68,7 @@ final class StoreCommands {
       case "migrate", "work", "serve", "check", "status", "verify" -> 0;
       case "schedule" -> 6;
       case "grant", "revoke" -> 4;
+      case "register-policy", "register-calendar" -> 3;
       case "register", "history", "unschedule" -> 2;
       default -> 1;
     };
@@ -77,6 +80,14 @@ final class StoreCommands {
       }
       case "register" -> {
         runs.register(args.get(0), args.get(1));
+        yield print(status("REGISTERED"));
+      }
+      case "register-policy" -> {
+        runs.registerPolicy(args.get(0), args.get(1), Main.path(args.get(2)));
+        yield print(status("REGISTERED"));
+      }
+      case "register-calendar" -> {
+        runs.registerCalendar(args.get(0), args.get(1), Main.path(args.get(2)));
         yield print(status("REGISTERED"));
       }
       case "submit" -> submit(args.getFirst(), digests);

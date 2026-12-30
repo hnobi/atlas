@@ -40,6 +40,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -136,6 +137,12 @@ public final class BookService {
     GrantedBook book = database.inTransaction(c -> authorise(c, actor, bookId, Action.IMPORT));
     ValidationResult set = validate(manifest, files, new HashMap<>());
     requireSameBook(book, set.manifest());
+    if (set.accepted()) { // Otherwise the problems in the files are the better answer.
+      database.inTransaction(c -> {
+        References.check(c, book.key(), set.manifest());
+        return null;
+      });
+    }
     return set;
   }
 
@@ -161,6 +168,7 @@ public final class BookService {
     RunManifest set = accepted(validate(manifest, files, used));
     return once(request, payload, Action.IMPORT, (c, book, revision) -> {
       requireSameBook(book, set);
+      References.check(c, book.key(), set);
       return BookStore.storeManifest(c, book.key(), manifest, used, actor, reason);
     });
   }
@@ -181,7 +189,7 @@ public final class BookService {
         () -> rejected("UNKNOWN_MANIFEST", "This book has no import with this manifest ID"));
     RunManifest set = accepted(validate(stored.manifest(), stored.files(), new HashMap<>()));
     if (!set.openingSession().equals(wanted.openingDate()) || !set.closingSession().equals(wanted.closingDate())
-        || !set.knowledgeCutoff().equals(wanted.knowledgeCutoff())) {
+        || !sameTime(set.knowledgeCutoff(), wanted.knowledgeCutoff())) {
       throw rejected("MANIFEST_MISMATCH", "The dates or knowledge cutoff differ from the imported manifest");
     }
     return once(request, payload, Action.RUN, (c, book, revision) -> {
@@ -193,6 +201,11 @@ public final class BookService {
         }
       }).run().runId();
     });
+  }
+
+  /** The database keeps microseconds, so a cutoff with more digits is shown rounded. */
+  private static boolean sameTime(Instant one, Instant other) {
+    return Duration.between(one, other).abs().compareTo(Duration.ofNanos(1000)) < 0;
   }
 
   public List<HistoryEntry> runs(String actor, UUID bookId, RunFilter filter) {

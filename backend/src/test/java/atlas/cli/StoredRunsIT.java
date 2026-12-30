@@ -84,7 +84,7 @@ class StoredRunsIT extends DatabaseTestBase {
     assertEquals(2, r.exit());
     assertEquals(List.of("BASIS_MISMATCH", "UNSUPPORTED_ACTION"), r.codes());
     assertEquals(0, count("run"));
-    assertEquals(0, count("source_file"));
+    assertEquals(REGISTERED, count("source_file"));
   }
 
   @Test

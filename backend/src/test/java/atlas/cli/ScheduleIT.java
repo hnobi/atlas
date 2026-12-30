@@ -140,6 +140,22 @@ class ScheduleIT extends DatabaseTestBase {
     assertEquals(2, count("manifest"));
   }
 
+  /** Arriving later does not make a set newer. The cutoff says what it knows. */
+  @Test
+  void aSetWithAnEarlierCutoffDoesNotReplaceACorrection() throws Exception {
+    replace("prices-closing.csv", "243.36", "243.40");
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T12:00:00Z"));
+    deliver(dir, "corrected", DUE);
+    at(DUE.plusSeconds(60)).check();
+    copyAgain();
+    deliver(dir, "original", DUE);
+    at(DUE.plusSeconds(120)).check();
+    at(DUE.plusSeconds(150)).check();
+    assertEquals(2, count("manifest"), "it is kept, and a person may still calculate it");
+    assertEquals(1, count("run"));
+    assertEquals(List.of(), open());
+  }
+
   @Test
   void refusedSetsAndBrokenRunsNeedSomeoneUntilTheyAreCorrected() throws Exception {
     editBatch("activity.csv", b -> b.put("row_count", 99));

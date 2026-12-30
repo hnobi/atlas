@@ -1,0 +1,276 @@
+package atlas.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The defects found by the review of a307b5b..4330cbf. Each let something unverified look clean, or locked people out. */
+class FindingsIT extends ApiTestBase {
+  @TempDir Path made;
+
+  /** A copy of a set with some text replaced in every file, in order, and the checksums made right again. */
+  private Path changed(Path set, String name, String... replacements) throws IOException {
+    Path target = Files.createDirectory(made.resolve(name));
+    ObjectNode manifest = null;
+    try (Stream<Path> files = Files.list(set)) {
+      for (Path f : files.toList()) {
+        String text = Files.readString(f);
+        for (int i = 0; i < replacements.length && !f.endsWith("calendar.json"); i += 2) {
+          text = text.replace(replacements[i], replacements[i + 1]);
+        }
+        Files.writeString(target.resolve(f.getFileName()), text);
+        if (f.endsWith("manifest.json")) {
+          manifest = (ObjectNode) JSON.readTree(text);
+        }
+      }
+    }
+    pin(target, manifest);
+    return target;
+  }
+
+  private static void pin(Path set, ObjectNode manifest) throws IOException {
+    List<JsonNode> pinned = new ArrayList<>(List.of(manifest.get("calendar"), manifest.get("policy")));
+    manifest.get("batches").forEach(pinned::add);
+    for (JsonNode p : pinned) {
+      ((ObjectNode) p).put("sha256", sha256(Files.readAllBytes(set.resolve(p.get("file").asText()))));
+    }
+    JSON.writeValue(set.resolve("manifest.json").toFile(), manifest);
+  }
+
+  /** The set of 6 January moved one session on, so it opens on 6 and closes on 7 January. */
+  private Path thirdDay() throws IOException {
+    return changed(nextDay, "third", "2025-01-07", "2025-01-08", "2025-01-06", "2025-01-07", "2025-01-03", "2025-01-06");
+  }
+
+  private Path withCalendar(Path set, String name, String from, String to) throws IOException {
+    Path target = changed(set, name);
+    String text = Files.readString(target.resolve("calendar.json")).replaceAll("\\s", "").replace(from, to);
+    assertTrue(text.contains(to), from);
+    Files.writeString(target.resolve("calendar.json"), text);
+    pin(target, (ObjectNode) JSON.readTree(target.resolve("manifest.json").toFile()));
+    return target;
+  }
+
+  private static void refused(int status, String code, Reply reply) {
+    assertEquals(status + " " + code, reply.status() + " " + (reply.status() < 400 ? "accepted" : reply.code()));
+  }
+
+  private static List<String> reasons(Session who, String path, String action) throws Exception {
+    List<String> codes = new ArrayList<>();
+    for (JsonNode d : who.get(path + "/reviews").json().get("decisions")) {
+      if (d.get("action").asText().equals(action)) {
+        d.get("reasons").forEach(r -> codes.add(r.get("code").asText()));
+      }
+    }
+    return codes;
+  }
+
+  private int register(String kind, Path file) throws IOException {
+    return atlas("register-" + kind, ORGANISATION, BOOK, file.toString()).exit();
+  }
+
+  @Test
+  void aSessionAfterAGapIsNotCalculated() throws Exception {
+    calculated(dir);
+    Path third = thirdDay();
+    Outcome r = atlas("submit", third.resolve("manifest.json").toString());
+    assertEquals(2, r.exit(), r.text());
+    assertTrue(r.text().contains("2025-01-06"), r.text());
+    ObjectNode wanted = imported(third);
+    refused(409, "PREVIOUS_SESSION_MISSING", analyst.submit(key(), wanted));
+    assertEquals(1, count("run"));
+
+    calculated(nextDay);
+    assertEquals(202, analyst.submit(key(), wanted.put("bookRevision", bookRevision())).status());
+  }
+
+  @Test
+  void anEarlierSessionMustReachTheFirstOne() throws Exception {
+    calculated(thirdDay());
+    refused(409, "PREVIOUS_SESSION_MISSING", analyst.submit(key(), imported(dir)));
+    String second = calculated(nextDay);
+    calculated(dir);
+    assertTrue(historyOf(second).get("opening_superseded").asBoolean());
+  }
+
+  /** A book from before the check may hold such a run already. */
+  @Test
+  void aStoredRunAfterAGapIsHeld() throws Exception {
+    String third = calculated(thirdDay());
+    sql("insert into run (organisation_id, id, book_id, opening_session, closing_session, revision, input_digest, "
+        + "canonical_input, manifest_sha256, knowledge_cutoff, build_version, submitted_by) select organisation_id, "
+        + "gen_random_uuid(), book_id, '2025-01-02', '2025-01-03', 1, 'x', 'x', manifest_sha256, knowledge_cutoff, "
+        + "build_version, submitted_by from run");
+    sql("insert into job (organisation_id, run_id) select organisation_id, id from run where input_digest = 'x'");
+    assertTrue(historyOf(third).get("opening_superseded").asBoolean());
+  }
+
+  @Test
+  void aCorrectionHoldsEveryLaterSession() throws Exception {
+    calculated(dir);
+    String second = calculated(nextDay);
+    String third = calculated(thirdDay());
+    assertFalse(reasons(analyst, runPath(third), "SUBMIT").contains("OPENING_SUPERSEDED"));
+
+    replace("prices-closing.csv", "243.36", "243.40");
+    calculated(dir);
+    for (String run : List.of(second, third)) {
+      assertTrue(reasons(analyst, runPath(run), "SUBMIT").contains("OPENING_SUPERSEDED"));
+      assertTrue(historyOf(run).get("opening_superseded").asBoolean());
+    }
+    String again = calculated(nextDay);
+    assertFalse(historyOf(again).get("opening_superseded").asBoolean());
+    assertTrue(historyOf(third).get("opening_superseded").asBoolean(), "it opened from the run that was replaced");
+  }
+
+  @Test
+  void anImportCannotLoosenThePolicy() throws Exception {
+    Path full = EXAMPLES.resolve("batches-valuation-break");
+    refused(422, "POLICY_NOT_REGISTERED", operations.upload(key(), full));
+    assertEquals(0, register("policy", full.resolve("policy.json")));
+    String blocked = calculated(full);
+    assertEquals("BLOCKED", historyOf(blocked).get("data_state").asText());
+
+    // The older policy is registered too, but it no longer applies.
+    refused(422, "POLICY_NOT_CURRENT", operations.upload(key(), dir));
+    refused(422, "POLICY_NOT_CURRENT", operations.preview(dir));
+    assertEquals(2, atlas("submit", dir.resolve("manifest.json").toString()).exit());
+    editPolicy(p -> p.put("max_weight", "0.80"));
+    assertEquals(2, register("policy", dir.resolve("policy.json")), "a version never changes");
+    refused(422, "POLICY_NOT_REGISTERED", operations.upload(key(), dir));
+    assertEquals(1, count("run"));
+
+    // An administrator may decide it, as a new version. A set for an earlier cutoff keeps the policy of its time.
+    editPolicy(p -> p.put("version", "2").put("recorded_at", "2025-01-04T08:30:00Z"));
+    assertEquals(0, register("policy", dir.resolve("policy.json")));
+    refused(422, "INVALID_MANIFEST", operations.upload(key(), dir)); // Recorded after the cutoff.
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T09:00:00Z"));
+    assertEquals(201, operations.upload(key(), dir).status());
+    assertEquals(2, register("policy", EXAMPLES.resolve("batches/calendar.json")));
+  }
+
+  @Test
+  void anImportCannotChangeTheCalendar() throws Exception {
+    calculated(dir);
+    calculated(nextDay);
+    calculated(thirdDay());
+    // 6 January becomes a closure, so 3 and 7 January look consecutive.
+    String[] closed = {"{\"date\":\"2025-01-06\",\"close\":\"16:00\"},", ""};
+    Path skipping = changed(nextDay, "skipping", "2025-01-07", "2025-01-08", "2025-01-06", "2025-01-07");
+    Path same = withCalendar(skipping, "same", closed[0], closed[1]);
+    Files.writeString(same.resolve("calendar.json"), Files.readString(same.resolve("calendar.json"))
+        .replace("\"closures\":[", "\"closures\":[\"2025-01-06\","));
+    pin(same, (ObjectNode) JSON.readTree(same.resolve("manifest.json").toFile()));
+    refused(422, "CALENDAR_NOT_REGISTERED", operations.upload(key(), same));
+    assertEquals(2, register("calendar", same.resolve("calendar.json")), "a version never changes");
+
+    // If an administrator corrects the calendar, there is still one current run for each closing session.
+    Path corrected = withCalendar(same, "corrected", "\"example-1\"", "\"example-2\"");
+    assertEquals(0, register("calendar", corrected.resolve("calendar.json")));
+    calculated(corrected);
+    JsonNode runs = analyst.get("/v1/books/" + bookId + "/runs?current=true&from=2025-01-07").json().get("items");
+    assertEquals(1, runs.size());
+    assertEquals(2, runs.get(0).get("revision").asInt());
+    refused(422, "CALENDAR_OUTDATED", operations.upload(key(), changed(nextDay, "old", "240.00", "240.01")));
+    // The old version still serves for the sessions on which both agree.
+    assertEquals(201, operations.upload(key(), changed(dir, "agrees", "243.36", "243.40")).status());
+
+    Path shorter = withCalendar(corrected, "shorter", "\"example-2\"", "\"example-3\"");
+    withoutFirstSession(shorter.resolve("calendar.json"));
+    assertEquals(2, register("calendar", shorter.resolve("calendar.json")), "it must still cover the earlier sessions");
+  }
+
+  private static void withoutFirstSession(Path calendar) throws IOException {
+    Files.writeString(calendar, Files.readString(calendar)
+        .replace("{\"date\":\"2024-12-31\",\"close\":\"16:00\"},", "").replace("\"2025-01-01\",", ""));
+  }
+
+  @Test
+  void noAcceptedDateCanBreakTheDatabase() throws Exception {
+    for (String cutoff : List.of("2025-01-05T00:00:00+14:01", "2025-01-05T00:00:00+16:00", "2025-01-05T00:00:00+18:00",
+        "2025-01-05T00:00:00-16:00")) {
+      editManifest(m -> m.put("knowledge_cutoff", cutoff));
+      refused(422, "INVALID_MANIFEST", operations.upload(key(), dir));
+    }
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-05T00:00:00+14:00").put("opening_session", "0000-01-02"));
+    refused(422, "INVALID_MANIFEST", operations.upload(key(), dir));
+    editManifest(m -> m.put("opening_session", "2025-01-02"));
+    assertEquals(201, operations.upload(key(), dir).status());
+    assertEquals(200, analyst.get("/v1/books").status());
+    assertEquals(200, analyst.get("/v1/books/" + bookId + "/waiting").status());
+  }
+
+  /** Otherwise nothing could ever be newer. */
+  @Test
+  void aCutoffInTheFutureIsRefused() throws Exception {
+    editManifest(m -> m.put("knowledge_cutoff", "2099-01-01T00:00:00Z"));
+    refused(422, "CUTOFF_IN_FUTURE", operations.upload(key(), dir));
+  }
+
+  @Test
+  void aVeryPreciseCutoffCanBeCalculatedAsShown() throws Exception {
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T08:00:00.1234567Z"));
+    ObjectNode wanted = imported(dir);
+    String shown = analyst.get("/v1/books/" + bookId + "/waiting").json().get("imports").get(0)
+        .get("knowledgeCutoff").asText();
+    refused(422, "MANIFEST_MISMATCH", analyst.submit(key(), wanted.deepCopy().put("knowledgeCutoff",
+        "2025-01-04T08:00:00.123Z")));
+    assertEquals(202, analyst.submit(key(), wanted.put("knowledgeCutoff", shown)).status());
+  }
+
+  @Test
+  void anImportedCorrectionHoldsLaterSessionsBeforeItIsCalculated() throws Exception {
+    calculated(dir);
+    String second = calculated(nextDay);
+    assertEquals(List.of(), reasons(analyst, runPath(second), "SUBMIT"));
+    replace("prices-closing.csv", "243.36", "243.40");
+    ObjectNode first = imported(dir);
+    assertEquals(List.of("CORRECTION_WAITING"), reasons(analyst, runPath(second), "SUBMIT"));
+    replace("prices-closing.csv", "243.40", "243.41");
+    imported(dir);
+    finished(accepted(analyst.submit(key(), first)));
+    String path = runPath(calculated(nextDay));
+    assertTrue(reasons(analyst, path, "SUBMIT").contains("CORRECTION_WAITING"), "a newer one is waiting");
+    calculated(dir);
+    assertFalse(reasons(analyst, runPath(calculated(nextDay)), "SUBMIT").contains("CORRECTION_WAITING"));
+  }
+
+  /** Files that know less than the current run are not a correction of it, and may never be calculated. */
+  @Test
+  void anOlderImportDoesNotHoldTheCurrentRun() throws Exception {
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T12:00:00Z"));
+    String run = calculated(dir);
+    copyAgain();
+    imported(dir);
+    assertEquals(List.of(), reasons(analyst, runPath(run), "SUBMIT"));
+  }
+
+  @Test
+  void nobodyWhoEverSubmittedARunCanApproveIt() throws Exception {
+    String run = submit(dir);
+    atlas("work");
+    grant("ana", "REVIEWER");
+    grant("rita", "REVIEWER");
+    grant("bob", "ANALYST");
+    Session rita = new Session("rita");
+    Session bob = new Session("bob");
+    String path = runPath(run);
+    assertEquals(201, decide(analyst, path, version(analyst, path), "SUBMIT", List.of(), null).status());
+    assertEquals(201, decide(rita, path, version(rita, path), "REJECT", List.of(), "Not yet").status());
+    assertEquals(201, decide(bob, path, version(bob, path), "SUBMIT", List.of(), "Again").status());
+    refused(403, "SECOND_PERSON_REQUIRED",
+        decide(analyst, path, version(analyst, path), "APPROVE", List.of("x1"), "Fine"));
+    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of("x1"), "Fine").status());
+  }
+}

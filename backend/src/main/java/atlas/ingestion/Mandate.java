@@ -38,7 +38,7 @@ public record Mandate(
   private static final Set<String> FIELDS = Set.of("policy_id", "version", "source", "organisation", "book",
       "effective_from", "recorded_at", "profile", "valuation_policy_id", "max_weight", "equity_shock", "usd_shock");
 
-  static Mandate read(byte[] content) {
+  public static Mandate read(byte[] content) {
     JsonNode root = StrictJson.parse(content);
     requireOnly(root, FIELDS, "policy");
     Profile profile = switch (text(root, "profile", "policy")) {

@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test'
-import { bothSizes, calculate, exampleFor, importSet } from './book'
+import { bothSizes, calculate, exampleFor, HIGHER_LIMIT, importSet } from './book'
 import { accessible, shot, signIn } from './people'
 
 const BOOK = 'Investigation book'
-const set = (changes?: Record<string, [string, string]>) => exampleFor(BOOK, changes)
+const set = (changes?: Parameters<typeof exampleFor>[1]) => exampleFor(BOOK, changes)
 
 /** The D2 demonstration. */
 test('a cash discrepancy is traced, a shock is tested and two revisions are compared', async ({ browser }) => {
@@ -111,7 +111,7 @@ test('a clear run and a run without figures look different, and a reviewer canno
   test.setTimeout(60_000)
   const olga = await signIn(browser, 'olga')
   const ana = await signIn(browser, 'ana')
-  await importSet(olga, BOOK, set({ 'policy.json': ['"0.75"', '"0.80"'] }))
+  await importSet(olga, BOOK, set(HIGHER_LIMIT))
   await calculate(ana, BOOK, 'Within limit', 3)
   await bothSizes(ana, 'run-clear')
   await ana.getByRole('link', { name: /^Exceptions/ }).click()

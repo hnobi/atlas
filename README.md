@@ -113,6 +113,8 @@ sleep 5
 atlas() { "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar "$@"; }
 atlas migrate
 atlas register "Example organisation" "Training mandate"
+atlas register-policy "Example organisation" "Training mandate" example/batches/policy.json
+atlas register-calendar "Example organisation" "Training mandate" example/batches/calendar.json
 atlas submit example/batches/manifest.json            # prints the run_id
 atlas submit example/batches-next-day/manifest.json
 atlas work                                            # calculates every waiting run
@@ -122,7 +124,16 @@ atlas recheck RUN_ID                                  # recalculates from stored
 docker stop atlas-db
 ```
 
-Submitting the same inputs again returns the same run. If a correction turns out to be wrong, import the original files again in the browser: they become a new revision that needs its own review. Submitting changed inputs for the same sessions creates the next revision. If an earlier session is corrected, later runs keep their reports but show `opening_superseded: true` in the history, and submitting them again opens them from the corrected close. Database triggers refuse to update or delete stored inputs and results.
+Whoever supplies the files cannot choose the rules they are checked against. Only someone with access to the database can register a policy or calendar, and a set that uses another one is refused:
+
+- A version never changes. Give a changed file a new version and register that. A new calendar must cover every date of the one before it.
+- The policy that applies is the registered one that started last, among those effective by the closing session and recorded by the set's knowledge cutoff.
+- An older calendar still serves for sessions on which it agrees with the latest one.
+- After upgrading a database made before these commands, run `atlas migrate` and then register each book's policy and calendar. Until then its new sets are refused. Stored runs are not affected.
+
+A book grows from its first run one session at a time, so a session after a gap is refused until the missing ones are calculated.
+
+Submitting the same inputs again returns the same run. If a correction turns out to be wrong, import the original files again in the browser: they become a new revision that needs its own review. Submitting changed inputs for the same sessions creates the next revision. If an earlier session is corrected, all later runs keep their reports but show `opening_superseded: true` in the history, and submitting them again, oldest first, opens them from the corrected close. Database triggers refuse to update or delete stored inputs and results.
 
 `show` uses the exit codes above. `work` exits 3 if a job failed unexpectedly. The database tests need Docker and run with `verify`, which `package` does not:
 
@@ -143,6 +154,8 @@ sleep 8
 atlas() { "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar "$@"; }
 atlas migrate
 atlas register "Example organisation" "Training mandate"
+atlas register-policy "Example organisation" "Training mandate" example/batches/policy.json
+atlas register-calendar "Example organisation" "Training mandate" example/batches/calendar.json
 atlas grant "Example organisation" "Training mandate" olga OPERATIONS
 atlas grant "Example organisation" "Training mandate" ana ANALYST
 atlas serve                                           # Ctrl-C stops it
@@ -183,7 +196,7 @@ Choosing a book, importing files and the review queue. It needs Node 22.22 or la
 (cd backend && ./mvnw clean package)
 ```
 
-Start the server as in the section above and open <http://localhost:8080>. Sign in as `olga` to import a set, for example every file in `example/batches-valuation-break`, then as `ana` in a private window to calculate it. The development sign-in server accepts any name.
+Start the server as in the section above and open <http://localhost:8080>. Sign in as `olga` to import a set, for example every file in `example/batches-cash-break`, then as `ana` in a private window to calculate it. The development sign-in server accepts any name.
 
 For work on the app, `npm run dev` in `frontend` serves it on <http://localhost:5173> with live changes, using the server on port 8080.
 
@@ -227,7 +240,7 @@ atlas grant "Example organisation" "Training mandate" mo PORTFOLIO_MANAGER
 4. As `ana`, calculate the correction and submit it. As `rita`, approve and publish it.
 5. As `mo`, open the book. Only the published report is there, as a page to print and as JSON.
 
-Nobody can approve a run that they calculated or submitted, even with both roles. A run is published once, and the report keeps showing the breach. After a correction the original report stays as it was and is marked superseded.
+Nobody can approve a run that they calculated or ever submitted, even with both roles. A run is published once, and the report keeps showing the breach. After a correction the original report stays as it was and is marked superseded.
 
 ## Schedule, alerts and recovery (ticket E1)
 
@@ -241,6 +254,8 @@ atlas() { "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar "$@"; }
 WORK=$(mktemp -d); mkdir $WORK/inbox
 atlas migrate
 atlas register "Example organisation" "Training mandate"
+atlas register-policy "Example organisation" "Training mandate" example/batches/policy.json
+atlas register-calendar "Example organisation" "Training mandate" example/batches/calendar.json
 atlas schedule "Example organisation" "Training mandate" example/batches/calendar.json 2025-01-03 PT6H $WORK/inbox
 cp -Rp example/batches-next-day $WORK/inbox/monday; touch -t 202501070000 $WORK/inbox/monday $WORK/inbox/monday/*
 atlas check                                           # exit 1: Friday is late, and Monday waits for it
@@ -255,7 +270,8 @@ docker stop atlas-db; rm -r $WORK
 The example calendar ended in January 2025, so later sessions in it and the end of the calendar stay open as incidents.
 
 - **Inbox:** one folder per set, with its `manifest.json`. A folder is read once nothing in it has changed for a minute. Atlas changes nothing in it. `atlas validate FOLDER/manifest.json` shows why a set was refused.
-- **Deadline:** counted from the exchange's close. `PT6H` is six hours. Run `atlas schedule` again to change anything, or `atlas unschedule` to stop.
+- **Older files:** a set whose knowledge cutoff is earlier than that of the current run is imported but not calculated. An analyst may still do so.
+- **Deadline:** counted from the exchange's close. `PT6H` is six hours. Run `atlas schedule` again to change anything, including the calendar, which it also registers, or `atlas unschedule` to stop.
 - **Alerts:** always written to the log. Set `ATLAS_ALERT_URL` to also send each one as JSON to a web address you control. It contains IDs, the kind and the session, and no names or figures. An alert that is not accepted is sent again.
 - **Health:** `atlas status` prints the queue, latency and incident figures. It exits 1 if someone has to look, including when the schedule itself has not run for five minutes.
 - **Recovery:** `atlas verify` recomputes every digest and recalculates every run. Before resuming on a restored database, stop the server, check `latest_import` and `latest_run` for what was lost since the backup, then point `ATLAS_DB_URL` at it. A backup holds everything Atlas does and is not encrypted, so keep it somewhere protected.

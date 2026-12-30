@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
+import { exampleFor, HIGHER_LIMIT } from './book'
 
 const JAR = '../backend/target/atlas.jar'
 const JAVA = process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : 'java'
@@ -57,10 +58,27 @@ export default async function start() {
       atlas('grant', ORGANISATION, 'Approval book', who, role)
     }
 
+    const references = mkdtempSync(join(tmpdir(), 'atlas-references-'))
+    stops.push(() => rmSync(references, { recursive: true }))
+    const register = (book: string, set: { name: string; buffer: Buffer }[]) => {
+      for (const kind of ['policy', 'calendar']) {
+        const file = join(references, 'file.json')
+        writeFileSync(file, set.find((f) => f.name === `${kind}.json`)!.buffer)
+        atlas(`register-${kind}`, ORGANISATION, book, file)
+      }
+    }
+    for (const name of ['policy', 'calendar']) {
+      atlas(`register-${name}`, ORGANISATION, BOOK, `../example/batches/${name}.json`)
+    }
+    register('Approval book', exampleFor('Approval book'))
+    register('Investigation book', exampleFor('Investigation book'))
+    register('Investigation book', exampleFor('Investigation book', HIGHER_LIMIT))
+    atlas('register', ORGANISATION, 'Scheduled book')
+    register('Scheduled book', exampleFor('Scheduled book'))
+
     // Its files are years late, and one set in its inbox is broken.
     const inbox = mkdtempSync(join(tmpdir(), 'atlas-inbox-'))
     stops.push(() => rmSync(inbox, { recursive: true }))
-    atlas('register', ORGANISATION, 'Scheduled book')
     atlas('grant', ORGANISATION, 'Scheduled book', 'sam', 'ANALYST')
     mkdirSync(join(inbox, 'broken'))
     writeFileSync(join(inbox, 'broken', 'manifest.json'), '{}')

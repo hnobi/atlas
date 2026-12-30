@@ -84,7 +84,10 @@ public final class ScheduleService {
         "The deadline must be from one minute to seven days after the close");
     require(Files.isDirectory(inbox), "The inbox is not a folder");
     database.inTransaction(c -> {
-      ScheduleStore.set(c, book(c, organisation, name), calendarFile, firstSession, (int) deadline.toMinutes(),
+      BookKey book = RunService.registered(c, organisation, name);
+      References.registerCalendar(c, book, calendarFile);
+      References.requireLatestCalendar(c, book, calendarFile);
+      ScheduleStore.set(c, book, calendarFile, firstSession, (int) deadline.toMinutes(),
           inbox.toAbsolutePath().normalize().toString());
       return null;
     });
@@ -92,14 +95,9 @@ public final class ScheduleService {
 
   public void stop(String organisation, String name) {
     database.inTransaction(c -> {
-      ScheduleStore.stop(c, book(c, organisation, name), clock.instant());
+      ScheduleStore.stop(c, RunService.registered(c, organisation, name), clock.instant());
       return null;
     });
-  }
-
-  private static BookKey book(Connection c, String organisation, String name) throws SQLException {
-    return RunStore.lockBook(c, organisation, name).orElseThrow(
-        () -> new InvalidInputException("This organisation and book are not registered"));
   }
 
   /** Checks every scheduled book once. A fault in one book does not stop the others. */
@@ -157,7 +155,7 @@ public final class ScheduleService {
           wrong.add(new Condition(Kind.MISSING_INPUT, session.toString(), session, null));
         }
       }
-      LocalDate last = calendar.closes().keySet().stream().max(Comparator.naturalOrder()).orElseThrow();
+      LocalDate last = References.last(calendar);
       if (now.plus(CALENDAR_NOTICE).isAfter(last.atStartOfDay(ZoneOffset.UTC).toInstant())) {
         // After its last session nothing would be expected, so nothing would ever be missing.
         wrong.add(new Condition(Kind.CALENDAR_ENDING, calendar.id() + " " + calendar.version(), last, null));
@@ -183,7 +181,7 @@ public final class ScheduleService {
           if (a != null) {
             arrivals.add(a);
           }
-        } catch (InvalidInputException e) {
+        } catch (InvalidInputException | RefusedException e) {
           wrong.add(new Condition(Kind.REFUSED_INPUT, label(folder), null, null));
         }
       }
@@ -219,6 +217,10 @@ public final class ScheduleService {
     require(set.accepted(), "The set has errors");
     require(set.manifest().organisation().equals(s.organisation()) && set.manifest().book().equals(s.name()),
         "The set is for another book");
+    database.inTransaction(c -> {
+      References.check(c, s.book(), set.manifest());
+      return null;
+    });
     return new Arrival(label(folder), manifest, files, set.manifest());
   }
 
@@ -230,7 +232,10 @@ public final class ScheduleService {
             .sha256().substring(0, 8);
   }
 
-  /** Queues what the schedule imported. A set waits while the session it opens from is missing. */
+  /**
+   * Queues what the schedule imported. A set waits while the session it opens from is missing. One that knows less
+   * than the current run is left for a person, who may still calculate it.
+   */
   private void calculate(Schedule s) {
     for (ImportEntry i : database.inTransaction(c -> BookStore.waiting(c, s.book().bookId()))) {
       if (!i.importedBy().equals(ACTOR)) {
@@ -239,14 +244,20 @@ public final class ScheduleService {
       StoredManifest stored = database.inTransaction(
           c -> BookStore.manifest(c, s.book().bookId(), i.manifestId())).orElseThrow();
       RunManifest set = BatchValidator.validate(stored.manifest(), InputFiles.of(stored.files())).manifest();
-      database.inTransaction(c -> {
-        BookStore.lock(c, s.book().bookId());
-        boolean first = !set.closingSession().isAfter(s.firstSession());
-        if (first || RunStore.latestClosing(c, s.book(), set.openingSession()).isPresent()) {
-          RunService.accept(c, s.book(), set, stored, ACTOR, () -> { });
-        }
-        return null;
-      });
+      try {
+        database.inTransaction(c -> {
+          BookStore.lock(c, s.book().bookId());
+          boolean first = !set.closingSession().isAfter(s.firstSession());
+          boolean older = RunStore.currentCutoff(c, s.book(), set.closingSession())
+              .filter(current -> i.knowledgeCutoff().isBefore(current)).isPresent();
+          if (!older && (first || RunStore.latestClosing(c, s.book(), set.openingSession()).isPresent())) {
+            RunService.accept(c, s.book(), set, stored, ACTOR, () -> { });
+          }
+          return null;
+        });
+      } catch (RefusedException e) {
+        // It stays among the waiting imports, where calculating it by hand gives the reason.
+      }
     }
   }
 

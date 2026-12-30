@@ -93,7 +93,7 @@ public final class ScheduleStore {
     return many(c, "select * from (select id, closing_session, case when job_state = 'FAILED' "
         + "then 'CALCULATION_FAILED' when job_state <> 'SUCCEEDED' and recorded_at < ? then 'CALCULATION_LATE' "
         + "when data_state = 'BLOCKED' then 'RUN_BLOCKED' when data_state = 'INVALID' then 'RUN_INVALID' end as kind "
-        + "from (" + RunStore.RUNS + "where r.book_id = ? and later.id is null) t) k where kind is not null",
+        + "from (" + RunStore.RUNS + "where later.id is null) t) k where kind is not null",
         r -> new Condition(Kind.valueOf(r.getString("kind")), r.getString("id"),
             r.getObject("closing_session", LocalDate.class), uuid(r, "id")), at(lateBefore), bookId);
   }

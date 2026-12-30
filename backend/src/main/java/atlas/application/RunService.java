@@ -72,6 +72,27 @@ public final class RunService {
     });
   }
 
+  public void registerPolicy(String organisation, String book, Path path) {
+    SourceFile file = SourceFile.read(path);
+    database.inTransaction(c -> {
+      References.registerPolicy(c, registered(c, organisation, book), organisation, book, file);
+      return null;
+    });
+  }
+
+  public void registerCalendar(String organisation, String book, Path path) {
+    SourceFile file = SourceFile.read(path);
+    database.inTransaction(c -> {
+      References.registerCalendar(c, registered(c, organisation, book), file);
+      return null;
+    });
+  }
+
+  static BookKey registered(Connection c, String organisation, String book) throws SQLException {
+    return RunStore.lockBook(c, organisation, book).orElseThrow(
+        () -> new InvalidInputException("This organisation and book are not registered"));
+  }
+
   public Submission submit(Path path, Consumer<String> digests) {
     SourceFile manifestFile = SourceFile.read(path);
     digests.accept(manifestFile.sha256());
@@ -83,8 +104,7 @@ public final class RunService {
     }
     RunManifest manifest = set.manifest();
     return database.inTransaction(c -> {
-      BookKey book = RunStore.lockBook(c, manifest.organisation(), manifest.book()).orElseThrow(
-          () -> new InvalidInputException("This organisation and book are not registered"));
+      BookKey book = registered(c, manifest.organisation(), manifest.book());
       Acceptance a = accept(c, book, manifest, new StoredManifest(null, false, manifestFile, files), COMMAND_LINE,
           () -> { });
       return new Submission(a.run(), a.created(), null, manifestFile.sha256());
@@ -95,7 +115,7 @@ public final class RunService {
 
   /**
    * Returns the existing run for the same inputs, or stores a new one. The check runs only before storing a
-   * new one, and may refuse it. The book must be locked.
+   * new one, and may refuse it. So may the book's policies and calendar, and a gap. The book must be locked.
    */
   static Acceptance accept(Connection c, BookKey book, RunManifest manifest, StoredManifest stored,
       String submittedBy, Runnable check) throws SQLException {
@@ -107,6 +127,11 @@ public final class RunService {
       return new Acceptance(existing.get(), false);
     }
     check.run();
+    References.check(c, book, manifest);
+    if (previous == null && RunStore.leavesGap(c, book, manifest.openingSession(), manifest.closingSession())) {
+      throw new RefusedException(Kind.CONFLICT, "PREVIOUS_SESSION_MISSING", "The sessions between "
+          + manifest.openingSession() + " and this book's other runs must be calculated first");
+    }
     return new Acceptance(RunStore.insertRun(c, book, manifest, stored.manifest(), stored.files(), previous, canonical,
         digest, Build.version(), submittedBy, stored.id()), true);
   }

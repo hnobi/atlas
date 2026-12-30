@@ -15,6 +15,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -29,6 +30,8 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
       "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325";
   static final String ORGANISATION = "Example organisation";
   static final String BOOK = "Training mandate";
+  /** The files of the policy and calendar that every test registers. */
+  static final int REGISTERED = 2;
 
   @SuppressWarnings("resource")
   static final PostgreSQLContainer POSTGRES =
@@ -53,6 +56,10 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
         "ATLAS_DB_PASSWORD", POSTGRES.getPassword());
     assertEquals(0, atlas("migrate").exit());
     assertEquals(0, atlas("register", ORGANISATION, BOOK).exit());
+    for (String kind : List.of("policy", "calendar")) {
+      assertEquals(0, atlas("register-" + kind, ORGANISATION, BOOK,
+          EXAMPLES.resolve("batches/" + kind + ".json").toString()).exit());
+    }
     try (Stream<Path> files = Files.list(EXAMPLES.resolve("batches-next-day"))) {
       for (Path f : files.toList()) {
         Files.copy(f, nextDay.resolve(f.getFileName()));

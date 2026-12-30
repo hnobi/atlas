@@ -3,6 +3,7 @@ package atlas.cli;
 import atlas.application.BatchSession;
 import atlas.application.Build;
 import atlas.application.Outcome;
+import atlas.application.RefusedException;
 import atlas.application.Replay;
 import atlas.domain.Close;
 import atlas.domain.CloseResult;
@@ -59,7 +60,7 @@ public final class Main {
     int exit;
     try {
       exit = dispatch(args, environment, out, err);
-    } catch (InvalidInputException e) {
+    } catch (InvalidInputException | RefusedException e) {
       out.print(ReportWriter.invalid(e.getMessage()));
       exit = INVALID;
     } catch (RuntimeException | Error e) {

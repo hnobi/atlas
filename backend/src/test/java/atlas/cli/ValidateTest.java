@@ -283,6 +283,9 @@ class ValidateTest extends BatchSetTestBase {
     append("instruments.csv", "OTHER,AAPL,XNYS,USD,USD,2020-01-01,");
     assertError(validate().onlyError(), "AMBIGUOUS_INSTRUMENT", "instruments.csv", 2, 3, "symbol");
     copyAgain();
+    append("instruments.csv", "OTHER,aapl,XNYS,USD,USD,2020-01-01,");
+    assertError(validate().onlyError(), "AMBIGUOUS_INSTRUMENT", "instruments.csv", 2, 3, "symbol");
+    copyAgain();
     replace("instruments.csv", "2020-01-01,", "2025-01-03,");
     assertEquals(List.of("UNKNOWN_INSTRUMENT", "UNKNOWN_INSTRUMENT"), validate().codes()); // position and price
   }

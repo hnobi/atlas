@@ -157,8 +157,7 @@ public final class ReviewService {
   private static Case read(Connection c, String actor, UUID bookId, UUID runId) throws SQLException {
     HistoryEntry run = BookService.readable(c, actor, bookId, runId);
     GrantedBook book = BookService.find(c, actor, bookId);
-    boolean waiting = BookStore.waiting(c, bookId).stream().anyMatch(i ->
-        i.openingSession().equals(run.openingSession()) && i.closingSession().equals(run.closingSession()));
+    boolean waiting = BookStore.correctionWaiting(c, bookId, run.closingSession());
     return new Case(book, run, book.revision(), waiting, ReviewStore.events(c, runId),
         ReviewStore.publicationOf(c, runId).orElse(null));
   }
@@ -210,15 +209,14 @@ public final class ReviewService {
     }
     if (run.openingSuperseded()) {
       reasons.add(new Reason(Kind.CONFLICT, "OPENING_SUPERSEDED",
-          "It opens from a close that has been corrected since, so it must be calculated again"));
+          "An earlier session was corrected or is missing, so this one must be calculated again after it"));
     }
     if (now.correctionWaiting()) {
       reasons.add(new Reason(Kind.CONFLICT, "CORRECTION_WAITING",
-          "Newer files for this session have been imported and not calculated"));
+          "Newer files for this session or an earlier one have been imported and not calculated"));
     }
-    ReviewEvent submitted = now.last("SUBMIT");
-    if (decision == Decision.APPROVE
-        && (actor.equals(run.submittedBy()) || submitted != null && actor.equals(submitted.actor()))) {
+    boolean submitted = now.events().stream().anyMatch(e -> e.action().equals("SUBMIT") && e.actor().equals(actor));
+    if (decision == Decision.APPROVE && (submitted || actor.equals(run.submittedBy()))) {
       reasons.add(new Reason(Kind.FORBIDDEN, "SECOND_PERSON_REQUIRED",
           "You calculated or submitted this run, so someone else must approve it"));
     }

@@ -95,6 +95,9 @@ services:
       - -euc
       - |
         atlas register "Example organisation" "Training mandate"
+        for kind in policy calendar; do
+          atlas register-$$kind "Example organisation" "Training mandate" /example/batches/$$kind.json
+        done
         for grant in "olga OPERATIONS" "ana ANALYST" "rita REVIEWER" "mo PORTFOLIO_MANAGER"; do
           atlas grant "Example organisation" "Training mandate" $$grant
         done

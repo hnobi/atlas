@@ -81,7 +81,31 @@ public final class RunStore {
         book.bookId(), inputDigest);
   }
 
-  /** Stores the inputs, the run and its job. The book must be locked. */
+  /**
+   * True if calculating this session would leave one between it and the book's other runs uncalculated. A book
+   * grows from its first run one session at a time, in either direction. Call it if no run closes on the opening.
+   */
+  public static boolean leavesGap(Connection c, BookKey book, LocalDate opening, LocalDate closing)
+      throws SQLException {
+    return one(c, """
+        select 1 from run where book_id = ? having count(*) > 0 and (bool_or(closing_session < ?)
+          or not bool_or(opening_session = ? or closing_session >= ? and opening_session <= ?))""",
+        r -> true, book.bookId(), opening, closing, closing, closing).isPresent();
+  }
+
+  /** The knowledge cutoff of the run not yet superseded that closes on the given session. */
+  public static Optional<OffsetDateTime> currentCutoff(Connection c, BookKey book, LocalDate session)
+      throws SQLException {
+    return one(c, """
+        select knowledge_cutoff from run where book_id = ? and closing_session = ?
+          and not exists (select 1 from run later where later.supersedes_id = run.id)""",
+        r -> r.getObject("knowledge_cutoff", OffsetDateTime.class), book.bookId(), session);
+  }
+
+  /**
+   * Stores the inputs, the run and its job. It supersedes the current run that closes on the same session, even if
+   * that one opened on another because the calendar was wrong. The book must be locked.
+   */
   public static Accepted insertRun(Connection c, BookKey book, RunManifest manifest, SourceFile manifestFile,
       Map<String, SourceFile> files, UUID previousRunId, String canonicalInput, String inputDigest,
       String buildVersion, String submittedBy, UUID manifestId) throws SQLException {
@@ -89,9 +113,10 @@ public final class RunStore {
     storeFiles(c, organisation, manifestFile, files);
     Accepted latest = one(c, """
         select id, revision, supersedes_id from run
-        where book_id = ? and opening_session = ? and closing_session = ? order by revision desc limit 1""",
+        where book_id = ? and closing_session = ?
+          and not exists (select 1 from run later where later.supersedes_id = run.id)""",
         r -> new Accepted(uuid(r, "id"), r.getInt("revision"), uuid(r, "supersedes_id")),
-        book.bookId(), manifest.openingSession(), manifest.closingSession()).orElse(null);
+        book.bookId(), manifest.closingSession()).orElse(null);
     Accepted run = new Accepted(
         UUID.randomUUID(), latest == null ? 1 : latest.revision() + 1, latest == null ? null : latest.runId());
     execute(c, """
@@ -183,18 +208,28 @@ public final class RunStore {
             new FxFix(r.getBigDecimal("closing_usd_per_eur"), r.getBigDecimal("closing_gbp_per_eur"))), runId);
   }
 
-  // The opening is superseded if the run it came from was corrected, or did not exist yet and now does.
+  /**
+   * The runs of one book. Its ID is the first parameter. An opening is superseded if the run it came from was
+   * corrected, or did not exist yet and now does, or if sessions before it are missing. The same then holds for
+   * every session that follows from it.
+   */
   static final String RUNS = """
+      with recursive target as (select ?::uuid as book_id),
+      reopened as (
+        select r.id from run r join target on target.book_id = r.book_id
+        where exists (select 1 from run p where p.book_id = r.book_id and p.closing_session = r.opening_session
+            and p.id is distinct from r.previous_run_id
+            and not exists (select 1 from run q where q.supersedes_id = p.id))
+          or r.previous_run_id is null and exists (select 1 from run e
+            where e.book_id = r.book_id and e.closing_session < r.opening_session)
+        union
+        select n.id from reopened o join run n on n.previous_run_id = o.id)
       select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state, m.id as manifest_id,
         case when pub.id is not null then 'PUBLISHED' when decision.action = 'SUBMIT' then 'SUBMITTED'
           when decision.action = 'REJECT' then 'REJECTED' when decision.action = 'APPROVE' then 'APPROVED'
           else 'DRAFT' end as review_state,
-        exists (select 1 from run p where p.book_id = r.book_id and p.closing_session = r.opening_session
-          and p.id is distinct from r.previous_run_id
-          and not exists (select 1 from run q where q.supersedes_id = p.id)) as opening_superseded
-      from run r
-      join book b on b.id = r.book_id
-      join organisation o on o.id = r.organisation_id
+        r.id in (select id from reopened) as opening_superseded
+      from target join run r on r.book_id = target.book_id
       join job j on j.run_id = r.id
       left join run later on later.supersedes_id = r.id
       left join run_result s on s.run_id = r.id
@@ -225,8 +260,11 @@ public final class RunStore {
       r.getInt("attention"));
 
   public static List<HistoryEntry> history(Connection c, String organisation, String book) throws SQLException {
-    return many(c, ranked("where o.name = ? and b.name = ?") + " order by closing_session, revision",
-        RUN, organisation, book);
+    Optional<UUID> id = one(c, """
+        select b.id from book b join organisation o on o.id = b.organisation_id where o.name = ? and b.name = ?""",
+        r -> uuid(r, "id"), organisation, book);
+    return id.isEmpty() ? List.of()
+        : many(c, ranked("") + " order by closing_session, revision", RUN, id.get());
   }
 
   private static String ranked(String where) {
@@ -236,7 +274,7 @@ public final class RunStore {
   /** Newest session first, then by ID. Urgent runs come before that if the filter asks for them. */
   public static List<HistoryEntry> runs(Connection c, UUID bookId, RunFilter f) throws SQLException {
     Cursor after = f.after() == null ? new Cursor(-1, null, null) : f.after();
-    return many(c, "select * from (" + ranked("where r.book_id = ?") + """
+    return many(c, "select * from (" + ranked("") + """
         ) q cross join lateral (select case when ? then attention else 0 end as place) p
         where (?::text is null or job_state = ?) and (?::text is null or data_state = ?)
           and (?::text is null or risk_state = ?) and (?::text is null or review_state = ?) and (?::text is null or submitted_by = ?)
@@ -251,13 +289,13 @@ public final class RunStore {
   }
 
   public static Optional<HistoryEntry> run(Connection c, UUID bookId, UUID runId) throws SQLException {
-    return one(c, ranked("where r.book_id = ? and r.id = ?"), RUN, bookId, runId);
+    return one(c, ranked("where r.id = ?"), RUN, bookId, runId);
   }
 
   /** Every version of one pair of sessions, oldest first. */
   public static List<HistoryEntry> revisions(Connection c, UUID bookId, LocalDate opening, LocalDate closing)
       throws SQLException {
-    return many(c, ranked("where r.book_id = ? and r.opening_session = ? and r.closing_session = ?") + " order by revision",
+    return many(c, ranked("where r.opening_session = ? and r.closing_session = ?") + " order by revision",
         RUN, bookId, opening, closing);
   }
 

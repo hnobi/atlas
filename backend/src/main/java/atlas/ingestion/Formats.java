@@ -17,6 +17,8 @@ final class Formats {
   private static final Pattern INSTANT = Pattern.compile(
       "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})");
 
+  private static final int MAX_OFFSET_SECONDS = 14 * 3600;
+
   private Formats() {}
 
   static BigDecimal decimal(String value, String what) {
@@ -28,7 +30,9 @@ final class Formats {
   static LocalDate date(String value, String what) {
     require(DATE.matcher(value).matches(), what + " must be YYYY-MM-DD");
     try {
-      return LocalDate.parse(value);
+      LocalDate date = LocalDate.parse(value);
+      require(date.getYear() > 0, what + " is not a real date"); // The database has no year 0.
+      return date;
     } catch (DateTimeException e) {
       throw new InvalidInputException(what + " is not a real date");
     }
@@ -37,7 +41,11 @@ final class Formats {
   static Instant instant(String value, String what) {
     require(INSTANT.matcher(value).matches(), what + " must be a date and time with a UTC offset");
     try {
-      return OffsetDateTime.parse(value).toInstant();
+      OffsetDateTime time = OffsetDateTime.parse(value);
+      // No place is further from UTC. Java allows 18 hours, but the database cannot read more than 15:59.
+      require(time.getYear() > 0 && Math.abs(time.getOffset().getTotalSeconds()) <= MAX_OFFSET_SECONDS,
+          what + " is not a real date and time");
+      return time.toInstant();
     } catch (DateTimeException e) {
       throw new InvalidInputException(what + " is not a real date and time");
     }

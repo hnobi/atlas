@@ -151,7 +151,7 @@ class ApiIT extends ApiTestBase {
     Files.delete(dir.resolve("activity.csv"));
     assertEquals("UNREADABLE_FILE", operations.upload(key(), dir).code());
     assertEquals(0, count("manifest"));
-    assertEquals(0, count("source_file"));
+    assertEquals(REGISTERED, count("source_file"));
     assertEquals(0, count("request_receipt"));
   }
 
@@ -286,7 +286,7 @@ class ApiIT extends ApiTestBase {
   @Test
   void urgentRunsComeFirstWhenAskedFor() throws Exception {
     String day2 = accepted(analyst.submit(key(), imported(nextDay)));
-    String day1 = accepted(analyst.submit(key(), imported(EXAMPLES.resolve("batches-valuation-break"))));
+    String day1 = accepted(analyst.submit(key(), imported(EXAMPLES.resolve("batches-cash-break"))));
     assertEquals("READY_FOR_REVIEW", finished(day2).get("data").asText());
     assertEquals("BLOCKED", finished(day1).get("data").asText());
     String runs = "/v1/books/" + bookId + "/runs?limit=1";
@@ -335,7 +335,7 @@ class ApiIT extends ApiTestBase {
     atlas("register", ORGANISATION, "A quiet book");
     atlas("grant", ORGANISATION, "A quiet book", "ana", "ANALYST");
     assertEquals("A quiet book", analyst.get("/v1/books").json().get("items").get(0).get("name").asText());
-    finished(accepted(analyst.submit(key(), imported(EXAMPLES.resolve("batches-valuation-break")))));
+    finished(accepted(analyst.submit(key(), imported(EXAMPLES.resolve("batches-cash-break")))));
     JsonNode first = analyst.get("/v1/books").json().get("items").get(0);
     assertEquals(BOOK, first.get("name").asText());
     assertEquals(1, first.get("status").get("attention").asInt());
@@ -395,7 +395,7 @@ class ApiIT extends ApiTestBase {
       }
     }
     assertEquals(2, rejected);
-    assertEquals(0, count("source_file"));
+    assertEquals(REGISTERED, count("source_file"));
     assertEquals(0, count("manifest"));
     assertEquals(403, analyst.preview(dir).status());
     assertEquals(404, new Session("sam").preview(dir).status());
@@ -677,9 +677,11 @@ class ApiIT extends ApiTestBase {
   void twoRevisionsShowWhatChangedAndWhy() throws Exception {
     replace("control-cash.csv", "8579.00", "8578.00");
     String first = calculated(dir);
+    String later = calculated(nextDay);
     replace("control-cash.csv", "8578.00", "8579.00");
     replace("prices-closing.csv", "243.36", "243.40");
     editPolicy(p -> p.put("version", "2").put("max_weight", "0.80"));
+    assertEquals(0, atlas("register-policy", ORGANISATION, BOOK, dir.resolve("policy.json").toString()).exit());
     String reason = "The custodian’s first statement was wrong";
     assertEquals(400, operations.post("/manifests", key(), dir, "\u0007").status());
     assertEquals(201, operations.post("/manifests", key(), dir, reason).status());
@@ -713,7 +715,6 @@ class ApiIT extends ApiTestBase {
       assertTrue(sourceLine(c.get("afterSource")).startsWith("flow-2,"));
     }
 
-    String later = calculated(nextDay);
     assertEquals(422, analyst.get(runPath(second) + "/changes?since=" + later).status());
     assertEquals(404, analyst.get(runPath(second) + "/changes?since=" + UUID.randomUUID()).status());
   }

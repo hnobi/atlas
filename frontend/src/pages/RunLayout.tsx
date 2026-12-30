@@ -113,8 +113,8 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
       )}
       {run.openingSuperseded && (
         <p className="notice bad">
-          <strong>Opens from a corrected close.</strong> The run this one opens from has been replaced, so calculate it
-          again from the review queue.
+          <strong>Opens from a corrected close.</strong> An earlier session was corrected or is missing. Calculate
+          the earlier ones first, then this one again from the review queue.
         </p>
       )}
       {run.data === 'BLOCKED' && (

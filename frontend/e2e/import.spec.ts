@@ -31,7 +31,7 @@ test('an import is completed, calculated, and its blocked book comes first', asy
   await olga.setViewportSize({ width: 1440, height: 900 })
 
   // The next choice starts again: nothing about the old files remains.
-  await files.setInputFiles(set('batches-valuation-break'))
+  await files.setInputFiles(set('batches-cash-break'))
   await expect(olga.getByText('2 problems found')).toHaveCount(0)
   await olga.getByRole('button', { name: /^Check/ }).click()
   await expect(olga.getByRole('heading', { name: 'No problems found' })).toBeVisible()
@@ -100,7 +100,7 @@ test('a correction replaces the blocked run, and the original files can come bac
   await ana.goBack()
   await expect(runs.getByRole('row')).toHaveCount(2)
 
-  await importSet('batches-valuation-break')
+  await importSet('batches-cash-break')
   await expect(olga.getByText(/become the current revision again/)).toBeVisible()
   await ana.reload()
   await expect(ana.getByText('Replaces a correction')).toBeVisible()
