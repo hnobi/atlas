@@ -13,6 +13,7 @@ const run = (changes: Partial<Run>): Run => ({
   data: 'READY_FOR_REVIEW',
   risk: 'CLEAR',
   openingSuperseded: false,
+  openingRejected: false,
   rulesReplaced: false,
   sessionRemoved: false,
   recordedAt: '2025-01-04T09:00:00Z',

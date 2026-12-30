@@ -128,12 +128,13 @@ Whoever supplies the files cannot choose the rules they are checked against. Onl
 
 - A version never changes. Give a changed file a new version and register that. A new calendar must cover every date of the one before it.
 - The policy that applies is the registered one that started last, among those effective by the closing session and recorded by the set's knowledge cutoff.
+- A policy whose `recorded_at` is in the future is refused.
 - An older calendar still serves for sessions on which it agrees with the latest one.
-- After upgrading a database made before these commands, run `atlas migrate` and then register each book's policy and calendar. Until then its new sets are refused and its stored runs cannot be submitted, approved or published. No stored result changes.
+- After upgrading a database, run `atlas migrate`. If it was made before these commands, also register each book's policy and calendar. Until then its new sets are refused and its stored runs cannot be submitted, approved or published. No stored result changes.
 - If a policy or calendar is registered that would have applied to a run already calculated, that run and the sessions after it are held (`rules_replaced: true` in the history). Import its files again with the new policy or calendar. A policy recorded after a run's knowledge cutoff, or effective after its session, does not hold it. In the first case the review page says that a later policy exists.
 - Once a session has been calculated, a set with an earlier cutoff cannot bring back a policy that was replaced by then.
 - The calendar registered last decides what is a session. If it no longer has a run's closing session, the run, any report published from it and any import waiting for that date are marked. They need nothing more and hold nothing. The report's bytes do not change.
-- A published report is listed as out of date once an earlier session it follows from is corrected, or its policy or calendar is replaced. Import and publish the session again to replace it.
+- A published report is listed as out of date once an earlier session it follows from is corrected or rejected, or its policy or calendar is replaced. Import and publish the session again to replace it.
 
 A book grows from its first run one session at a time, so a session after a gap is refused until the missing ones are calculated.
 
@@ -244,7 +245,7 @@ atlas grant "Example organisation" "Training mandate" mo PORTFOLIO_MANAGER
 4. As `ana`, calculate the correction and submit it. As `rita`, approve and publish it.
 5. As `mo`, open the book. Only the published report is there, as a page to print and as JSON.
 
-Nobody can approve a run that they calculated or ever submitted, even with both roles. A run is published once, and the report keeps showing the breach. After a correction the original report stays as it was and is marked superseded.
+Nobody can approve a run that they calculated or ever submitted, even with both roles. A run is published once, and the report keeps showing the breach. After a correction the original report stays as it was and is marked superseded. If a session is rejected, the ones after it can be calculated but not submitted, approved or published until it is approved or corrected.
 
 ## Schedule, alerts and recovery (ticket E1)
 
@@ -275,6 +276,7 @@ The example calendar ended in January 2025, so later sessions in it and the end 
 
 - **Inbox:** one folder per set, with its `manifest.json`. A folder is read once nothing in it has changed for a minute. Atlas changes nothing in it. `atlas validate FOLDER/manifest.json` shows why a set was refused.
 - **Older files:** a set whose knowledge cutoff is earlier than that of the current run is imported but not calculated. An analyst may still do so.
+- **By hand:** what a person imports is never calculated by the schedule. If nobody calculates it within 15 minutes and the deadline has passed, that is an incident. After a correction, the first later session that needs calculating again is one too.
 - **Deadline:** counted from the exchange's close. `PT6H` is six hours. A calendar registered later counts from the next check. Run `atlas schedule` again to change anything else, or `atlas unschedule` to stop.
 - **Alerts:** always written to the log. Set `ATLAS_ALERT_URL` to also send each one as JSON to a web address you control. It contains IDs, the kind and the session, and no names or figures. An alert that is not accepted is sent again.
 - **Health:** `atlas status` prints the queue, latency and incident figures. It exits 1 if someone has to look, including when the schedule itself has not run for five minutes.

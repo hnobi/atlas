@@ -30,7 +30,7 @@ const book = (id: string, roles = ['ANALYST']) => ({
 })
 const run = (submittedBy: string) => ({
   id: submittedBy, openingDate: '2025-01-02', closingDate: '2025-01-03', knowledgeCutoff: '2025-01-04T08:00:00Z',
-  revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false, rulesReplaced: false, sessionRemoved: false,
+  revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false, openingRejected: false, rulesReplaced: false, sessionRemoved: false,
   recordedAt: '2025-01-04T09:00:00Z', submittedBy,
 })
 const waitingImport = {
@@ -443,7 +443,7 @@ test('publishing after silence repeats the same request, and nothing is called p
   const publication = {
     id: 'p1', runId: 'r1', openingDate: '2025-01-02', closingDate: '2025-01-03', revision: 1, risk: 'BREACH',
     jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-05T10:00:00Z',
-    superseded: false, openingSuperseded: false, rulesReplaced: false, sessionRemoved: false,
+    superseded: false, openingSuperseded: false, openingRejected: false, rulesReplaced: false, sessionRemoved: false,
   }
   server.all['POST /v1/books/a/runs/r1/publications'] = () => {
     server.all[at('r1/reviews')] = underReview('v2', { review: 'PUBLISHED', decisions: [], publication })
@@ -516,7 +516,7 @@ test('a run of a date that is no longer a session has no action, and refused imp
     'GET /v1/books/a/runs': { items: [{ ...run('ana'), manifestId: 'm1', openingSuperseded: true, sessionRemoved: true }] },
     'GET /v1/books/a/waiting': {
       missingSessions: [], imports: [],
-      incidents: ['IMPORT_REFUSED', 'RULES_REPLACED'].map((kind) => ({
+      incidents: ['IMPORT_REFUSED', 'RULES_REPLACED', 'OPENING_SUPERSEDED', 'IMPORT_WAITING'].map((kind) => ({
         id: kind, kind, subject: kind, session: '2025-01-06', openedAt: '2025-01-07T03:00:00Z',
       })),
     },
@@ -526,6 +526,8 @@ test('a run of a date that is no longer a session has no action, and refused imp
   expect(screen.queryByRole('button', { name: /^Recalculate/ })).toBeNull()
   expect(screen.getByText(/scheduled import closing 2025-01-06 cannot be calculated/)).toBeTruthy()
   expect(screen.getByText(/session closing 2025-01-06 was replaced/)).toBeTruthy()
+  expect(screen.getByText(/session closing 2025-01-06 opens from a close that has changed/)).toBeTruthy()
+  expect(screen.getByText(/Nobody has calculated the import closing 2025-01-06/)).toBeTruthy()
 })
 
 test('a waiting import of a date that is no longer a session cannot be calculated', async () => {
@@ -544,7 +546,7 @@ test('a published report of a date that is no longer a session is not called cur
   const report = {
     id: 'p1', runId: 'r1', openingDate: '2025-01-03', closingDate: '2025-01-06', revision: 1, risk: 'CLEAR',
     jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-07T10:00:00Z',
-    superseded: false, openingSuperseded: false, rulesReplaced: false, sessionRemoved: true,
+    superseded: false, openingSuperseded: false, openingRejected: false, rulesReplaced: false, sessionRemoved: true,
   }
   serve({ ...books, 'GET /v1/books/a/publications': { items: [report] } })
   open('/books/a/published')
@@ -575,12 +577,12 @@ test('a published report that is out of date says why', async () => {
   const report = {
     id: 'p1', runId: 'r1', openingDate: '2025-01-03', closingDate: '2025-01-06', revision: 1, risk: 'CLEAR',
     jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-07T10:00:00Z',
-    superseded: false, sessionRemoved: false, openingSuperseded: true, rulesReplaced: false,
+    superseded: false, sessionRemoved: false, openingSuperseded: true, openingRejected: false, rulesReplaced: false,
   }
   serve({
     ...books,
     'GET /v1/books/a/publications': {
-      items: [report, { ...report, id: 'p2', openingSuperseded: false, rulesReplaced: true }],
+      items: [report, { ...report, id: 'p2', openingSuperseded: false, openingRejected: false, rulesReplaced: true }],
     },
   })
   open('/books/a/published')
@@ -588,4 +590,38 @@ test('a published report that is out of date says why', async () => {
   expect(screen.getByText(/An earlier session was corrected or/)).toBeTruthy()
   expect(screen.getByText(/policy or calendar was replaced/)).toBeTruthy()
   expect(screen.queryByText('Current')).toBeNull()
+})
+
+test('a session that opens from a rejected one says so everywhere, and one not reviewed yet is only a notice', async () => {
+  const rejected = { openingRejected: true, risk: 'CLEAR', review: 'APPROVED' }
+  const server = serve({
+    ...books, [at('r1')]: detail('r1', rejected), [at('r1/bridge')]: bridge,
+    [at('r1/reviews')]: underReview('v1', { openingUnreviewed: true }),
+    'GET /v1/books/a/runs': { items: [{ ...run('ana'), openingRejected: true }] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [], incidents: [] },
+    'GET /v1/books/a/publications': {
+      items: [{
+        id: 'p1', runId: 'r1', openingDate: '2025-01-03', closingDate: '2025-01-06', revision: 1, risk: 'CLEAR',
+        jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-07T10:00:00Z',
+        superseded: false, sessionRemoved: false, openingSuperseded: false, openingRejected: true, rulesReplaced: false,
+      }],
+    },
+  })
+  open('/books/a/runs/r1/review')
+  await screen.findByText('Opens from a rejected session.')
+  expect(screen.queryByText('The session before this one has not been approved.')).toBeNull()
+  cleanup()
+  open('/books/a/runs')
+  await screen.findByText('Rejected')
+  cleanup()
+  open('/books/a/published')
+  await screen.findByText('Out of date')
+  expect(screen.getByText(/An earlier session was rejected/)).toBeTruthy()
+  cleanup()
+  server.all[at('r1')] = detail('r1', { risk: 'CLEAR', review: 'SUBMITTED' })
+  open('/books/a/runs/r1/review')
+  await screen.findByText('The session before this one has not been approved.')
+  expect(approve().disabled).toBe(true) // Only for want of a comment.
+  await userEvent.type(screen.getByLabelText('Comment'), 'Fine')
+  expect(approve().disabled).toBe(false)
 })

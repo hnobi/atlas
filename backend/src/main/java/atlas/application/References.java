@@ -36,6 +36,8 @@ final class References {
     Mandate policy = Mandate.read(file.content());
     require(policy.organisation().equals(organisation) && policy.book().equals(name),
         "Policy belongs to another organisation or book");
+    // It would be registered and never apply, while everyone believes the limit has changed.
+    require(!policy.recordedAt().isAfter(Instant.now()), "The policy's recorded_at is in the future");
     register(c, book, Kind.POLICY, new Reference(policy.id(), policy.version(), file));
   }
 

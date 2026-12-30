@@ -13,8 +13,7 @@ export const HIGHER_LIMIT: Changes = {
 }
 
 /** The example set for one book, with some text replaced and the checksums made right again. */
-export function exampleFor(book: string, changes: Changes = {}) {
-  const folder = '../example/batches'
+export function exampleFor(book: string, changes: Changes = {}, folder = '../example/batches') {
   const files = new Map(readdirSync(folder).map((f) => [f, readFileSync(`${folder}/${f}`, 'utf8')]))
   const all: [string, Change][] = [
     ['policy.json', ['"Training mandate"', `"${book}"`]],

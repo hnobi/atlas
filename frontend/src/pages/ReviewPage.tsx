@@ -50,6 +50,12 @@ export function ReviewPage() {
                 policy was not applied.
               </p>
             )}
+            {r.openingUnreviewed && !run.openingRejected && !run.openingSuperseded && r.review !== 'PUBLISHED' && (
+              <p className="notice warn">
+                <strong>The session before this one has not been approved.</strong> This one opens from its close. If it
+                is rejected, this one has to wait.
+              </p>
+            )}
             <Decide review={r} />
             {r.publication && <Receipt publication={r.publication} />}
             <History review={r} />

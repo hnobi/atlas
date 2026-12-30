@@ -27,12 +27,11 @@ public final class ReviewStore {
   public record Publication(UUID id, UUID organisationId, UUID runId, long position, LocalDate openingSession,
       LocalDate closingSession, int revision, String riskState, String jsonSha256, String htmlSha256,
       String approvedBy, String publishedBy, OffsetDateTime publishedAt, boolean superseded, UUID replacement,
-      boolean openingSuperseded, boolean rulesReplaced, boolean sessionRemoved) {
+      boolean openingSuperseded, boolean openingRejected, boolean rulesReplaced, boolean sessionRemoved) {
     private Publication checked(Predicate<LocalDate> removed) {
       return new Publication(id, organisationId, runId, position, openingSession, closingSession, revision, riskState,
           jsonSha256, htmlSha256, approvedBy, publishedBy, publishedAt, superseded, replacement,
-          openingSuperseded, rulesReplaced,
-          removed.test(closingSession));
+          openingSuperseded, openingRejected, rulesReplaced, removed.test(closingSession));
     }
   }
 
@@ -41,7 +40,7 @@ public final class ReviewStore {
   /** Takes the parameters of RUNS first, so a report and its run cannot disagree. */
   private static final String PUBLICATIONS = """
       select p.*, r.opening_session, r.closing_session, r.revision, r.risk_state, a.actor as approved_by,
-        r.superseded_by is not null as superseded, r.opening_superseded, r.rules_replaced,
+        r.superseded_by is not null as superseded, r.opening_superseded, r.opening_rejected, r.rules_replaced,
         (select q.id from publication q join run n on n.id = q.run_id
           where n.book_id = r.book_id
             and n.closing_session = r.closing_session and n.revision > r.revision
@@ -56,7 +55,7 @@ public final class ReviewStore {
       r.getInt("revision"), r.getString("risk_state"), r.getString("json_sha256"), r.getString("html_sha256"),
       r.getString("approved_by"), r.getString("published_by"), r.getObject("published_at", OffsetDateTime.class),
       r.getBoolean("superseded"), uuid(r, "replacement"), r.getBoolean("opening_superseded"),
-      r.getBoolean("rules_replaced"), false);
+      r.getBoolean("opening_rejected"), r.getBoolean("rules_replaced"), false);
 
   private ReviewStore() {}
 

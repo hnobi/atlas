@@ -17,15 +17,18 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /** SQL for schedules and incidents, and the figures that show whether Atlas is healthy. */
 public final class ScheduleStore {
   public enum Kind {
     MISSING_INPUT, REFUSED_INPUT, INBOX_UNAVAILABLE, CALENDAR_ENDING, CALCULATION_LATE, CALCULATION_FAILED,
-    RUN_BLOCKED, RUN_INVALID, IMPORT_REFUSED, RULES_REPLACED;
+    RUN_BLOCKED, RUN_INVALID, IMPORT_REFUSED, RULES_REPLACED,
+    OPENING_SUPERSEDED, IMPORT_WAITING;
 
-    /** True if neither the missing sessions nor the list of runs shows it. */
+    /** True if neither the missing sessions, the waiting imports nor the list of runs shows it. */
     boolean alone() {
       return this == REFUSED_INPUT || this == INBOX_UNAVAILABLE || this == CALENDAR_ENDING
           || this == CALCULATION_LATE || this == IMPORT_REFUSED;
@@ -80,6 +83,19 @@ public final class ScheduleStore {
             r.getInt("deadline_minutes"), r.getString("inbox")));
   }
 
+  /**
+   * Sessions with an import by a person that nobody has calculated, although nothing newer took its place. What
+   * the schedule imported waits for a reason that is reported itself.
+   */
+  public static Set<LocalDate> forgotten(Connection c, UUID bookId, String schedule, Instant before)
+      throws SQLException {
+    Set<UUID> newer = BookStore.newer(c, bookId);
+    return BookStore.waiting(c, bookId).stream()
+        .filter(i -> !i.importedBy().equals(schedule) && !i.sessionRemoved() && newer.contains(i.manifestId())
+            && !i.receivedAt().toInstant().isAfter(before))
+        .map(BookStore.ImportEntry::closingSession).collect(Collectors.toSet());
+  }
+
   /** Closing sessions with anything imported or calculated, whatever became of it. */
   public static List<LocalDate> arrived(Connection c, UUID bookId) throws SQLException {
     List<LocalDate> sessions = new ArrayList<>(many(c, "select distinct closing_session from run where book_id = ?",
@@ -88,12 +104,16 @@ public final class ScheduleStore {
     return sessions;
   }
 
-  /** What is wrong with the current runs of a book. */
+  /**
+   * What is wrong with the current runs of a book. After a correction the later sessions can only be calculated
+   * one by one, so only the first of them is reported.
+   */
   public static List<Condition> runConditions(Connection c, UUID bookId, Instant lateBefore) throws SQLException {
     return many(c, "select * from (select id, closing_session, case when job_state = 'FAILED' "
         + "then 'CALCULATION_FAILED' when job_state <> 'SUCCEEDED' and recorded_at < ? then 'CALCULATION_LATE' "
         + "when data_state = 'BLOCKED' then 'RUN_BLOCKED' when data_state = 'INVALID' then 'RUN_INVALID' "
-        + "when rules_replaced then 'RULES_REPLACED' end as kind "
+        + "when rules_replaced then 'RULES_REPLACED' when opening_superseded and closing_session = min(closing_session) "
+        + "filter (where opening_superseded or rules_replaced) over () then 'OPENING_SUPERSEDED' end as kind "
         + "from (" + RunStore.RUNS + "where later.id is null) t where not session_removed) k where kind is not null",
         r -> new Condition(Kind.valueOf(r.getString("kind")), r.getString("id"),
             r.getObject("closing_session", LocalDate.class), uuid(r, "id")), at(lateBefore), bookId,

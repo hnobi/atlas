@@ -55,6 +55,7 @@ public final class ReviewService {
     String version() {
       return bookRevision + "-" + run.revision() + "-" + events.size() + "-" + run.reviewState()
           + (run.supersededBy() == null ? "" : "-superseded") + (run.openingSuperseded() ? "-reopened" : "")
+          + (run.openingRejected() ? "-doubted" : "")
           + (run.rulesReplaced() ? "-replaced" : "") + (run.sessionRemoved() ? "-removed" : "")
           + (laterPolicy == null ? "" : "-later" + Integer.toHexString(laterPolicy.hashCode()))
           + (correctionWaiting ? "-waiting" : "");
@@ -222,6 +223,10 @@ public final class ReviewService {
     if (run.openingSuperseded()) {
       reasons.add(new Reason(Kind.CONFLICT, "OPENING_SUPERSEDED",
           "An earlier session was corrected, needs importing again or is missing, so this one must be calculated again after it"));
+    }
+    if (run.openingRejected()) {
+      reasons.add(new Reason(Kind.CONFLICT, "OPENING_REJECTED",
+          "An earlier session was rejected. It has to be approved or corrected first"));
     }
     if (now.correctionWaiting()) {
       reasons.add(new Reason(Kind.CONFLICT, "CORRECTION_WAITING",

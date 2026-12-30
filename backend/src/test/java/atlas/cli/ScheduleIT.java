@@ -266,6 +266,49 @@ class ScheduleIT extends DatabaseTestBase {
     assertEquals(1, count("run"));
   }
 
+  /** Only the first of them can be calculated, so the others would be noise. */
+  @Test
+  void theFirstSessionAfterACorrectionIsReported() throws Exception {
+    deliver(dir, "friday", DUE);
+    deliver(nextDay, "monday", DUE);
+    deliver(tuesday(), "tuesday", DUE);
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(List.of(), open());
+
+    replace("prices-closing.csv", "243.36", "243.40");
+    deliver(dir, "friday-again", DUE);
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(List.of("OPENING_SUPERSEDED 2025-01-06"), open());
+
+    replaceInNextDay("prices-opening.csv", "243.36", "243.40");
+    deliver(nextDay, "monday-again", DUE);
+    at(DUE.plusSeconds(180)).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE.plusSeconds(180)).check();
+    assertEquals(List.of("OPENING_SUPERSEDED 2025-01-07"), open());
+  }
+
+  /** Only Friday used the close that was corrected. Monday has to wait for it. */
+  @Test
+  void aSessionThatWaitsForReplacedRulesIsNotReportedAsWell() throws Exception {
+    deliver(dir, "friday", DUE);
+    deliver(nextDay, "monday", DUE);
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(0, atlas("work").exit());
+    Path corrected = made.resolve("early-close.json");
+    String text = Files.readString(EXAMPLES.resolve("batches/calendar.json")).replaceAll("\\s", "");
+    String early = text.replace("{\"date\":\"2025-01-02\",\"close\":\"16:00\"}", "{\"date\":\"2025-01-02\",\"close\":\"13:00\"}");
+    assertFalse(early.equals(text));
+    Files.writeString(corrected, early.replace("example-1", "example-2"));
+    registerCalendar(corrected);
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(List.of("RULES_REPLACED 2025-01-03"), open());
+  }
+
   private void registerCalendar(Path file) throws IOException {
     assertEquals(0, atlas("register-calendar", ORGANISATION, BOOK, file.toString()).exit());
   }

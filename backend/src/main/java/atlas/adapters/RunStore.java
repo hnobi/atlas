@@ -36,7 +36,7 @@ public final class RunStore {
 
   public record HistoryEntry(UUID runId, LocalDate openingSession, LocalDate closingSession, int revision,
       OffsetDateTime recordedAt, UUID supersedes, UUID supersededBy, UUID previousRunId, boolean openingSuperseded,
-      boolean rulesReplaced, boolean sessionRemoved, String jobState, String dataState, String riskState, String manifestSha256, OffsetDateTime knowledgeCutoff,
+      boolean openingRejected, boolean openingUnreviewed, boolean rulesReplaced, boolean sessionRemoved, String jobState, String dataState, String riskState, String manifestSha256, OffsetDateTime knowledgeCutoff,
       String buildVersion, String submittedBy, UUID manifestId, String reviewState, int attention) {}
 
   /** The last run already seen. */
@@ -218,7 +218,8 @@ public final class RunStore {
   /**
    * The runs of one book. The first two parameters are its ID and the result of changed(). An opening is
    * superseded if the run it came from was corrected or its rules replaced, or did not exist yet and now does, or
-   * if sessions before it are missing. The same then holds for every session that follows from it.
+   * if sessions before it are missing. The same then holds for every session that follows from it. One is rejected
+   * from the rejection until its approval, and holds what follows from it too, unless a correction replaced it.
    */
   static final String RUNS = """
       with recursive target as (select ?::uuid as book_id, ?::jsonb as changed),
@@ -231,12 +232,26 @@ public final class RunStore {
             where e.book_id = r.book_id and e.closing_session < r.opening_session)
           or target.changed ->> r.previous_run_id::text is not null
         union
-        select n.id from reopened o join run n on n.previous_run_id = o.id)
+        select n.id from reopened o join run n on n.previous_run_id = o.id),
+      refused as (
+        select r.id from run r join target on target.book_id = r.book_id
+        join review_event e on e.run_id = r.id and e.action = 'REJECT'
+        where not exists (select 1 from review_event a where a.run_id = r.id and a.action = 'APPROVE'
+            and a.position > e.position)
+          and not exists (select 1 from run q where q.supersedes_id = r.id)),
+      doubted as (
+        select n.id from refused f join run n on n.previous_run_id = f.id
+        union
+        select n.id from doubted o join run n on n.previous_run_id = o.id)
       select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state, m.id as manifest_id,
         case when pub.id is not null then 'PUBLISHED' when decision.action = 'SUBMIT' then 'SUBMITTED'
           when decision.action = 'REJECT' then 'REJECTED' when decision.action = 'APPROVE' then 'APPROVED'
           else 'DRAFT' end as review_state,
         r.id in (select id from reopened) as opening_superseded,
+        r.id in (select id from refused) as rejected,
+        r.id in (select id from doubted) as opening_rejected,
+        r.previous_run_id is not null and coalesce((select e.action from review_event e
+          where e.run_id = r.previous_run_id order by e.position desc limit 1), '') <> 'APPROVE' as opening_unreviewed,
         coalesce(target.changed ->> r.id::text = 'RULES_REPLACED', false) as rules_replaced,
         coalesce(target.changed ->> r.id::text = 'SESSION_REMOVED', false) as session_removed
       from target join run r on r.book_id = target.book_id
@@ -252,18 +267,21 @@ public final class RunStore {
 
   /**
    * Lower is more urgent. Below WAITING, someone has to act before the session can be reviewed. A superseded
-   * run, or one of a date that is no longer a session, needs nobody, whatever its state.
+   * run, or one of a date that is no longer a session, needs nobody, whatever its state. After a rejection, someone
+   * has to act on the rejected session, not on those that wait for it.
    */
   static final int WAITING = 4;
   static final String ATTENTION = """
       case when superseded_by is not null or session_removed then 7 when job_state = 'FAILED' then 0 when data_state = 'BLOCKED' then 1 when data_state = 'INVALID' then 2
-        when opening_superseded or rules_replaced then 3 when job_state in ('QUEUED', 'RUNNING') then 4 when risk_state = 'BREACH' then 5
+        when opening_superseded or rules_replaced or review_state = 'REJECTED' then 3
+        when job_state in ('QUEUED', 'RUNNING') or opening_rejected then 4 when risk_state = 'BREACH' then 5
         else 6 end""";
 
   private static final Sql.RowMapper<HistoryEntry> RUN = r -> new HistoryEntry(uuid(r, "id"),
       r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
       r.getInt("revision"), r.getObject("recorded_at", OffsetDateTime.class), uuid(r, "supersedes_id"),
       uuid(r, "superseded_by"), uuid(r, "previous_run_id"), r.getBoolean("opening_superseded"),
+      r.getBoolean("opening_rejected"), r.getBoolean("opening_unreviewed"),
       r.getBoolean("rules_replaced"), r.getBoolean("session_removed"),
       r.getString("job_state"), r.getString("data_state"), r.getString("risk_state"),
       r.getString("manifest_sha256"), r.getObject("knowledge_cutoff", OffsetDateTime.class),

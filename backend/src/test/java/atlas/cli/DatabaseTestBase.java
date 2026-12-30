@@ -148,6 +148,12 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
     return changed(nextDay, "third", "2025-01-07", "2025-01-08", "2025-01-06", "2025-01-07", "2025-01-03", "2025-01-06");
   }
 
+  /** Like thirdDay, but it follows from the set of 6 January, so it reconciles. */
+  Path tuesday() throws IOException {
+    return changed(thirdDay(), "tuesday", "243.36", "240.00", "1.0299", "1.0300", "0.82993", "0.83000",
+        "10988.00", "13397.00", "8579.00", "10988.00", ",100\n", ",90\n", ",110\n", ",100\n");
+  }
+
   /** A corrected calendar on which the exchange was closed on 6 January. */
   Path withoutMonday() throws IOException {
     Path corrected = made.resolve("without-monday.json");
@@ -163,5 +169,10 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
     Files.copy(withoutMonday(), set.resolve("calendar.json"), StandardCopyOption.REPLACE_EXISTING);
     pin(set, (ObjectNode) JSON.readTree(set.resolve("manifest.json").toFile()));
     return set;
+  }
+
+  void replaceInNextDay(String file, String from, String to) throws IOException {
+    Files.writeString(nextDay.resolve(file), Files.readString(nextDay.resolve(file)).replace(from, to));
+    pin(nextDay, (ObjectNode) JSON.readTree(nextDay.resolve("manifest.json").toFile()));
   }
 }

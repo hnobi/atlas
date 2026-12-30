@@ -232,6 +232,14 @@ const INCIDENTS: Record<Incident['kind'], (i: Incident) => { title: string; next
     title: `The policy or calendar of the session closing ${i.session} was replaced`,
     next: 'Import its files again with the ones that apply.',
   }),
+  OPENING_SUPERSEDED: (i) => ({
+    title: `The session closing ${i.session} opens from a close that has changed`,
+    next: 'Calculate it again, then each later one. If its opening files are out of date too, import them again.',
+  }),
+  IMPORT_WAITING: (i) => ({
+    title: `Nobody has calculated the import closing ${i.session}`,
+    next: 'Calculate it below. The schedule only calculates what it imported itself.',
+  }),
 }
 
 function Incidents({ incidents }: { incidents: Incident[] }) {
@@ -317,6 +325,7 @@ function RunLine({ run, canRun, busy, onCalculate }: CalculateProps & { run: Run
       <td>
         {run.openingDate}{' '}
         {outdated && <Badge text="Corrected since" tone="bad" />}
+        {run.openingRejected && <Badge text="Rejected" tone="bad" />}
       </td>
       <td className="badges">
         <Badge {...runState(run)} />

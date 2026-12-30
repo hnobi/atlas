@@ -43,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -153,10 +154,17 @@ public final class ScheduleService {
       List<Condition> wrong = new ArrayList<>(inbox.wrong());
       wrong.addAll(refused);
       List<LocalDate> arrived = ScheduleStore.arrived(c, s.book().bookId());
+      Set<LocalDate> forgotten =
+          ScheduleStore.forgotten(c, s.book().bookId(), ACTOR, now.minus(CALCULATION_LIMIT));
       for (LocalDate session : calendar.closes().keySet()) {
         Instant due = calendar.closeOf(session).plus(Duration.ofMinutes(s.deadlineMinutes()));
-        if (!session.isBefore(s.firstSession()) && !now.isBefore(due) && !arrived.contains(session)) {
+        if (session.isBefore(s.firstSession()) || now.isBefore(due)) {
+          continue;
+        }
+        if (!arrived.contains(session)) {
           wrong.add(new Condition(Kind.MISSING_INPUT, session.toString(), session, null));
+        } else if (forgotten.contains(session)) {
+          wrong.add(new Condition(Kind.IMPORT_WAITING, session.toString(), session, null));
         }
       }
       LocalDate last = References.last(calendar);

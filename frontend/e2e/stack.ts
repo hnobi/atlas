@@ -82,6 +82,11 @@ export default async function start() {
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER'], ['mo', 'PORTFOLIO_MANAGER']] as const) {
       atlas('grant', ORGANISATION, 'Rules book', who, role)
     }
+    atlas('register', ORGANISATION, 'Rejected book')
+    register('Rejected book', exampleFor('Rejected book'))
+    for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER']] as const) {
+      atlas('grant', ORGANISATION, 'Rejected book', who, role)
+    }
     process.env.ATLAS_CLI = JSON.stringify({ java: JAVA, jar: JAR, db: env.ATLAS_DB_URL, password })
 
     // Its files are years late, and one set in its inbox is broken.

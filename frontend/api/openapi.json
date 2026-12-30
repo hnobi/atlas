@@ -2255,7 +2255,7 @@
           },
           "kind" : {
             "type" : "string",
-            "enum" : [ "MISSING_INPUT", "REFUSED_INPUT", "INBOX_UNAVAILABLE", "CALENDAR_ENDING", "CALCULATION_LATE", "CALCULATION_FAILED", "RUN_BLOCKED", "RUN_INVALID", "IMPORT_REFUSED", "RULES_REPLACED" ]
+            "enum" : [ "MISSING_INPUT", "REFUSED_INPUT", "INBOX_UNAVAILABLE", "CALENDAR_ENDING", "CALCULATION_LATE", "CALCULATION_FAILED", "RUN_BLOCKED", "RUN_INVALID", "IMPORT_REFUSED", "RULES_REPLACED", "OPENING_SUPERSEDED", "IMPORT_WAITING" ]
           },
           "openedAt" : {
             "type" : "string",
@@ -2731,6 +2731,9 @@
             "type" : "string",
             "format" : "date"
           },
+          "openingRejected" : {
+            "type" : "boolean"
+          },
           "openingSuperseded" : {
             "type" : "boolean"
           },
@@ -2767,7 +2770,7 @@
             "type" : "boolean"
           }
         },
-        "required" : [ "approvedBy", "closingDate", "htmlSha256", "id", "jsonSha256", "openingDate", "openingSuperseded", "publishedAt", "publishedBy", "revision", "risk", "rulesReplaced", "runId", "sessionRemoved", "superseded" ]
+        "required" : [ "approvedBy", "closingDate", "htmlSha256", "id", "jsonSha256", "openingDate", "openingRejected", "openingSuperseded", "publishedAt", "publishedBy", "revision", "risk", "rulesReplaced", "runId", "sessionRemoved", "superseded" ]
       },
       "Quote" : {
         "type" : "object",
@@ -2897,6 +2900,9 @@
           "laterPolicy" : {
             "type" : "string"
           },
+          "openingUnreviewed" : {
+            "type" : "boolean"
+          },
           "publication" : {
             "$ref" : "#/components/schemas/PublicationView"
           },
@@ -2908,7 +2914,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "decisions", "events", "review", "version" ]
+        "required" : [ "decisions", "events", "openingUnreviewed", "review", "version" ]
       },
       "Risk" : {
         "type" : "object",
@@ -3016,6 +3022,9 @@
             "type" : "string",
             "format" : "date"
           },
+          "openingRejected" : {
+            "type" : "boolean"
+          },
           "openingSuperseded" : {
             "type" : "boolean"
           },
@@ -3053,7 +3062,7 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy" ]
+        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy" ]
       },
       "RunView" : {
         "type" : "object",
@@ -3104,6 +3113,9 @@
             "type" : "string",
             "format" : "date"
           },
+          "openingRejected" : {
+            "type" : "boolean"
+          },
           "openingSuperseded" : {
             "type" : "boolean"
           },
@@ -3150,7 +3162,7 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy" ]
+        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy" ]
       },
       "ScenarioBody" : {
         "type" : "object",

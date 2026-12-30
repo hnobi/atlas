@@ -4,13 +4,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import atlas.adapters.Database;
+import atlas.application.ScheduleService;
+import atlas.ingestion.SourceFile;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** The defects found by the reviews since a307b5b. Each let something unverified look clean, or locked people out. */
 class FindingsIT extends ApiTestBase {
@@ -295,11 +306,6 @@ class FindingsIT extends ApiTestBase {
     assertEquals("2025-01-03", status.get("lastReadySession").asText());
   }
 
-  private void replaceInNextDay(String file, String from, String to) throws IOException {
-    Files.writeString(nextDay.resolve(file), Files.readString(nextDay.resolve(file)).replace(from, to));
-    pin(nextDay, (ObjectNode) JSON.readTree(nextDay.resolve("manifest.json").toFile()));
-  }
-
   // The review of 4330cbf..5f29999.
 
   private JsonNode status() throws Exception {
@@ -421,5 +427,120 @@ class FindingsIT extends ApiTestBase {
     assertEquals(200, changes.status());
     assertEquals("2025-01-06", changes.json().get("before").get("openingDate").asText());
     assertEquals("2025-01-03", changes.json().get("after").get("openingDate").asText());
+  }
+
+  // The review of 4330cbf..43b2b62.
+
+  private Session reviewer() throws Exception {
+    grant("rita", "REVIEWER");
+    return new Session("rita");
+  }
+
+  private void submitted(String run, String comment) throws Exception {
+    String path = runPath(run);
+    assertEquals(201, decide(analyst, path, version(analyst, path), "SUBMIT", List.of(), comment).status());
+  }
+
+  private void rejected(Session rita, String run) throws Exception {
+    submitted(run, null);
+    String path = runPath(run);
+    assertEquals(201, decide(rita, path, version(rita, path), "REJECT", List.of(), "The price is wrong").status());
+  }
+
+  @Test
+  void aRejectedSessionHoldsEveryLaterOneUntilItIsApproved() throws Exception {
+    String friday = calculated(dir);
+    List<String> later = List.of(calculated(nextDay), calculated(tuesday()));
+    assertEquals("2025-01-07", status().get("lastReadySession").asText());
+    Session rita = reviewer();
+    rejected(rita, friday);
+    for (String run : later) {
+      assertEquals(List.of("OPENING_REJECTED"), reasons(analyst, runPath(run), "SUBMIT"));
+      assertTrue(historyOf(run).path("opening_rejected").asBoolean());
+      assertTrue(analyst.get(runPath(run)).json().path("openingRejected").asBoolean());
+    }
+    assertFalse(historyOf(friday).path("opening_rejected").asBoolean());
+    assertFalse(status().hasNonNull("lastReadySession"));
+    assertEquals(1, status().get("attention").asInt(), "only the rejected one needs someone");
+
+    submitted(friday, "Checked with the source");
+    assertEquals(List.of("OPENING_REJECTED"), reasons(analyst, runPath(later.getFirst()), "SUBMIT"));
+    String path = runPath(friday);
+    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of("x1"), "Agreed").status());
+    for (String run : later) {
+      assertEquals(List.of(), reasons(analyst, runPath(run), "SUBMIT"));
+    }
+    assertEquals("2025-01-07", status().get("lastReadySession").asText());
+  }
+
+  @Test
+  void anApprovedRunIsNotPublishedOnceItsOpeningIsRejected() throws Exception {
+    String friday = calculated(dir);
+    String monday = runPath(calculated(nextDay));
+    Session rita = reviewer();
+    submitted(monday.substring(monday.lastIndexOf('/') + 1), null);
+    assertTrue(rita.get(monday + "/reviews").json().path("openingUnreviewed").asBoolean());
+    List<String> breaches = new ArrayList<>();
+    analyst.get(monday).json().get("exceptions").forEach(e -> breaches.add(e.get("id").asText()));
+    assertEquals(201, decide(rita, monday, version(rita, monday), "APPROVE", breaches, "Fine").status());
+    String seen = version(rita, monday);
+    rejected(rita, friday);
+    refused(412, "REVIEW_CHANGED", rita.send(monday + "/publications", key(), seen, Map.of()));
+    refused(409, "OPENING_REJECTED",
+        rita.send(monday + "/publications", key(), version(rita, monday), Map.of()));
+    assertEquals(0, count("publication"));
+  }
+
+  @Test
+  void aPublishedReportSaysWhenItsOpeningWasRejected() throws Exception {
+    String friday = calculated(dir);
+    publish(calculated(nextDay));
+    assertFalse(publishedList().get(0).path("openingRejected").asBoolean());
+    rejected(reviewer(), friday);
+    assertTrue(publishedList().get(0).path("openingRejected").asBoolean());
+
+    replace("prices-closing.csv", "243.36", "243.40");
+    calculated(dir);
+    assertFalse(publishedList().get(0).path("openingRejected").asBoolean(), "it was corrected instead");
+    assertTrue(publishedList().get(0).path("openingSuperseded").asBoolean());
+  }
+
+  @Test
+  void aPolicyRecordedInTheFutureIsNotRegistered() throws Exception {
+    long before = count("book_reference");
+    editPolicy(p -> p.put("version", "2").put("max_weight", "0.50").put("recorded_at", "2205-01-04T07:00:00Z"));
+    assertEquals(2, register("policy", dir.resolve("policy.json")));
+    assertEquals(before, count("book_reference"));
+  }
+
+  /** An import by hand is calculated by hand, so someone has to notice if nobody does it. */
+  @Test
+  void anImportThatNobodyCalculatesIsReported(@TempDir Path inbox) throws Exception {
+    Instant now = Instant.now();
+    at(now).set(ORGANISATION, BOOK, SourceFile.read(EXAMPLES.resolve("batches/calendar.json")),
+        LocalDate.parse("2025-01-03"), Duration.ofHours(6), inbox);
+    ObjectNode wanted = imported(dir);
+    for (boolean correction : new boolean[] {false, true}) {
+      at(Instant.now().plusSeconds(14 * 60)).check();
+      assertEquals(0, count(WAITING), "someone may be about to do it");
+      at(Instant.now().plusSeconds(16 * 60)).check();
+      assertEquals(1, count(WAITING), "correction: " + correction);
+      assertTrue(analyst.get("/v1/books/" + bookId + "/waiting").json().get("incidents").toString()
+          .contains("IMPORT_WAITING"));
+      finished(accepted(analyst.submit(key(), wanted.put("bookRevision", bookRevision()))));
+      at(Instant.now().plusSeconds(16 * 60)).check();
+      assertEquals(0, count(WAITING));
+      if (!correction) {
+        replace("prices-closing.csv", "243.36", "243.40");
+        wanted = imported(dir);
+      }
+    }
+  }
+
+  private static final String WAITING =
+      "incident where kind = 'IMPORT_WAITING' and session = '2025-01-03' and resolved_at is null";
+
+  private ScheduleService at(Instant now) {
+    return new ScheduleService(Database.from(environment), Clock.fixed(now, ZoneOffset.UTC));
   }
 }

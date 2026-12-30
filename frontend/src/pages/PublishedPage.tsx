@@ -87,13 +87,15 @@ function Status({ publication: p }: { publication: Publication }) {
       </>
     )
   }
-  if (!p.superseded && (p.openingSuperseded || p.rulesReplaced)) {
+  if (!p.superseded && (p.openingSuperseded || p.openingRejected || p.rulesReplaced)) {
     return (
       <>
         <Badge text="Out of date" tone="bad" />{' '}
         {p.openingSuperseded
           ? 'An earlier session was corrected or is being replaced, and this one opens from it'
-          : 'Its policy or calendar was replaced after this was published'}
+          : p.openingRejected
+            ? 'An earlier session was rejected, and this one opens from it'
+            : 'Its policy or calendar was replaced after this was published'}
       </>
     )
   }

@@ -65,11 +65,12 @@ public final class ReferenceStore {
 
   private record Used(UUID run, Rules.Use use) {}
 
+  /** Offset 0 makes PostgreSQL decode each document once instead of once for every field. */
   private static List<Used> used(Connection c, UUID bookId) throws SQLException {
     return many(c, """
         select id, opening_session, closing_session, body ->> 'policy_sha256' as policy,
           body ->> 'calendar_sha256' as calendar, body ->> 'knowledge_cutoff' as cutoff
-        from run cross join lateral (select canonical_input::jsonb as body) j
+        from run cross join lateral (select canonical_input::jsonb as body offset 0) j
         where book_id = ? and not exists (select 1 from run later where later.supersedes_id = run.id)""",
         r -> new Used(uuid(r, "id"), new Rules.Use(r.getString("policy"), r.getString("calendar"),
             r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),

@@ -129,6 +129,12 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
           missing. Calculate the earlier ones first, then this one again from the review queue.
         </p>
       )}
+      {run.openingRejected && (
+        <p className="notice bad">
+          <strong>Opens from a rejected session.</strong> A reviewer rejected an earlier session. It has to be approved
+          or corrected before this one can be submitted, approved or published.
+        </p>
+      )}
       {run.data === 'BLOCKED' && (
         <p className="notice bad">
           <strong>Provisional figures.</strong> A discrepancy is unresolved, so these figures cannot be reviewed or

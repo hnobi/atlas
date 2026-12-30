@@ -45,8 +45,11 @@ public record TradingCalendar(
 
   /** True if this calendar covers the date and has no session on it. */
   public boolean isNoSession(LocalDate date) {
+    if (closes.containsKey(date)) {
+      return false;
+    }
     NavigableMap<LocalDate, LocalTime> sorted = new TreeMap<>(closes);
-    return !closes.containsKey(date) && date.isAfter(sorted.firstKey()) && date.isBefore(sorted.lastKey());
+    return date.isAfter(sorted.firstKey()) && date.isBefore(sorted.lastKey());
   }
 
   /** True if both dates are sessions and no session lies between them. */

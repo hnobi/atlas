@@ -148,7 +148,8 @@ public final class BookStore {
     incidents.stream().filter(i -> i.kind() == Kind.MISSING_INPUT).forEach(i -> missing.add(i.session()));
     int alerts = (int) incidents.stream().filter(i -> i.kind().alone()).count();
     return one(c, "select max(closing_session) filter (where data_state = 'READY_FOR_REVIEW' and not session_removed "
-        + "and not rules_replaced and not opening_superseded and (?::date is null or closing_session < ?)) as ready, "
+        + "and not rules_replaced and not opening_superseded "
+        + "and not rejected and not opening_rejected and (?::date is null or closing_session < ?)) as ready, "
         + "max(closing_session) filter (where not session_removed) as latest, count(*) filter (where " + RunStore.ATTENTION + " < " + RunStore.WAITING
         + ") as attention from (" + RunStore.RUNS + "where later.id is null) t",
         r -> new BookStatus(r.getObject("ready", LocalDate.class), r.getObject("latest", LocalDate.class),
