@@ -67,6 +67,16 @@ public final class BookStore {
           order by r.revision desc limit 1) latest on true) i
       """;
 
+  // A run from the command line is not linked to an import of the same files, which may have arrived long before.
+  private static final String NEWER = "select * from (" + IMPORTS + """
+      where book_id = ? and run_id is null) w
+      where not exists (select 1 from run r left join manifest m on m.book_id = r.book_id
+          and (r.manifest_id = m.id or r.manifest_id is null and not m.repeated and r.manifest_sha256 = m.sha256)
+        where r.book_id = w.book_id and r.closing_session = w.closing_session
+          and not exists (select 1 from run later where later.supersedes_id = r.id)
+          and (r.knowledge_cutoff > w.knowledge_cutoff or r.knowledge_cutoff = w.knowledge_cutoff
+            and coalesce(m.received_at, r.recorded_at) >= w.received_at))""";
+
   private static final Sql.RowMapper<ImportEntry> IMPORT = r -> new ImportEntry(uuid(r, "id"),
       r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
       r.getObject("knowledge_cutoff", OffsetDateTime.class), r.getString("imported_by"),
@@ -87,18 +97,17 @@ public final class BookStore {
 
   /**
    * True if newer files for this session, or for one before it in the book, are waiting to be calculated. Files
-   * that arrived before those of the current run, or have an earlier cutoff, are not newer.
+   * with a later cutoff than the current run are newer, and with the same cutoff those that arrived later.
    */
   public static boolean correctionWaiting(Connection c, UUID bookId, LocalDate session) throws SQLException {
-    return one(c, "select 1 from (" + IMPORTS + """
-        where book_id = ? and run_id is null) w where closing_session <= ?
-          and closing_session >= (select min(opening_session) from run where book_id = w.book_id)
-          and not exists (select 1 from run r left join manifest m on m.id = r.manifest_id
-            where r.book_id = w.book_id and r.closing_session = w.closing_session
-              and not exists (select 1 from run later where later.supersedes_id = r.id)
-              and (r.knowledge_cutoff > w.knowledge_cutoff
-                or coalesce(m.received_at, r.recorded_at) >= w.received_at)) limit 1""",
+    return one(c, "select 1 from (" + NEWER + ") w where closing_session <= ? "
+        + "and closing_session >= (select min(opening_session) from run where book_id = w.book_id) limit 1",
         r -> true, bookId, session).isPresent();
+  }
+
+  /** The waiting imports that nothing newer has replaced. */
+  public static Set<UUID> newer(Connection c, UUID bookId) throws SQLException {
+    return Set.copyOf(many(c, NEWER, r -> uuid(r, "id"), bookId));
   }
 
   /**
@@ -119,11 +128,11 @@ public final class BookStore {
     Set<LocalDate> missing = new HashSet<>(missingSessions(c, bookId));
     incidents.stream().filter(i -> i.kind() == Kind.MISSING_INPUT).forEach(i -> missing.add(i.session()));
     int alerts = (int) incidents.stream().filter(i -> i.kind().alone()).count();
-    return one(c, "select max(closing_session) filter (where data_state = 'READY_FOR_REVIEW') as ready, "
-        + "max(closing_session) as latest, count(*) filter (where " + RunStore.ATTENTION + " < " + RunStore.WAITING
+    return one(c, "select max(closing_session) filter (where data_state = 'READY_FOR_REVIEW' and not session_removed) as ready, "
+        + "max(closing_session) filter (where not session_removed) as latest, count(*) filter (where " + RunStore.ATTENTION + " < " + RunStore.WAITING
         + ") as attention from (" + RunStore.RUNS + "where later.id is null) t",
         r -> new BookStatus(r.getObject("ready", LocalDate.class), r.getObject("latest", LocalDate.class),
-            r.getInt("attention"), waiting, missing.size(), alerts), bookId, RunStore.replaced(c, bookId)).orElseThrow();
+            r.getInt("attention"), waiting, missing.size(), alerts), bookId, RunStore.changed(c, bookId)).orElseThrow();
   }
 
   /** Returns false if there is no such book. */

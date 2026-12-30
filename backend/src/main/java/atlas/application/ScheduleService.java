@@ -144,10 +144,11 @@ public final class ScheduleService {
         return BookStore.storeManifest(c, s.book(), a.manifest(), a.files(), ACTOR, null);
       });
     }
-    calculate(s);
+    List<Condition> refused = calculate(s);
     database.inTransaction(c -> {
       BookStore.lock(c, s.book().bookId());
       List<Condition> wrong = new ArrayList<>(inbox.wrong());
+      wrong.addAll(refused);
       List<LocalDate> arrived = ScheduleStore.arrived(c, s.book().bookId());
       for (LocalDate session : calendar.closes().keySet()) {
         Instant due = calendar.closeOf(session).plus(Duration.ofMinutes(s.deadlineMinutes()));
@@ -234,9 +235,11 @@ public final class ScheduleService {
 
   /**
    * Queues what the schedule imported. A set waits while the session it opens from is missing. One that knows less
-   * than the current run is left for a person, who may still calculate it.
+   * than the current run is left for a person, who may still calculate it. Returns those that were refused, for
+   * example because the policy was replaced after they arrived, unless something newer has taken their place.
    */
-  private void calculate(Schedule s) {
+  private List<Condition> calculate(Schedule s) {
+    List<Condition> refused = new ArrayList<>();
     for (ImportEntry i : database.inTransaction(c -> BookStore.waiting(c, s.book().bookId()))) {
       if (!i.importedBy().equals(ACTOR)) {
         continue; // Someone imported it by hand, and an analyst decides when to calculate it.
@@ -257,8 +260,12 @@ public final class ScheduleService {
         });
       } catch (RefusedException e) {
         // It stays among the waiting imports, where calculating it by hand gives the reason.
+        if (database.inTransaction(c -> BookStore.newer(c, s.book().bookId())).contains(i.manifestId())) {
+          refused.add(new Condition(Kind.IMPORT_REFUSED, i.manifestId().toString(), i.closingSession(), null));
+        }
       }
     }
+    return refused;
   }
 
   public Health health() {

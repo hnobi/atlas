@@ -30,7 +30,7 @@ const book = (id: string, roles = ['ANALYST']) => ({
 })
 const run = (submittedBy: string) => ({
   id: submittedBy, openingDate: '2025-01-02', closingDate: '2025-01-03', knowledgeCutoff: '2025-01-04T08:00:00Z',
-  revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false, rulesReplaced: false,
+  revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false, rulesReplaced: false, sessionRemoved: false,
   recordedAt: '2025-01-04T09:00:00Z', submittedBy,
 })
 const waitingImport = {
@@ -499,4 +499,31 @@ test('a late session is shown once, as an incident, and other alerts say what to
   expect(screen.queryByText(/no session is missing/)).toBeNull()
   expect(screen.getByText(/inbox folder “monday” was refused/)).toBeTruthy()
   expect(screen.getByRole('link', { name: /2025-01-02 is blocked/ }).getAttribute('href')).toBe('/books/a/runs/r9')
+})
+
+test('a reviewer is told of a policy that the cutoff leaves out', async () => {
+  serve({
+    ...books, [at('r1')]: breaching('SUBMITTED'), [at('r1/bridge')]: bridge,
+    [at('r1/reviews')]: underReview('v1', { laterPolicy: 'mandate version 2, recorded 2025-01-04T08:30:00Z' }),
+  })
+  open('/books/a/runs/r1/review')
+  expect((await screen.findByText('A later policy exists.')).parentElement!.textContent).toContain('mandate version 2')
+})
+
+test('a run of a date that is no longer a session has no action, and refused imports are explained', async () => {
+  serve({
+    ...books,
+    'GET /v1/books/a/runs': { items: [{ ...run('ana'), manifestId: 'm1', openingSuperseded: true, sessionRemoved: true }] },
+    'GET /v1/books/a/waiting': {
+      missingSessions: [], imports: [],
+      incidents: ['IMPORT_REFUSED', 'RULES_REPLACED'].map((kind) => ({
+        id: kind, kind, subject: kind, session: '2025-01-06', openedAt: '2025-01-07T03:00:00Z',
+      })),
+    },
+  })
+  open('/books/a/runs')
+  await screen.findByText('No longer a session')
+  expect(screen.queryByRole('button', { name: /^Recalculate/ })).toBeNull()
+  expect(screen.getByText(/scheduled import closing 2025-01-06 cannot be calculated/)).toBeTruthy()
+  expect(screen.getByText(/session closing 2025-01-06 was replaced/)).toBeTruthy()
 })

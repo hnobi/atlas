@@ -36,7 +36,7 @@ public final class RunStore {
 
   public record HistoryEntry(UUID runId, LocalDate openingSession, LocalDate closingSession, int revision,
       OffsetDateTime recordedAt, UUID supersedes, UUID supersededBy, UUID previousRunId, boolean openingSuperseded,
-      boolean rulesReplaced, String jobState, String dataState, String riskState, String manifestSha256, OffsetDateTime knowledgeCutoff,
+      boolean rulesReplaced, boolean sessionRemoved, String jobState, String dataState, String riskState, String manifestSha256, OffsetDateTime knowledgeCutoff,
       String buildVersion, String submittedBy, UUID manifestId, String reviewState, int attention) {}
 
   /** The last run already seen. */
@@ -209,18 +209,19 @@ public final class RunStore {
             new FxFix(r.getBigDecimal("closing_usd_per_eur"), r.getBigDecimal("closing_gbp_per_eur"))), runId);
   }
 
-  /** The current runs whose policy or calendar no longer applies, as the parameter that RUNS needs. */
-  static String replaced(Connection c, UUID bookId) throws SQLException {
-    return ReferenceStore.replaced(c, bookId).stream().map(UUID::toString).collect(Collectors.joining(","));
+  /** The current runs whose policy or calendar no longer applies, as the JSON object that RUNS needs. */
+  static String changed(Connection c, UUID bookId) throws SQLException {
+    return ReferenceStore.changed(c, bookId).entrySet().stream()
+        .map(e -> "\"" + e.getKey() + "\":\"" + e.getValue() + "\"").collect(Collectors.joining(",", "{", "}"));
   }
 
   /**
-   * The runs of one book. The first two parameters are its ID and the result of replaced(). An opening is
+   * The runs of one book. The first two parameters are its ID and the result of changed(). An opening is
    * superseded if the run it came from was corrected or its rules replaced, or did not exist yet and now does, or
    * if sessions before it are missing. The same then holds for every session that follows from it.
    */
   static final String RUNS = """
-      with recursive target as (select ?::uuid as book_id, string_to_array(?, ',')::uuid[] as replaced),
+      with recursive target as (select ?::uuid as book_id, ?::jsonb as changed),
       reopened as (
         select r.id from run r join target on target.book_id = r.book_id
         where exists (select 1 from run p where p.book_id = r.book_id and p.closing_session = r.opening_session
@@ -228,14 +229,16 @@ public final class RunStore {
             and not exists (select 1 from run q where q.supersedes_id = p.id))
           or r.previous_run_id is null and exists (select 1 from run e
             where e.book_id = r.book_id and e.closing_session < r.opening_session)
-          or r.previous_run_id = any(target.replaced)
+          or target.changed ->> r.previous_run_id::text is not null
         union
         select n.id from reopened o join run n on n.previous_run_id = o.id)
       select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state, m.id as manifest_id,
         case when pub.id is not null then 'PUBLISHED' when decision.action = 'SUBMIT' then 'SUBMITTED'
           when decision.action = 'REJECT' then 'REJECTED' when decision.action = 'APPROVE' then 'APPROVED'
           else 'DRAFT' end as review_state,
-        r.id in (select id from reopened) as opening_superseded, r.id = any(target.replaced) as rules_replaced
+        r.id in (select id from reopened) as opening_superseded,
+        coalesce(target.changed ->> r.id::text = 'RULES_REPLACED', false) as rules_replaced,
+        coalesce(target.changed ->> r.id::text = 'SESSION_REMOVED', false) as session_removed
       from target join run r on r.book_id = target.book_id
       join job j on j.run_id = r.id
       left join run later on later.supersedes_id = r.id
@@ -249,11 +252,11 @@ public final class RunStore {
 
   /**
    * Lower is more urgent. Below WAITING, someone has to act before the session can be reviewed. A superseded
-   * run needs nobody, whatever its state.
+   * run, or one of a date that is no longer a session, needs nobody, whatever its state.
    */
   static final int WAITING = 4;
   static final String ATTENTION = """
-      case when superseded_by is not null then 7 when job_state = 'FAILED' then 0 when data_state = 'BLOCKED' then 1 when data_state = 'INVALID' then 2
+      case when superseded_by is not null or session_removed then 7 when job_state = 'FAILED' then 0 when data_state = 'BLOCKED' then 1 when data_state = 'INVALID' then 2
         when opening_superseded or rules_replaced then 3 when job_state in ('QUEUED', 'RUNNING') then 4 when risk_state = 'BREACH' then 5
         else 6 end""";
 
@@ -261,7 +264,7 @@ public final class RunStore {
       r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
       r.getInt("revision"), r.getObject("recorded_at", OffsetDateTime.class), uuid(r, "supersedes_id"),
       uuid(r, "superseded_by"), uuid(r, "previous_run_id"), r.getBoolean("opening_superseded"),
-      r.getBoolean("rules_replaced"),
+      r.getBoolean("rules_replaced"), r.getBoolean("session_removed"),
       r.getString("job_state"), r.getString("data_state"), r.getString("risk_state"),
       r.getString("manifest_sha256"), r.getObject("knowledge_cutoff", OffsetDateTime.class),
       r.getString("build_version"), r.getString("submitted_by"), uuid(r, "manifest_id"), r.getString("review_state"),
@@ -273,7 +276,7 @@ public final class RunStore {
         r -> uuid(r, "id"), organisation, book);
     return id.isEmpty() ? List.of()
         : many(c, ranked("") + " order by closing_session, revision", RUN, id.get(),
-            replaced(c, id.get()));
+            changed(c, id.get()));
   }
 
   private static String ranked(String where) {
@@ -292,21 +295,21 @@ public final class RunStore {
           and (?::date is null or place > ?
             or place = ? and (closing_session < ? or closing_session = ? and id > ?::uuid))
         order by place, closing_session desc, id limit ?""", RUN,
-        bookId, replaced(c, bookId), f.urgent(),
+        bookId, changed(c, bookId), f.urgent(),
         f.job(), f.job(), f.data(), f.data(), f.risk(), f.risk(), f.review(), f.review(), f.submittedBy(),
         f.submittedBy(), f.from(), f.from(), f.to(), f.to(), f.current(), after.session(), after.attention(),
         after.attention(), after.session(), after.session(), after.runId(), f.limit());
   }
 
   public static Optional<HistoryEntry> run(Connection c, UUID bookId, UUID runId) throws SQLException {
-    return one(c, ranked("where r.id = ?"), RUN, bookId, replaced(c, bookId), runId);
+    return one(c, ranked("where r.id = ?"), RUN, bookId, changed(c, bookId), runId);
   }
 
   /** Every version of one pair of sessions, oldest first. */
   public static List<HistoryEntry> revisions(Connection c, UUID bookId, LocalDate opening, LocalDate closing)
       throws SQLException {
     return many(c, ranked("where r.opening_session = ? and r.closing_session = ?") + " order by revision",
-        RUN, bookId, replaced(c, bookId), opening, closing);
+        RUN, bookId, changed(c, bookId), opening, closing);
   }
 
   public static List<NamedDigest> inputDigests(Connection c, UUID runId) throws SQLException {

@@ -2252,7 +2252,7 @@
           },
           "kind" : {
             "type" : "string",
-            "enum" : [ "MISSING_INPUT", "REFUSED_INPUT", "INBOX_UNAVAILABLE", "CALENDAR_ENDING", "CALCULATION_LATE", "CALCULATION_FAILED", "RUN_BLOCKED", "RUN_INVALID" ]
+            "enum" : [ "MISSING_INPUT", "REFUSED_INPUT", "INBOX_UNAVAILABLE", "CALENDAR_ENDING", "CALCULATION_LATE", "CALCULATION_FAILED", "RUN_BLOCKED", "RUN_INVALID", "IMPORT_REFUSED", "RULES_REPLACED" ]
           },
           "openedAt" : {
             "type" : "string",
@@ -2882,6 +2882,9 @@
               "$ref" : "#/components/schemas/ReviewEventView"
             }
           },
+          "laterPolicy" : {
+            "type" : "string"
+          },
           "publication" : {
             "$ref" : "#/components/schemas/PublicationView"
           },
@@ -3023,6 +3026,9 @@
           "rulesReplaced" : {
             "type" : "boolean"
           },
+          "sessionRemoved" : {
+            "type" : "boolean"
+          },
           "submittedBy" : {
             "type" : "string"
           },
@@ -3035,7 +3041,7 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "submittedBy" ]
+        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy" ]
       },
       "RunView" : {
         "type" : "object",
@@ -3117,6 +3123,9 @@
           "rulesReplaced" : {
             "type" : "boolean"
           },
+          "sessionRemoved" : {
+            "type" : "boolean"
+          },
           "submittedBy" : {
             "type" : "string"
           },
@@ -3129,7 +3138,7 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "submittedBy" ]
+        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy" ]
       },
       "ScenarioBody" : {
         "type" : "object",

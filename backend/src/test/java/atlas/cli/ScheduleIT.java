@@ -11,12 +11,14 @@ import atlas.application.ScheduleService;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.SourceFile;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -154,6 +156,53 @@ class ScheduleIT extends DatabaseTestBase {
     assertEquals(2, count("manifest"), "it is kept, and a person may still calculate it");
     assertEquals(1, count("run"));
     assertEquals(List.of(), open());
+  }
+
+  @Test
+  void aSetThatCanNoLongerBeCalculatedIsReportedUntilItIsReplaced() throws Exception {
+    deliver(nextDay, "monday", DUE);
+    at(DUE.plusSeconds(60)).check();
+    editPolicy(p -> p.put("version", "2").put("recorded_at", "2025-01-04T07:00:00Z"));
+    register();
+    deliver(dir, "friday", DUE);
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(1, count("run"));
+    assertEquals(1, open().size());
+    assertTrue(open().getFirst().startsWith("IMPORT_REFUSED "), open().toString());
+    assertEquals(1, atlas("status").exit());
+
+    Files.copy(dir.resolve("policy.json"), nextDay.resolve("policy.json"), StandardCopyOption.REPLACE_EXISTING);
+    ObjectNode manifest = (ObjectNode) JSON.readTree(nextDay.resolve("manifest.json").toFile());
+    ((ObjectNode) manifest.get("policy")).put("sha256", sha256(Files.readAllBytes(dir.resolve("policy.json"))));
+    JSON.writeValue(nextDay.resolve("manifest.json").toFile(), manifest);
+    deliver(nextDay, "monday-again", DUE);
+    at(DUE.plusSeconds(180)).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE.plusSeconds(180)).check();
+    assertEquals(2, count("run"));
+    assertEquals(List.of(), open());
+  }
+
+  @Test
+  void aRunWhoseRulesWereReplacedIsReported() throws Exception {
+    deliver(dir, "first", DUE);
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(0, atlas("work").exit());
+    editPolicy(p -> p.put("version", "2").put("recorded_at", "2025-01-04T07:00:00Z"));
+    register();
+    at(DUE.plusSeconds(90)).check();
+    assertEquals(List.of("RULES_REPLACED 2025-01-03"), open());
+    deliver(dir, "second", DUE);
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(List.of(), open());
+  }
+
+  private void register() throws IOException {
+    assertEquals(0, atlas("register-policy", ORGANISATION, BOOK, dir.resolve("policy.json").toString()).exit());
   }
 
   @Test

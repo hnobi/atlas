@@ -5,10 +5,12 @@ import static atlas.domain.InvalidInputException.require;
 import atlas.adapters.ReferenceStore;
 import atlas.adapters.ReferenceStore.Kind;
 import atlas.adapters.ReferenceStore.Reference;
+import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.BookKey;
 import atlas.domain.TradingCalendar;
 import atlas.ingestion.CalendarReader;
 import atlas.ingestion.Mandate;
+import atlas.ingestion.Rules;
 import atlas.ingestion.Rules.Refusal;
 import atlas.ingestion.Rules.Use;
 import atlas.ingestion.RunManifest;
@@ -17,6 +19,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.Optional;
 
@@ -83,10 +86,26 @@ final class References {
     if (set.knowledgeCutoff().isAfter(Instant.now())) {
       throw BookService.rejected("CUTOFF_IN_FUTURE", "The knowledge cutoff is in the future");
     }
-    Optional<Refusal> refusal = ReferenceStore.rules(c, book.bookId()).refusal(new Use(set.policySha256(),
-        set.calendarSha256(), set.openingSession(), set.closingSession(), set.knowledgeCutoff()));
+    Rules rules = ReferenceStore.rules(c, book.bookId());
+    Optional<Refusal> refusal = rules.refusal(use(set, set.knowledgeCutoff()));
     if (refusal.isPresent()) {
       throw BookService.rejected(refusal.get().code(), refusal.get().message());
     }
+    requireLatestPolicy(c, book, set, rules);
+  }
+
+  /** The importer chooses the cutoff, so an earlier one must not bring back a policy that has been replaced. */
+  private static void requireLatestPolicy(Connection c, BookKey book, RunManifest set, Rules rules)
+      throws SQLException {
+    Optional<Instant> current =
+        RunStore.currentCutoff(c, book, set.closingSession()).map(OffsetDateTime::toInstant);
+    if (current.filter(set.knowledgeCutoff()::isBefore).flatMap(t -> rules.refusal(use(set, t))).isPresent()) {
+      throw BookService.rejected("CUTOFF_TOO_EARLY", "This session was already calculated under a policy recorded "
+          + "after this knowledge cutoff. Use that policy and a later cutoff");
+    }
+  }
+
+  private static Use use(RunManifest set, Instant cutoff) {
+    return new Use(set.policySha256(), set.calendarSha256(), set.openingSession(), set.closingSession(), cutoff);
   }
 }

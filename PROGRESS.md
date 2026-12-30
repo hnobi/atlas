@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed and a hold on runs whose policy or calendar was replaced, awaiting an independent review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
+**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed and a hold on runs whose policy or calendar was replaced. The five defects of the review of `4330cbf..89d488d` are fixed on `review-fixes-2`. Awaiting an independent review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
 
 Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -29,6 +29,7 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | Review fixes | 147 unit tests, 82 on PostgreSQL (12 of them in `FindingsIT`), 33 component and 8 browser tests passed. Each regression test failed before its fix. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A database of the version before was upgraded and verified SOUND: its next set was refused until the policy and calendar were registered. The history of 1,000 linked sessions takes about a second, with invented runs that hold no figures. The README commands for stored runs and schedules, and the Compose sample, were run | Independent review |
 | Review fixes test strength | Sixteen deliberate faults, at least one for each fix, each made its test fail. One-off, not saved | |
 | Hold on replaced rules | 147 unit tests, 88 on PostgreSQL (6 of them in `ReferenceHoldIT`), 33 component and 9 browser tests passed. An approved run is not published once its policy is replaced, a later session waits for it, and the same files with the new policy release both. A policy that did not apply yet holds nothing. A corrected calendar holds only the sessions it changes. In Chrome, the run, its review page and the queue say so at 1440 and 390 px. The history of 1,000 held sessions, with invented runs, takes under a second. Eight deliberate faults were caught | Review |
+| Second review fixes | 147 unit tests, 95 on PostgreSQL (17 of them in `FindingsIT`, 14 in `ScheduleIT`), 35 component and 9 browser tests passed. All seven new PostgreSQL tests failed before the fixes. Ten deliberate faults were each caught. A database of `89d488d` was upgraded: both stored runs recalculate and neither is held. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A history of 1,002 invented runs took 0.7 s. The set in `investigate.spec.ts` that brought the old limit back with an earlier cutoff now keeps the later policy, because the other is refused |
 | E1 test strength | Fourteen deliberate faults each made a suite fail: deadline ignored, later session not held back, half-copied set taken, refused set not reported, missing inbox not reported, set for another book taken, unusual folder name repeated, undelivered alert forgotten, ending calendar not reported, resolved incident left open, damaged run not noticed, backup checksum not compared, backup readable by others, late session shown twice. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
@@ -84,7 +85,7 @@ Choices made while fixing them:
 | Who registers | `atlas register-policy` and `atlas register-calendar`, by whoever holds the database password, like grants. `atlas schedule` registers its calendar |
 | Policy in force | The latest effective date, then the latest recorded time, then the latest registered, among those effective by the close and recorded by the cutoff |
 | Correcting a calendar | A new version that covers every date of the earlier one. An older version serves only where both agree |
-| What counts as a waiting correction | Files that arrived after those of the current run and whose cutoff is not earlier. Before, any import that was not calculated held its session, even one that had been replaced |
+| What counts as a waiting correction | Files with a later cutoff than the current run, or with the same one that arrived after its files. Files with a later cutoff count whenever they arrived |
 | Rules replaced after a run | The run, and every session that follows from it, cannot be submitted, approved or published until its files are imported again with the rules in force. Worked out on each request from the same rule that checks imports, so nothing stored can go stale. A published report stays as it was |
 | Future cutoff | Refused, because nothing could be newer than it. Added with fix 5 |
 | Example with an external valuation | Its policy has its own ID now, because it shared an ID and version with a different one |
@@ -95,6 +96,20 @@ Still open:
 - Symbols that differ only in case may be real in some feeds, for example preferred shares. Check against the real source.
 - A manifest with a bad offset that was imported before the fix still makes the lists fail.
 - A yesterday's price relabelled as today's needs an independent valuation to be noticed. Receipt times and source names are what the manifest says.
+
+## Review of `4330cbf..89d488d`
+
+Made by the author in the same session, so not independent. All five were reproduced first.
+
+| Defect | Fix |
+|---|---|
+| 1. An import with an earlier cutoff brought back a policy that had been replaced, and turned a blocked session into a ready one | Refused with `CUTOFF_TOO_EARLY` once the session was calculated under the later policy. If the later set is only waiting, it holds the session. A review page names a policy that the cutoff leaves out |
+| 2. A run from the command line hid a correction that was waiting | Its files count from when they were first imported |
+| 3. A scheduled set that could no longer be calculated was left without an incident | `IMPORT_REFUSED`, until something newer takes its place |
+| 4. A held run raised no incident | `RULES_REPLACED` |
+| 5. A run of a date removed from the calendar needed attention for ever | Marked as no longer a session. It needs nobody and cannot be published |
+
+A first import with an early cutoff still uses the older policy, which is right for a set that was really made then. The reviewer sees the warning and decides. The published report does not repeat it.
 
 ## B1 choices where the contract is silent
 

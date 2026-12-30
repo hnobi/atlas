@@ -224,6 +224,14 @@ const INCIDENTS: Record<Incident['kind'], (i: Incident) => { title: string; next
   CALCULATION_FAILED: (i) => ({ title: `Calculating the session closing ${i.session} failed`, next: 'Check the server log.' }),
   RUN_BLOCKED: (i) => ({ title: `The session closing ${i.session} is blocked`, next: 'Resolve its exceptions.' }),
   RUN_INVALID: (i) => ({ title: `The inputs of the session closing ${i.session} are invalid`, next: 'Correct the source files.' }),
+  IMPORT_REFUSED: (i) => ({
+    title: `The scheduled import closing ${i.session} cannot be calculated`,
+    next: 'Calculate it by hand to see why, then import its files again with the policy and calendar that apply.',
+  }),
+  RULES_REPLACED: (i) => ({
+    title: `The policy or calendar of the session closing ${i.session} was replaced`,
+    next: 'Import its files again with the ones that apply.',
+  }),
 }
 
 function Incidents({ incidents }: { incidents: Incident[] }) {
@@ -309,6 +317,7 @@ function RunLine({ run, canRun, busy, onCalculate }: CalculateProps & { run: Run
       </td>
       <td className="badges">
         <Badge {...runState(run)} />
+        {run.sessionRemoved && <Badge text="No longer a session" tone="plain" />}
         {run.rulesReplaced && <Badge text="Rules replaced" tone="bad" />}
         {run.supersededBy && <Badge text="Superseded" tone="plain" />}
       </td>
@@ -321,7 +330,7 @@ function RunLine({ run, canRun, busy, onCalculate }: CalculateProps & { run: Run
       <td>{utc(run.recordedAt)}</td>
       {canRun && (
         <td>
-          {outdated && manifestId && !run.rulesReplaced ? (
+          {outdated && manifestId && !run.rulesReplaced && !run.sessionRemoved ? (
             <button type="button" disabled={busy} onClick={() => onCalculate({ ...run, manifestId })}>
               Recalculate<span className="hidden"> the session closing {run.closingDate}</span>
             </button>

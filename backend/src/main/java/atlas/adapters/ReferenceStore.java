@@ -13,8 +13,10 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /** SQL for the policies and calendars registered for a book. Callers own the transaction. */
@@ -43,10 +45,13 @@ public final class ReferenceStore {
             .map(r -> new Rules.Calendar(r.file().sha256(), CalendarReader.read(r.file().content()))).toList());
   }
 
-  /** The current runs of a book whose rules have been replaced since, or were never registered. */
-  static List<UUID> replaced(Connection c, UUID bookId) throws SQLException {
-    record Used(UUID run, Rules.Use use) {}
-    List<Used> runs = many(c, """
+  /** What became of a run's rules after it was calculated. */
+  enum Change { RULES_REPLACED, SESSION_REMOVED }
+
+  private record Used(UUID run, Rules.Use use) {}
+
+  private static List<Used> used(Connection c, UUID bookId) throws SQLException {
+    return many(c, """
         select id, opening_session, closing_session, body ->> 'policy_sha256' as policy,
           body ->> 'calendar_sha256' as calendar, body ->> 'knowledge_cutoff' as cutoff
         from run cross join lateral (select canonical_input::jsonb as body) j
@@ -54,8 +59,27 @@ public final class ReferenceStore {
         r -> new Used(uuid(r, "id"), new Rules.Use(r.getString("policy"), r.getString("calendar"),
             r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
             Instant.parse(r.getString("cutoff")))), bookId);
+  }
+
+  /** The current runs of a book whose rules have been replaced since, or were never registered. */
+  static Map<UUID, Change> changed(Connection c, UUID bookId) throws SQLException {
     Rules rules = rules(c, bookId);
-    return runs.stream().filter(r -> rules.refusal(r.use()).isPresent()).map(Used::run).toList();
+    Map<UUID, Change> changed = new HashMap<>();
+    for (Used u : used(c, bookId)) {
+      if (rules.sessionRemoved(u.use())) {
+        changed.put(u.run(), Change.SESSION_REMOVED);
+      } else if (rules.refusal(u.use()).isPresent()) {
+        changed.put(u.run(), Change.RULES_REPLACED);
+      }
+    }
+    return changed;
+  }
+
+  /** The policy that the cutoff of a current run leaves out, if there is one. */
+  public static Optional<Mandate> laterPolicy(Connection c, UUID bookId, UUID runId) throws SQLException {
+    Rules rules = rules(c, bookId);
+    return used(c, bookId).stream().filter(u -> u.run().equals(runId)).findFirst()
+        .flatMap(u -> rules.laterPolicy(u.use()));
   }
 
   public static void insert(Connection c, BookKey book, Kind kind, Reference reference) throws SQLException {

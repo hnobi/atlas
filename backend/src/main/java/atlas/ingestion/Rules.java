@@ -30,9 +30,7 @@ public record Rules(List<Policy> policies, List<Calendar> calendars) {
     if (policies.stream().noneMatch(p -> p.sha256().equals(use.policySha256()))) {
       return refused("POLICY_NOT_REGISTERED", "An administrator has not registered this policy for this book");
     }
-    Policy inForce = policies.stream()
-        .filter(p -> !p.mandate().effectiveFrom().isAfter(use.closing()) && !p.mandate().recordedAt().isAfter(use.cutoff()))
-        .reduce((a, b) -> PRECEDENCE.compare(b, a) >= 0 ? b : a).orElse(null);
+    Policy inForce = inForce(use.closing(), use.cutoff()).orElse(null);
     if (inForce == null || !inForce.sha256().equals(use.policySha256())) {
       return refused("POLICY_NOT_CURRENT", "Another registered policy applies to this session"
           + (inForce == null ? "" : ": " + inForce.mandate().id() + " version " + inForce.mandate().version()));
@@ -51,6 +49,28 @@ public record Rules(List<Policy> policies, List<Calendar> calendars) {
           "Calendar version " + latest.version() + " has different sessions or closing times for these dates");
     }
     return Optional.empty();
+  }
+
+  /** The policy that applies to a session, going by what had been recorded at a time. */
+  private Optional<Policy> inForce(LocalDate closing, Instant known) {
+    return policies.stream()
+        .filter(p -> !p.mandate().effectiveFrom().isAfter(closing) && !p.mandate().recordedAt().isAfter(known))
+        .reduce((a, b) -> PRECEDENCE.compare(b, a) >= 0 ? b : a);
+  }
+
+  /**
+   * The policy that would apply if the cutoff were later, or empty if it is the one that was used. The cutoff is
+   * what the importer says it is, so a reviewer has to see when it leaves a policy out.
+   */
+  public Optional<Mandate> laterPolicy(Use use) {
+    return inForce(use.closing(), Instant.MAX).filter(p -> !p.sha256().equals(use.policySha256()))
+        .map(Policy::mandate).filter(m -> m.recordedAt().isAfter(use.cutoff()));
+  }
+
+  /** True if the closing date was a session of the calendar that was used and is none of the latest one. */
+  public boolean sessionRemoved(Use use) {
+    return calendars.stream().anyMatch(c -> c.sha256().equals(use.calendarSha256()))
+        && !calendars.getLast().calendar().closes().containsKey(use.closing());
   }
 
   private static Optional<Refusal> refused(String code, String message) {

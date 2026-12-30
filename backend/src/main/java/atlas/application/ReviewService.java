@@ -4,6 +4,7 @@ import atlas.adapters.BookStore;
 import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.BookStore.RequestKey;
 import atlas.adapters.Database;
+import atlas.adapters.ReferenceStore;
 import atlas.adapters.ReviewStore;
 import atlas.adapters.ReviewStore.Access;
 import atlas.adapters.ReviewStore.Publication;
@@ -43,18 +44,19 @@ public final class ReviewService {
 
   /** Everything the decision page shows. The version changes whenever a decision could turn out differently. */
   public record Review(HistoryEntry run, String version, List<Option> options, List<ReviewEvent> events,
-      Publication publication) {}
+      Publication publication, String laterPolicy) {}
 
   public record Request(Decision decision, List<String> acknowledged, String comment) {}
 
   public record Download(byte[] content, Publication publication) {}
 
   private record Case(GrantedBook book, HistoryEntry run, long bookRevision, boolean correctionWaiting,
-      List<ReviewEvent> events, Publication publication) {
+      List<ReviewEvent> events, Publication publication, String laterPolicy) {
     String version() {
       return bookRevision + "-" + run.revision() + "-" + events.size() + "-" + run.reviewState()
           + (run.supersededBy() == null ? "" : "-superseded") + (run.openingSuperseded() ? "-reopened" : "")
-          + (run.rulesReplaced() ? "-replaced" : "")
+          + (run.rulesReplaced() ? "-replaced" : "") + (run.sessionRemoved() ? "-removed" : "")
+          + (laterPolicy == null ? "" : "-later" + Integer.toHexString(laterPolicy.hashCode()))
           + (correctionWaiting ? "-waiting" : "");
     }
 
@@ -80,7 +82,7 @@ public final class ReviewService {
       for (Decision d : Decision.values()) {
         options.add(new Option(d, reasons(d, now, actor)));
       }
-      return new Review(now.run(), now.version(), options, now.events(), now.publication());
+      return new Review(now.run(), now.version(), options, now.events(), now.publication(), now.laterPolicy());
     });
   }
 
@@ -160,7 +162,8 @@ public final class ReviewService {
     GrantedBook book = BookService.find(c, actor, bookId);
     boolean waiting = BookStore.correctionWaiting(c, bookId, run.closingSession());
     return new Case(book, run, book.revision(), waiting, ReviewStore.events(c, runId),
-        ReviewStore.publicationOf(c, runId).orElse(null));
+        ReviewStore.publicationOf(c, runId).orElse(null), ReferenceStore.laterPolicy(c, bookId, runId)
+            .map(m -> m.id() + " version " + m.version() + ", recorded " + m.recordedAt()).orElse(null));
   }
 
   private static Case check(Connection c, String actor, UUID bookId, UUID runId, String version, Decision decision)
@@ -207,6 +210,10 @@ public final class ReviewService {
     }
     if (run.supersededBy() != null) {
       reasons.add(new Reason(Kind.CONFLICT, "RUN_SUPERSEDED", "A later revision has replaced this run"));
+    }
+    if (run.sessionRemoved()) {
+      reasons.add(new Reason(Kind.CONFLICT, "SESSION_REMOVED",
+          "The registered calendar no longer has a session on the closing date"));
     }
     if (run.rulesReplaced()) {
       reasons.add(new Reason(Kind.CONFLICT, "RULES_REPLACED",

@@ -23,12 +23,12 @@ import java.util.UUID;
 public final class ScheduleStore {
   public enum Kind {
     MISSING_INPUT, REFUSED_INPUT, INBOX_UNAVAILABLE, CALENDAR_ENDING, CALCULATION_LATE, CALCULATION_FAILED,
-    RUN_BLOCKED, RUN_INVALID;
+    RUN_BLOCKED, RUN_INVALID, IMPORT_REFUSED, RULES_REPLACED;
 
     /** True if neither the missing sessions nor the list of runs shows it. */
     boolean alone() {
       return this == REFUSED_INPUT || this == INBOX_UNAVAILABLE || this == CALENDAR_ENDING
-          || this == CALCULATION_LATE;
+          || this == CALCULATION_LATE || this == IMPORT_REFUSED;
     }
   }
 
@@ -92,11 +92,12 @@ public final class ScheduleStore {
   public static List<Condition> runConditions(Connection c, UUID bookId, Instant lateBefore) throws SQLException {
     return many(c, "select * from (select id, closing_session, case when job_state = 'FAILED' "
         + "then 'CALCULATION_FAILED' when job_state <> 'SUCCEEDED' and recorded_at < ? then 'CALCULATION_LATE' "
-        + "when data_state = 'BLOCKED' then 'RUN_BLOCKED' when data_state = 'INVALID' then 'RUN_INVALID' end as kind "
-        + "from (" + RunStore.RUNS + "where later.id is null) t) k where kind is not null",
+        + "when data_state = 'BLOCKED' then 'RUN_BLOCKED' when data_state = 'INVALID' then 'RUN_INVALID' "
+        + "when rules_replaced then 'RULES_REPLACED' end as kind "
+        + "from (" + RunStore.RUNS + "where later.id is null) t where not session_removed) k where kind is not null",
         r -> new Condition(Kind.valueOf(r.getString("kind")), r.getString("id"),
             r.getObject("closing_session", LocalDate.class), uuid(r, "id")), at(lateBefore), bookId,
-        RunStore.replaced(c, bookId));
+        RunStore.changed(c, bookId));
   }
 
   /** Opens what is newly wrong and resolves what no longer is. The book must be locked. */

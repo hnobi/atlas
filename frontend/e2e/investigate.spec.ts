@@ -122,7 +122,7 @@ test('a clear run and a run without figures look different, and a reviewer canno
   await expect(rita.getByText('Trying shocks needs the Analyst role.')).toBeVisible()
   await expect(rita.getByRole('button', { name: 'Calculate' })).toHaveCount(0)
 
-  await importSet(olga, BOOK, set({ 'activity.csv': [',10,242,1,', ',-101,242,1,'] }))
+  await importSet(olga, BOOK, set({ ...HIGHER_LIMIT, 'activity.csv': [',10,242,1,', ',-101,242,1,'] }))
   await calculate(ana, BOOK, 'Invalid inputs', 4)
   await expect(ana.getByText(/sells more than is held/)).toBeVisible()
   await expect(ana.getByText('£')).toHaveCount(0)

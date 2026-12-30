@@ -50,4 +50,14 @@ test('a run under a replaced policy is held until its files are imported with th
   await calculate(ana, BOOK, 'Limit breach', 2)
   await expect(ana.getByText('Policy or calendar replaced.')).toHaveCount(0)
   await expect(ana.getByText(/against a limit of 70%/)).toBeVisible()
+
+  // One recorded after the cutoff does not apply, but whoever reviews the run is told.
+  const later = exampleFor(BOOK, {
+    'policy.json': [['"version": "1"', '"version": "3"'], ['2025-01-01T09:00:00Z', '2025-01-04T08:30:00Z']],
+  })
+  registerPolicy(later.find((f) => f.name === 'policy.json')!.buffer)
+  await ana.getByRole('link', { name: 'Review', exact: true }).click()
+  await expect(ana.getByText('A later policy exists.')).toBeVisible()
+  await expect(ana.getByRole('button', { name: /^Submit/ })).toBeEnabled()
+  await bothSizes(ana, 'review-later-policy')
 })

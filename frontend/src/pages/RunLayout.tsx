@@ -111,6 +111,12 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
           </Link>
         </p>
       )}
+      {run.sessionRemoved && (
+        <p className="notice">
+          <strong>No longer a session.</strong> The registered calendar has none on {run.closingDate}, so this run needs
+          nothing more and cannot be published.
+        </p>
+      )}
       {run.rulesReplaced && (
         <p className="notice bad">
           <strong>Policy or calendar replaced.</strong> The rules registered for this session are not the ones this

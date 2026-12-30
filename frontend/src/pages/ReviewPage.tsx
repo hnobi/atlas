@@ -44,6 +44,12 @@ export function ReviewPage() {
       <Answer query={review} what="the review">
         {(r) => (
           <>
+            {r.laterPolicy && (
+              <p className="notice warn">
+                <strong>A later policy exists.</strong> {r.laterPolicy}. This run’s knowledge cutoff is earlier, so the
+                policy was not applied.
+              </p>
+            )}
             <Decide review={r} />
             {r.publication && <Receipt publication={r.publication} />}
             <History review={r} />

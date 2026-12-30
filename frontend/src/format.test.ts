@@ -14,6 +14,7 @@ const run = (changes: Partial<Run>): Run => ({
   risk: 'CLEAR',
   openingSuperseded: false,
   rulesReplaced: false,
+  sessionRemoved: false,
   recordedAt: '2025-01-04T09:00:00Z',
   submittedBy: 'ana',
   review: 'DRAFT', ...changes,

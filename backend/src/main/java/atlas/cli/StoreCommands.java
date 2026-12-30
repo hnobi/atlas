@@ -250,6 +250,7 @@ final class StoreCommands {
           .put("opened_from", text(r.previousRunId()))
           .put("opening_superseded", r.openingSuperseded())
           .put("rules_replaced", r.rulesReplaced())
+          .put("session_removed", r.sessionRemoved())
           .put("job_state", r.jobState())
           .put("data_state", r.dataState())
           .put("risk_state", r.riskState())

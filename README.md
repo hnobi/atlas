@@ -130,7 +130,9 @@ Whoever supplies the files cannot choose the rules they are checked against. Onl
 - The policy that applies is the registered one that started last, among those effective by the closing session and recorded by the set's knowledge cutoff.
 - An older calendar still serves for sessions on which it agrees with the latest one.
 - After upgrading a database made before these commands, run `atlas migrate` and then register each book's policy and calendar. Until then its new sets are refused and its stored runs cannot be submitted, approved or published. No stored result changes.
-- If a policy or calendar is registered that would have applied to a run already calculated, that run and the sessions after it are held (`rules_replaced: true` in the history). Import its files again with the new policy or calendar. A policy recorded after a run's knowledge cutoff, or effective after its session, does not hold it.
+- If a policy or calendar is registered that would have applied to a run already calculated, that run and the sessions after it are held (`rules_replaced: true` in the history). Import its files again with the new policy or calendar. A policy recorded after a run's knowledge cutoff, or effective after its session, does not hold it. In the first case the review page says that a later policy exists.
+- Once a session has been calculated, a set with an earlier cutoff cannot bring back a policy that was replaced by then.
+- If a corrected calendar no longer has a run's closing session, the run is marked and needs nothing more.
 
 A book grows from its first run one session at a time, so a session after a gap is refused until the missing ones are calculated.
 

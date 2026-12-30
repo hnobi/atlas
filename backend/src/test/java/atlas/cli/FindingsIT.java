@@ -259,4 +259,87 @@ class FindingsIT extends ApiTestBase {
         decide(analyst, path, version(analyst, path), "APPROVE", List.of("x1"), "Fine"));
     assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of("x1"), "Fine").status());
   }
+
+  // The review of 4330cbf..89d488d.
+
+  /** Policy 2, recorded at 08:30, needs an external valuation, and it is 5 pounds away. */
+  private void blockedUnderPolicyTwo() throws Exception {
+    supplyValuation("2025-01-03,28480.16,805.84,-16.91,p1,ext-1");
+    editPolicy(p -> p.put("version", "2").put("recorded_at", "2025-01-04T08:30:00Z"));
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T09:00:00Z"));
+    assertEquals(0, register("policy", dir.resolve("policy.json")));
+  }
+
+  @Test
+  void anEarlierCutoffCannotBringBackTheOldPolicy() throws Exception {
+    ObjectNode early = imported(dir);
+    blockedUnderPolicyTwo();
+    String blocked = calculated(dir);
+    assertEquals("BLOCKED", historyOf(blocked).get("data_state").asText());
+    refused(422, "CUTOFF_TOO_EARLY", analyst.submit(key(), early.put("bookRevision", bookRevision())));
+    copyAgain();
+    replace("prices-closing.csv", "243.36", "243.40");
+    refused(422, "CUTOFF_TOO_EARLY", operations.upload(key(), dir));
+    assertEquals(1, count("run"));
+  }
+
+  /** The other order: the set that knows more has been imported but not calculated. */
+  @Test
+  void aSetThatKnowsMoreHoldsTheRunWhicheverCameFirst() throws Exception {
+    blockedUnderPolicyTwo();
+    imported(dir);
+    copyAgain();
+    String early = calculated(dir);
+    assertEquals(List.of("CORRECTION_WAITING"), reasons(analyst, runPath(early), "SUBMIT"));
+  }
+
+  @Test
+  void aReviewerIsToldOfAPolicyRecordedAfterTheCutoff() throws Exception {
+    String path = runPath(calculated(dir));
+    assertFalse(analyst.get(path + "/reviews").json().has("laterPolicy"));
+    String seen = version(analyst, path);
+    blockedUnderPolicyTwo();
+    assertEquals("training-mandate version 2, recorded 2025-01-04T08:30:00Z",
+        analyst.get(path + "/reviews").json().path("laterPolicy").asText());
+    refused(412, "REVIEW_CHANGED", decide(analyst, path, seen, "SUBMIT", List.of(), null));
+    assertEquals(201, decide(analyst, path, version(analyst, path), "SUBMIT", List.of(), null).status());
+  }
+
+  @Test
+  void aCommandLineRunDoesNotHideACorrection() throws Exception {
+    Path original = changed(dir, "original");
+    imported(original);
+    replace("prices-closing.csv", "243.36", "243.40");
+    imported(dir);
+    String run = submit(original);
+    atlas("work");
+    assertEquals(List.of("CORRECTION_WAITING"), reasons(analyst, runPath(run), "SUBMIT"));
+  }
+
+  @Test
+  void aSessionRemovedFromTheCalendarNeedsNobody() throws Exception {
+    calculated(dir);
+    replaceInNextDay("control-cash.csv", "10988.00", "10987.00");
+    String gone = calculated(nextDay);
+    assertEquals("BLOCKED", historyOf(gone).get("data_state").asText());
+    String third = calculated(thirdDay());
+    Path corrected = made.resolve("calendar.json");
+    Files.writeString(corrected, Files.readString(dir.resolve("calendar.json")).replaceAll("\\s", "")
+        .replace("{\"date\":\"2025-01-06\",\"close\":\"16:00\"},", "")
+        .replace("\"closures\":[", "\"closures\":[\"2025-01-06\",").replace("example-1", "example-2"));
+    assertEquals(0, register("calendar", corrected));
+
+    assertTrue(historyOf(gone).path("session_removed").asBoolean());
+    assertFalse(historyOf(gone).get("rules_replaced").asBoolean());
+    assertTrue(reasons(analyst, runPath(gone), "SUBMIT").contains("SESSION_REMOVED"));
+    assertTrue(historyOf(third).get("rules_replaced").asBoolean(), "it opened from that session");
+    JsonNode status = analyst.get("/v1/books").json().get("items").get(0).get("status");
+    assertEquals(1, status.get("attention").asInt(), "only the one that opened from it");
+    assertEquals("2025-01-03", status.get("lastReadySession").asText());
+  }
+
+  private void replaceInNextDay(String file, String from, String to) throws IOException {
+    Files.writeString(nextDay.resolve(file), Files.readString(nextDay.resolve(file)).replace(from, to));
+    pin(nextDay, (ObjectNode) JSON.readTree(nextDay.resolve("manifest.json").toFile()));
+  }
 }
