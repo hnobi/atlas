@@ -2731,6 +2731,9 @@
             "type" : "string",
             "format" : "date"
           },
+          "openingSuperseded" : {
+            "type" : "boolean"
+          },
           "publishedAt" : {
             "type" : "string",
             "format" : "date-time"
@@ -2750,6 +2753,9 @@
             "type" : "string",
             "enum" : [ "CLEAR", "BREACH" ]
           },
+          "rulesReplaced" : {
+            "type" : "boolean"
+          },
           "runId" : {
             "type" : "string",
             "format" : "uuid"
@@ -2761,7 +2767,7 @@
             "type" : "boolean"
           }
         },
-        "required" : [ "approvedBy", "closingDate", "htmlSha256", "id", "jsonSha256", "openingDate", "publishedAt", "publishedBy", "revision", "risk", "runId", "sessionRemoved", "superseded" ]
+        "required" : [ "approvedBy", "closingDate", "htmlSha256", "id", "jsonSha256", "openingDate", "openingSuperseded", "publishedAt", "publishedBy", "revision", "risk", "rulesReplaced", "runId", "sessionRemoved", "superseded" ]
       },
       "Quote" : {
         "type" : "object",

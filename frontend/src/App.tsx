@@ -132,8 +132,8 @@ function BookLayout() {
   const { bookId } = useParams()
   const onPublished = useMatch('/books/:bookId/published')
   const books = useBooks()
-  if (books.isError) return <Failure error={books.error} onRetry={() => void books.refetch()} />
-  if (!books.data) return <Loading what="the book" />
+  const failure = books.isError && <Failure error={books.error} onRetry={() => void books.refetch()} />
+  if (!books.data) return failure || <Loading what="the book" />
   const book = books.data.items.find((b) => b.id === bookId)
   if (!book) return <NotFound what="book" />
   const publishedOnly = book.roles.every((r) => r === 'PORTFOLIO_MANAGER')
@@ -141,6 +141,8 @@ function BookLayout() {
   return (
     // The key discards selected files and messages when the book changes.
     <div key={book.id}>
+      {/* The page stays, so nothing typed or chosen is lost. */}
+      {failure}
       <nav aria-label={book.name}>
         {!publishedOnly && (
           <>

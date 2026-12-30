@@ -305,11 +305,10 @@ public final class RunStore {
     return one(c, ranked("where r.id = ?"), RUN, bookId, changed(c, bookId), runId);
   }
 
-  /** Every version of one pair of sessions, oldest first. */
-  public static List<HistoryEntry> revisions(Connection c, UUID bookId, LocalDate opening, LocalDate closing)
-      throws SQLException {
-    return many(c, ranked("where r.opening_session = ? and r.closing_session = ?") + " order by revision",
-        RUN, bookId, changed(c, bookId), opening, closing);
+  /** Every version of one session, oldest first. A corrected calendar can change where it opens from. */
+  public static List<HistoryEntry> revisions(Connection c, UUID bookId, LocalDate closing) throws SQLException {
+    return many(c, ranked("where r.closing_session = ?") + " order by revision",
+        RUN, bookId, changed(c, bookId), closing);
   }
 
   public static List<NamedDigest> inputDigests(Connection c, UUID runId) throws SQLException {

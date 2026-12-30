@@ -60,4 +60,27 @@ test('a run under a replaced policy is held until its files are imported with th
   await expect(ana.getByText('A later policy exists.')).toBeVisible()
   await expect(ana.getByRole('button', { name: /^Submit/ })).toBeEnabled()
   await bothSizes(ana, 'review-later-policy')
+
+  // Once published, the report stays as it is, but its reader learns that the policy was replaced.
+  await ana.getByRole('button', { name: /^Submit/ }).click()
+  await expect(ana.getByText('Submitted for review.')).toBeVisible()
+  const rita = await signIn(browser, 'rita')
+  await rita.goto(ana.url())
+  await rita.getByLabel(/is 75.73% of the book/).check()
+  await rita.getByLabel('Comment').fill('Escalated')
+  await rita.getByRole('button', { name: 'Approve' }).click()
+  await rita.getByRole('button', { name: 'Publish the report' }).click()
+  await expect(rita.getByRole('heading', { name: 'Published report' })).toBeVisible()
+  const mo = await signIn(browser, 'mo')
+  await mo.goto(run.replace(/\/runs\/.*/, '/published'))
+  await expect(mo.getByText('Current')).toBeVisible()
+  const replaced = exampleFor(BOOK, {
+    'policy.json': [['"version": "1"', '"version": "4"'], ['2025-01-01T09:00:00Z', '2025-01-02T09:00:00Z']],
+  })
+  registerPolicy(replaced.find((f) => f.name === 'policy.json')!.buffer)
+  await mo.reload()
+  await expect(mo.getByText('Out of date')).toBeVisible()
+  await expect(mo.getByText('Current')).toHaveCount(0)
+  await expect(mo.getByRole('link', { name: /^Open to print/ })).toBeVisible()
+  await bothSizes(mo, 'published-out-of-date')
 })

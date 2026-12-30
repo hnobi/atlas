@@ -337,10 +337,7 @@ class FindingsIT extends ApiTestBase {
     publish(calculated(dir));
     String monday = calculated(nextDay);
     String path = runPath(monday);
-    Session rita = new Session("rita");
-    assertEquals(201, decide(analyst, path, version(analyst, path), "SUBMIT", List.of(), null).status());
-    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of(), "Fine").status());
-    assertEquals(201, rita.send(path + "/publications", key(), version(rita, path), java.util.Map.of()).status());
+    publish(monday);
     String list = "/v1/books/" + bookId + "/publications";
     JsonNode before = analyst.get(list).json().get("items");
     assertFalse(before.get(0).path("sessionRemoved").asBoolean());
@@ -364,5 +361,65 @@ class FindingsIT extends ApiTestBase {
     editPolicy(p -> p.put("version", "2").put("recorded_at", "2025-01-04T07:00:00Z"));
     assertEquals(0, register("policy", dir.resolve("policy.json")));
     assertFalse(status().hasNonNull("lastReadySession"), "one is held and the other opened from it");
+  }
+
+  // The review of 4330cbf..a690a02.
+
+  /** What a portfolio manager sees, newest first. */
+  private JsonNode publishedList() throws Exception {
+    grant("mo", "PORTFOLIO_MANAGER");
+    return new Session("mo").get("/v1/books/" + bookId + "/publications").json().get("items");
+  }
+
+  @Test
+  void aPublishedReportSaysWhenItsOpeningWasCorrected() throws Exception {
+    publish(calculated(dir));
+    publish(calculated(nextDay));
+    String digest = publishedList().get(0).get("jsonSha256").asText();
+    assertFalse(publishedList().get(0).path("openingSuperseded").asBoolean());
+    replace("prices-closing.csv", "243.36", "243.40");
+    String corrected = calculated(dir);
+
+    JsonNode monday = publishedList().get(0);
+    assertEquals("2025-01-06", monday.get("closingDate").asText());
+    assertTrue(monday.path("openingSuperseded").asBoolean());
+    assertEquals(digest, monday.get("jsonSha256").asText());
+    publish(corrected);
+    assertFalse(publishedList().get(0).path("openingSuperseded").asBoolean(), "the correction itself is current");
+
+    replaceInNextDay("prices-opening.csv", "243.36", "243.40");
+    String again = calculated(nextDay);
+    assertTrue(publishedList().get(1).get("superseded").asBoolean());
+    publish(again);
+    assertFalse(publishedList().get(0).path("openingSuperseded").asBoolean());
+  }
+
+  @Test
+  void aPublishedReportSaysWhenItsPolicyWasReplaced() throws Exception {
+    String run = calculated(dir);
+    publish(run);
+    assertFalse(publishedList().get(0).path("rulesReplaced").asBoolean());
+    editPolicy(p -> p.put("version", "2").put("recorded_at", "2025-01-04T07:00:00Z"));
+    assertEquals(0, register("policy", dir.resolve("policy.json")));
+    assertTrue(publishedList().get(0).path("rulesReplaced").asBoolean());
+    assertTrue(analyst.get(runPath(run) + "/reviews").json().get("publication").path("rulesReplaced").asBoolean());
+  }
+
+  @Test
+  void aCorrectionThatOpensOnAnotherDateIsLinked() throws Exception {
+    String old = calculated(thirdDay());
+    publish(old);
+    assertEquals(0, register("calendar", withoutMonday()));
+    String run = calculated(fridayToTuesday());
+    String replacement = publish(run);
+
+    assertEquals(replacement, publishedList().get(1).path("replacementId").asText());
+    for (String either : List.of(old, run)) {
+      assertEquals(2, analyst.get(runPath(either) + "/history").json().get("items").size());
+    }
+    Reply changes = analyst.get(runPath(run) + "/changes?since=" + old);
+    assertEquals(200, changes.status());
+    assertEquals("2025-01-06", changes.json().get("before").get("openingDate").asText());
+    assertEquals("2025-01-03", changes.json().get("after").get("openingDate").asText());
   }
 }

@@ -10,10 +10,9 @@ export function BooksPage() {
   return (
     <>
       <PageTitle>Books</PageTitle>
-      {books.isError ? (
-        <Failure error={books.error} onRetry={() => void books.refetch()} />
-      ) : !books.data ? (
-        <Loading what="your books" />
+      {books.isError && <Failure error={books.error} onRetry={() => void books.refetch()} />}
+      {!books.data ? (
+        !books.isError && <Loading what="your books" />
       ) : books.data.items.length === 0 ? (
         <NoBooks />
       ) : (

@@ -334,7 +334,7 @@ class ApiController {
         books.inputs(user.getSubject(), bookId, runId));
   }
 
-  /** Every revision for the same two sessions, oldest first. */
+  /** Every revision for the same closing session, oldest first. */
   @GetMapping("/books/{bookId}/runs/{runId}/history")
   PageView<RunRow> history(
       @AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {

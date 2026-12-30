@@ -282,13 +282,19 @@ abstract class ApiTestBase extends DatabaseTestBase {
     assertEquals(status + " " + code, reply.status() + " " + (reply.status() < 400 ? "accepted" : reply.code()));
   }
 
-  /** Takes a run with one breach all the way, and returns the publication ID. */
+  /** Takes a run all the way, acknowledging any breach, and returns the publication ID. */
   String publish(String run) throws Exception {
     grant("rita", "REVIEWER");
     Session rita = new Session("rita");
     String path = runPath(run);
+    List<String> breaches = new ArrayList<>();
+    for (JsonNode e : analyst.get(path).json().get("exceptions")) {
+      if (e.get("kind").asText().equals("WEIGHT")) {
+        breaches.add(e.get("id").asText());
+      }
+    }
     assertEquals(201, decide(analyst, path, version(analyst, path), "SUBMIT", List.of(), null).status());
-    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of("x1"), "Escalated").status());
+    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", breaches, "Escalated").status());
     Reply done = rita.send(path + "/publications", key(), version(rita, path), Map.of());
     assertEquals(201, done.status(), () -> new String(done.body(), StandardCharsets.UTF_8));
     return done.json().get("id").asText();

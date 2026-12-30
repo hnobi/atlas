@@ -203,11 +203,12 @@ final class Views {
   record PublicationView(UUID id, UUID runId, LocalDate openingDate, LocalDate closingDate, int revision,
       @Schema(allowableValues = {"CLEAR", "BREACH"}) String risk, String jsonSha256, String htmlSha256,
       String approvedBy, String publishedBy, Instant publishedAt, boolean superseded, @Nullable UUID replacementId,
-      boolean sessionRemoved) {
+      boolean openingSuperseded, boolean rulesReplaced, boolean sessionRemoved) {
     static PublicationView of(Publication p) {
       return new PublicationView(p.id(), p.runId(), p.openingSession(), p.closingSession(), p.revision(),
           p.riskState(), p.jsonSha256(), p.htmlSha256(), p.approvedBy(), p.publishedBy(),
-          p.publishedAt().toInstant(), p.superseded(), p.replacement(), p.sessionRemoved());
+          p.publishedAt().toInstant(), p.superseded(), p.replacement(), p.openingSuperseded(),
+          p.rulesReplaced(), p.sessionRemoved());
     }
   }
 

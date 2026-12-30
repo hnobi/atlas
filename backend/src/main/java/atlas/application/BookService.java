@@ -262,7 +262,7 @@ public final class BookService {
   public List<HistoryEntry> revisions(String actor, UUID bookId, UUID runId) {
     return database.inTransaction(c -> {
       HistoryEntry run = readable(c, actor, bookId, runId);
-      return RunStore.revisions(c, bookId, run.openingSession(), run.closingSession());
+      return RunStore.revisions(c, bookId, run.closingSession());
     });
   }
 
@@ -280,7 +280,7 @@ public final class BookService {
     return new Trace(evidence.set(), evidence.result());
   }
 
-  /** The changes from one run to another for the same sessions. */
+  /** The changes from one run to another for the same closing session. */
   public record Changes(HistoryEntry before, HistoryEntry after, ImportEntry beforeImport, ImportEntry afterImport,
       List<Cell> inputs, List<Figure> policy, List<Figure> outputs) {}
 
@@ -288,9 +288,8 @@ public final class BookService {
     ObjectMapper json = new ObjectMapper();
     RunDetail before = run(actor, bookId, beforeId);
     RunDetail after = run(actor, bookId, afterId);
-    if (!before.run().openingSession().equals(after.run().openingSession())
-        || !before.run().closingSession().equals(after.run().closingSession())) {
-      throw rejected("DIFFERENT_SESSIONS", "Only runs for the same two sessions can be compared");
+    if (!before.run().closingSession().equals(after.run().closingSession())) {
+      throw rejected("DIFFERENT_SESSIONS", "Only runs for the same closing session can be compared");
     }
     if (before.result() == null || after.result() == null) {
       throw new RefusedException(Kind.NOT_FOUND, "NOT_CALCULATED", "One of these runs has not been calculated");

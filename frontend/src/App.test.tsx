@@ -443,7 +443,7 @@ test('publishing after silence repeats the same request, and nothing is called p
   const publication = {
     id: 'p1', runId: 'r1', openingDate: '2025-01-02', closingDate: '2025-01-03', revision: 1, risk: 'BREACH',
     jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-05T10:00:00Z',
-    superseded: false, sessionRemoved: false,
+    superseded: false, openingSuperseded: false, rulesReplaced: false, sessionRemoved: false,
   }
   server.all['POST /v1/books/a/runs/r1/publications'] = () => {
     server.all[at('r1/reviews')] = underReview('v2', { review: 'PUBLISHED', decisions: [], publication })
@@ -544,11 +544,48 @@ test('a published report of a date that is no longer a session is not called cur
   const report = {
     id: 'p1', runId: 'r1', openingDate: '2025-01-03', closingDate: '2025-01-06', revision: 1, risk: 'CLEAR',
     jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-07T10:00:00Z',
-    superseded: false, sessionRemoved: true,
+    superseded: false, openingSuperseded: false, rulesReplaced: false, sessionRemoved: true,
   }
   serve({ ...books, 'GET /v1/books/a/publications': { items: [report] } })
   open('/books/a/published')
   await screen.findByText('No longer a session')
   expect(screen.queryByText('Current')).toBeNull()
   expect(screen.getByRole('link', { name: /^Open to print/ })).toBeTruthy()
+})
+
+test('a failed refresh of the book list keeps the page and what was typed', async () => {
+  const server = serve({
+    ...books, [at('r1')]: breaching('SUBMITTED'), [at('r1/bridge')]: bridge, [at('r1/reviews')]: underReview('v1'),
+  })
+  open('/books/a/runs/r1/review')
+  await userEvent.type(await screen.findByLabelText('Comment'), 'A long explanation')
+  const working = server.all['GET /v1/books']
+  server.all['GET /v1/books'] = () =>
+    Promise.resolve(json({ code: 'X', message: 'Down', traceId: 't', problems: [] }, 400))
+  window.dispatchEvent(new Event('visibilitychange'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Down')
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('A long explanation')
+  server.all['GET /v1/books'] = working
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('A long explanation')
+})
+
+test('a published report that is out of date says why', async () => {
+  const report = {
+    id: 'p1', runId: 'r1', openingDate: '2025-01-03', closingDate: '2025-01-06', revision: 1, risk: 'CLEAR',
+    jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-07T10:00:00Z',
+    superseded: false, sessionRemoved: false, openingSuperseded: true, rulesReplaced: false,
+  }
+  serve({
+    ...books,
+    'GET /v1/books/a/publications': {
+      items: [report, { ...report, id: 'p2', openingSuperseded: false, rulesReplaced: true }],
+    },
+  })
+  open('/books/a/published')
+  expect(await screen.findAllByText('Out of date')).toHaveLength(2)
+  expect(screen.getByText(/An earlier session was corrected or/)).toBeTruthy()
+  expect(screen.getByText(/policy or calendar was replaced/)).toBeTruthy()
+  expect(screen.queryByText('Current')).toBeNull()
 })

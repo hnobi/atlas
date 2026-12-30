@@ -253,7 +253,8 @@ public final class ScheduleService {
       try {
         database.inTransaction(c -> {
           BookStore.lock(c, s.book().bookId());
-          boolean first = !set.closingSession().isAfter(s.firstSession());
+          // What it opens from was never expected. The first session itself may have been removed since.
+          boolean first = set.openingSession().isBefore(s.firstSession());
           boolean older = RunStore.currentCutoff(c, s.book(), set.closingSession())
               .filter(current -> i.knowledgeCutoff().isBefore(current)).isPresent();
           if (!older && (first || RunStore.latestClosing(c, s.book(), set.openingSession()).isPresent())) {

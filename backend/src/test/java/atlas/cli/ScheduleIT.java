@@ -250,6 +250,22 @@ class ScheduleIT extends DatabaseTestBase {
     assertTrue(open().contains("MISSING_INPUT 2025-01-09"), open().toString());
   }
 
+  /** The schedule starts on 3 January, which turns out not to be a session. */
+  @Test
+  void theFirstSessionLeftIsCalculated() throws Exception {
+    Path corrected = made.resolve("without-friday.json");
+    Files.writeString(corrected, Files.readString(EXAMPLES.resolve("batches/calendar.json")).replaceAll("\\s", "")
+        .replace("{\"date\":\"2025-01-03\",\"close\":\"16:00\"},", "")
+        .replace("\"closures\":[", "\"closures\":[\"2025-01-03\",").replace("example-1", "example-2"));
+    registerCalendar(corrected);
+    Path set = changed(nextDay, "thursday-to-monday", "2025-01-03", "2025-01-02");
+    Files.copy(corrected, set.resolve("calendar.json"), StandardCopyOption.REPLACE_EXISTING);
+    pin(set, (ObjectNode) JSON.readTree(set.resolve("manifest.json").toFile()));
+    deliver(set, "monday", DUE);
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(1, count("run"));
+  }
+
   private void registerCalendar(Path file) throws IOException {
     assertEquals(0, atlas("register-calendar", ORGANISATION, BOOK, file.toString()).exit());
   }

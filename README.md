@@ -133,10 +133,11 @@ Whoever supplies the files cannot choose the rules they are checked against. Onl
 - If a policy or calendar is registered that would have applied to a run already calculated, that run and the sessions after it are held (`rules_replaced: true` in the history). Import its files again with the new policy or calendar. A policy recorded after a run's knowledge cutoff, or effective after its session, does not hold it. In the first case the review page says that a later policy exists.
 - Once a session has been calculated, a set with an earlier cutoff cannot bring back a policy that was replaced by then.
 - The calendar registered last decides what is a session. If it no longer has a run's closing session, the run, any report published from it and any import waiting for that date are marked. They need nothing more and hold nothing. The report's bytes do not change.
+- A published report is listed as out of date once an earlier session it follows from is corrected, or its policy or calendar is replaced. Import and publish the session again to replace it.
 
 A book grows from its first run one session at a time, so a session after a gap is refused until the missing ones are calculated.
 
-Submitting the same inputs again returns the same run. If a correction turns out to be wrong, import the original files again in the browser: they become a new revision that needs its own review. Submitting changed inputs for the same sessions creates the next revision. If an earlier session is corrected, all later runs keep their reports but show `opening_superseded: true` in the history, and submitting them again, oldest first, opens them from the corrected close. Database triggers refuse to update or delete stored inputs and results.
+Submitting the same inputs again returns the same run. If a correction turns out to be wrong, import the original files again in the browser: they become a new revision that needs its own review. Submitting changed inputs for the same closing session creates the next revision. If an earlier session is corrected, all later runs keep their reports but show `opening_superseded: true` in the history, and submitting them again, oldest first, opens them from the corrected close. Database triggers refuse to update or delete stored inputs and results.
 
 `show` uses the exit codes above. `work` exits 3 if a job failed unexpectedly. The database tests need Docker and run with `verify`, which `package` does not:
 

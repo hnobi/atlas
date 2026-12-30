@@ -176,6 +176,9 @@ function Side({ title, run, by }: { title: string; run: Run; by: Changes['before
           </Link>
           , recorded {utc(run.recordedAt)}
         </Fact>
+        <Fact name="Session">
+          {run.openingDate} to {run.closingDate}
+        </Fact>
         <Fact name="Knowledge cutoff">{utc(run.knowledgeCutoff)}</Fact>
         <Fact name="Files imported by">{by?.importedBy ?? run.submittedBy}</Fact>
         <Fact name="Reason given">{by?.reason ?? 'None'}</Fact>

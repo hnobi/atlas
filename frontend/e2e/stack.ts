@@ -79,7 +79,7 @@ export default async function start() {
     // Its policy is replaced while a run is under review.
     atlas('register', ORGANISATION, 'Rules book')
     register('Rules book', exampleFor('Rules book'))
-    for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST']] as const) {
+    for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER'], ['mo', 'PORTFOLIO_MANAGER']] as const) {
       atlas('grant', ORGANISATION, 'Rules book', who, role)
     }
     process.env.ATLAS_CLI = JSON.stringify({ java: JAVA, jar: JAR, db: env.ATLAS_DB_URL, password })
