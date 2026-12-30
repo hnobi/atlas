@@ -39,7 +39,7 @@ public record Mandate(
       "effective_from", "recorded_at", "profile", "valuation_policy_id", "max_weight", "equity_shock", "usd_shock");
 
   public static Mandate read(byte[] content) {
-    JsonNode root = StrictJson.parse(content);
+    JsonNode root = StrictJson.settings(content);
     requireOnly(root, FIELDS, "policy");
     Profile profile = switch (text(root, "profile", "policy")) {
       case "POSITIONS_ONLY" -> Profile.POSITIONS_ONLY;

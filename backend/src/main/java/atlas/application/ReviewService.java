@@ -226,7 +226,7 @@ public final class ReviewService {
     }
     if (run.openingRejected()) {
       reasons.add(new Reason(Kind.CONFLICT, "OPENING_REJECTED",
-          "An earlier session was rejected. It has to be approved or corrected first"));
+          "An earlier session was rejected. It, or a correction of it, has to be approved first"));
     }
     if (now.correctionWaiting()) {
       reasons.add(new Reason(Kind.CONFLICT, "CORRECTION_WAITING",

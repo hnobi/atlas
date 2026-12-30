@@ -163,12 +163,14 @@ class ApiController {
         && (risk == null || RISK.contains(risk)) && (review == null || REVIEW.contains(review)),
         "Unknown job, data, risk or review state");
     require(order.equals("newest") || order.equals("attention"), "order must be newest or attention");
+    require(submittedBy == null || submittedBy.indexOf('\0') < 0, "submittedBy must be text");
     boolean urgent = order.equals("attention");
     Cursor after = null;
     if (cursor != null) {
       try {
         String[] parts = cursor.split("_", 3);
         after = new Cursor(Integer.parseInt(parts[0]), LocalDate.parse(parts[1]), UUID.fromString(parts[2]));
+        require(parts[1].length() == 10, "cursor must be a nextCursor from an earlier page"); // No year beyond 9999.
       } catch (DateTimeParseException | IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
         throw new InvalidInputException("cursor must be a nextCursor from an earlier page");
       }

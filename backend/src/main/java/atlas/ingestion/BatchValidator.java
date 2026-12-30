@@ -172,7 +172,8 @@ public final class BatchValidator {
         return null;
       }
       String text = SourceFile.utf8(file.content());
-      records = CsvReader.read(text.startsWith("\uFEFF") ? text.substring(1) : text);
+      records = CsvReader.read(text.startsWith("\uFEFF") ? text.substring(1) : text,
+          batch.rowCount() + 2); // The header, the declared rows and one that should not be there.
     } catch (InvalidInputException e) {
       report(Code.UNREADABLE_FILE, name, e.getMessage());
       return null;
@@ -188,6 +189,10 @@ public final class BatchValidator {
       return null;
     }
 
+    if (records.size() - 1 > batch.rowCount()) {
+      report(Code.ROW_COUNT_MISMATCH, name, "Manifest declares " + batch.rowCount() + " rows, file has more");
+      return null;
+    }
     List<BatchRow> rows = new ArrayList<>();
     for (CsvRecord record : records.subList(1, records.size())) {
       Map<String, String> values = new LinkedHashMap<>();

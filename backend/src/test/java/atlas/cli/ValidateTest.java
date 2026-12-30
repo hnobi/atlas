@@ -123,6 +123,28 @@ class ValidateTest extends BatchSetTestBase {
     assertError(validate().onlyError(), "ROW_COUNT_MISMATCH", "activity.csv", null, null, null);
   }
 
+  /** Twelve million blank lines would each become a row and an error. */
+  @Test
+  void aFileWithMoreRowsThanDeclaredIsNotReadToTheEnd() throws IOException {
+    String header = Files.readString(dir.resolve("activity.csv")).lines().findFirst().orElseThrow() + "\n";
+    supply("activity.csv", header + "\n".repeat(12_000_000) + "\"never closed", 1);
+    Outcome r = validate();
+    assertEquals(List.of("ROW_COUNT_MISMATCH"), r.codes());
+    assertTrue(r.json().get("batches").get(3).get("rows_read").isNull(), "it is not known how many there are");
+  }
+
+  @Test
+  void aManifestCannotDeclareOrHoldMoreThanAnyBookNeeds() throws IOException {
+    editBatch("activity.csv", b -> b.put("row_count", 60_000));
+    editBatch("prices-closing.csv", b -> b.put("row_count", 60_000));
+    assertEquals(2, validate().exit());
+    assertTrue(validate().text().contains("at most 100000 rows together"));
+    copyAgain();
+    Files.writeString(dir.resolve("manifest.json"),
+        Files.readString(dir.resolve("manifest.json")) + " ".repeat(1024 * 1024));
+    assertTrue(validate().text().contains("larger than 1 MB"));
+  }
+
   @Test
   void anEmptyActivityFileIsFineButAMissingOneIsNot() throws IOException {
     String header = Files.readString(dir.resolve("activity.csv")).lines().findFirst().orElseThrow() + "\n";

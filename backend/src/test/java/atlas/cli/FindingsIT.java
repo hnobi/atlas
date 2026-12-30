@@ -543,4 +543,51 @@ class FindingsIT extends ApiTestBase {
   private ScheduleService at(Instant now) {
     return new ScheduleService(Database.from(environment), Clock.fixed(now, ZoneOffset.UTC));
   }
+
+  // The review of 4330cbf..9323edb.
+
+  /** Atlas cannot tell a correction from the same files imported again, so only an approval counts. */
+  @Test
+  void aNewRevisionAloneDoesNotLiftARejection() throws Exception {
+    String friday = calculated(dir);
+    calculated(nextDay);
+    Session rita = reviewer();
+    rejected(rita, friday);
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T08:00:01Z"));
+    String again = calculated(dir);
+    String monday = calculated(nextDay);
+    assertEquals(List.of("OPENING_REJECTED"), reasons(analyst, runPath(monday), "SUBMIT"));
+    assertFalse(status().hasNonNull("lastReadySession"));
+    submitted(again, null);
+    assertEquals(List.of("OPENING_REJECTED"), reasons(analyst, runPath(monday), "SUBMIT"));
+    String path = runPath(again);
+    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of("x1"), "Agreed").status());
+    assertEquals(List.of(), reasons(analyst, runPath(monday), "SUBMIT"));
+  }
+
+  @Test
+  void rejectingAReplacedRunDoesNotHoldWhatOpensFromAnApprovedOne() throws Exception {
+    String old = calculated(dir);
+    submitted(old, null);
+    replace("prices-closing.csv", "243.36", "243.40");
+    String corrected = calculated(dir);
+    replaceInNextDay("prices-opening.csv", "243.36", "243.40");
+    String monday = calculated(nextDay);
+    submitted(corrected, null);
+    Session rita = reviewer();
+    String path = runPath(corrected);
+    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of("x1"), "Agreed").status());
+    path = runPath(old);
+    assertEquals(201, decide(rita, path, version(rita, path), "REJECT", List.of(), "Replaced").status());
+    assertEquals(List.of(), reasons(analyst, runPath(monday), "SUBMIT"));
+  }
+
+  @Test
+  void aFilterThatCannotMatchIsTheCallersMistake() throws Exception {
+    for (String query : List.of("submittedBy=%00", "submittedBy=ana%00",
+        "cursor=0_%2B999999999-01-01_00000000-0000-0000-0000-000000000000",
+        "cursor=0_-0001-01-01_00000000-0000-0000-0000-000000000000")) {
+      assertEquals(400, analyst.get("/v1/books/" + bookId + "/runs?" + query).status(), query);
+    }
+  }
 }

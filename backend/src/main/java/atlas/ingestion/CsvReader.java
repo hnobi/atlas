@@ -13,10 +13,11 @@ final class CsvReader {
     this.text = text;
   }
 
-  static List<CsvRecord> read(String text) throws CsvFormatException {
+  /** Stops after the given number of records, so a file cannot use more memory than its row count allows. */
+  static List<CsvRecord> read(String text, int limit) throws CsvFormatException {
     CsvReader reader = new CsvReader(text);
     List<CsvRecord> records = new ArrayList<>();
-    while (reader.at < text.length()) {
+    while (reader.at < text.length() && records.size() < limit) {
       records.add(reader.record());
     }
     return records;

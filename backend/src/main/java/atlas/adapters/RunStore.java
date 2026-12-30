@@ -218,8 +218,9 @@ public final class RunStore {
   /**
    * The runs of one book. The first two parameters are its ID and the result of changed(). An opening is
    * superseded if the run it came from was corrected or its rules replaced, or did not exist yet and now does, or
-   * if sessions before it are missing. The same then holds for every session that follows from it. One is rejected
-   * from the rejection until its approval, and holds what follows from it too, unless a correction replaced it.
+   * if sessions before it are missing. The same then holds for every session that follows from it. A session is
+   * rejected from the rejection of one revision until that or a later one is approved, and holds what follows from
+   * it too. A new revision alone changes nothing, because it may hold the same figures.
    */
   static final String RUNS = """
       with recursive target as (select ?::uuid as book_id, ?::jsonb as changed),
@@ -235,10 +236,11 @@ public final class RunStore {
         select n.id from reopened o join run n on n.previous_run_id = o.id),
       refused as (
         select r.id from run r join target on target.book_id = r.book_id
-        join review_event e on e.run_id = r.id and e.action = 'REJECT'
-        where not exists (select 1 from review_event a where a.run_id = r.id and a.action = 'APPROVE'
-            and a.position > e.position)
-          and not exists (select 1 from run q where q.supersedes_id = r.id)),
+        where not exists (select 1 from run q where q.supersedes_id = r.id)
+          and (select e.action from run q join review_event e on e.run_id = q.id
+            where q.book_id = r.book_id and q.closing_session = r.closing_session
+              and e.action in ('REJECT', 'APPROVE')
+            order by q.revision desc, e.position desc limit 1) = 'REJECT'),
       doubted as (
         select n.id from refused f join run n on n.previous_run_id = f.id
         union

@@ -131,8 +131,8 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
       )}
       {run.openingRejected && (
         <p className="notice bad">
-          <strong>Opens from a rejected session.</strong> A reviewer rejected an earlier session. It has to be approved
-          or corrected before this one can be submitted, approved or published.
+          <strong>Opens from a rejected session.</strong> A reviewer rejected an earlier session. That one, or a
+          correction of it, has to be approved before this one can be submitted, approved or published.
         </p>
       )}
       {run.data === 'BLOCKED' && (

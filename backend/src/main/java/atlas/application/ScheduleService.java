@@ -108,8 +108,9 @@ public final class ScheduleService {
     for (Schedule s : database.inTransaction(ScheduleStore::active)) {
       try {
         check(s);
-      } catch (RuntimeException e) {
-        first = first == null ? e : first;
+      } catch (RuntimeException | Error e) { // Running out of memory in one book, for example.
+        RuntimeException fault = e instanceof RuntimeException r ? r : new IllegalStateException(e);
+        first = first == null ? fault : first;
       }
     }
     if (first != null) {

@@ -20,7 +20,15 @@ final class StrictJson {
       .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
       .build();
 
+  private static final int MAX_SETTINGS_BYTES = 1024 * 1024;
+
   private StrictJson() {}
+
+  /** For a manifest, policy or calendar. None is ever large, and parsing takes many times its size in memory. */
+  static JsonNode settings(byte[] content) {
+    require(content.length <= MAX_SETTINGS_BYTES, "A manifest, policy or calendar is larger than 1 MB");
+    return parse(content);
+  }
 
   static JsonNode parse(byte[] content) {
     try {
