@@ -1,7 +1,50 @@
-private/
-.env*
-*.secret
+
+# development workflow
+/CLAUDE.md
+/PROGRESS.md
+/Pilot.md
+/prompts/
+/Atlas-Preview.html
+/Atlas-Product-Specification.md
+/Atlas-Day-Zero.md
+.claude/settings.local.json
+
+# Java
+target/
+*.class
+*.log
+
+# Frontend
+node_modules/
+dist/
+.next/
+coverage/
+
+# Python
 __pycache__/
 *.pyc
-target/
-node_modules/
+.venv/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.secret
+
+# Private financial data
+private/
+data/raw/
+data/imports/
+data/exports/
+
+# Operating system
+.DS_Store
+
+

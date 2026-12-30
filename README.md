@@ -285,7 +285,7 @@ The example calendar ended in January 2025, so later sessions in it and the end 
 
 ## Benchmark
 
-Times one generated book of 100, 1,000, 10,000 and 16,000 holdings. The last is the most that the row limit allows. It needs Docker and about 7 minutes. Leave the computer alone while it runs. PROGRESS.md has the results.
+Times one generated book of 100, 1,000, 10,000 and 16,000 holdings. The last is the most that the row limit allows. It needs Docker and about 7 minutes. Leave the computer alone while it runs. On an Apple M2 Pro with 1 GB for the server, a book of 10,000 holdings was calculated and stored in 0.6 s and its value bridge took 0.4 s (medians).
 
 ```sh
 cd backend
@@ -297,6 +297,8 @@ cd backend
 The tables, the raw figures and every query plan are written to `backend/target/benchmark`. The files are the same every time, but the times depend on the computer.
 
 ## Claude Code
+
+The working files `CLAUDE.md`, `PROGRESS.md`, `Pilot.md` and `prompts/` are kept on the author's computer and are not in this repository. The instructions below need them.
 
 Open Claude Code in the extracted atlas folder and paste the first instruction.
 
