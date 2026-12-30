@@ -13,16 +13,27 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /** SQL for decisions, publications and who read them. Callers own the transaction. */
 public final class ReviewStore {
   public record ReviewEvent(UUID id, String action, String actor, String comment, List<String> acknowledged,
       OffsetDateTime decidedAt) {}
 
-  /** The replacement is the newest publication of a later revision, if there is one. */
+  /**
+   * The replacement is the newest publication of a later revision, if there is one. A report never changes, but its
+   * session may have been removed from the calendar since.
+   */
   public record Publication(UUID id, UUID organisationId, UUID runId, long position, LocalDate openingSession,
       LocalDate closingSession, int revision, String riskState, String jsonSha256, String htmlSha256,
-      String approvedBy, String publishedBy, OffsetDateTime publishedAt, boolean superseded, UUID replacement) {}
+      String approvedBy, String publishedBy, OffsetDateTime publishedAt, boolean superseded, UUID replacement,
+      boolean sessionRemoved) {
+    private Publication checked(Predicate<LocalDate> removed) {
+      return new Publication(id, organisationId, runId, position, openingSession, closingSession, revision, riskState,
+          jsonSha256, htmlSha256, approvedBy, publishedBy, publishedAt, superseded, replacement,
+          removed.test(closingSession));
+    }
+  }
 
   public enum Access { STORED_REPORT, PUBLISHED_JSON, PUBLISHED_HTML }
 
@@ -44,7 +55,7 @@ public final class ReviewStore {
       r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
       r.getInt("revision"), r.getString("risk_state"), r.getString("json_sha256"), r.getString("html_sha256"),
       r.getString("approved_by"), r.getString("published_by"), r.getObject("published_at", OffsetDateTime.class),
-      r.getBoolean("superseded"), uuid(r, "replacement"));
+      r.getBoolean("superseded"), uuid(r, "replacement"), false);
 
   private ReviewStore() {}
 
@@ -82,21 +93,26 @@ public final class ReviewStore {
     return id;
   }
 
-  public static Optional<Publication> publicationOf(Connection c, UUID runId) throws SQLException {
-    return one(c, PUBLICATIONS + "where p.run_id = ?", PUBLICATION, runId);
+  public static Optional<Publication> publicationOf(Connection c, UUID bookId, UUID runId)
+      throws SQLException {
+    Predicate<LocalDate> removed = ReferenceStore.removedSessions(c, bookId);
+    return one(c, PUBLICATIONS + "where p.run_id = ?", PUBLICATION, runId).map(p -> p.checked(removed));
   }
 
   public static Optional<Publication> publication(Connection c, UUID bookId, UUID runId, UUID id)
       throws SQLException {
+    Predicate<LocalDate> removed = ReferenceStore.removedSessions(c, bookId);
     return one(c, PUBLICATIONS + "where r.book_id = ? and p.run_id = ? and p.id = ?", PUBLICATION,
-        bookId, runId, id);
+        bookId, runId, id).map(p -> p.checked(removed));
   }
 
   /** Newest first. Before is the position of the last one already seen, or null. */
   public static List<Publication> publications(Connection c, UUID bookId, Long before, int limit)
       throws SQLException {
+    Predicate<LocalDate> removed = ReferenceStore.removedSessions(c, bookId);
     return many(c, PUBLICATIONS + "where r.book_id = ? and (?::bigint is null or p.position < ?) "
-        + "order by p.position desc limit ?", PUBLICATION, bookId, before, before, limit);
+        + "order by p.position desc limit ?", PUBLICATION, bookId, before, before, limit)
+        .stream().map(p -> p.checked(removed)).toList();
   }
 
   public static byte[] artifact(Connection c, UUID organisation, String sha256) throws SQLException {

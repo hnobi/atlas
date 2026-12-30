@@ -71,10 +71,11 @@ final class Views {
   /** An accepted import, with the latest run made from it. Repeated means that the same files were replaced before. */
   record ImportView(UUID manifestId, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff,
       String importedBy, Instant receivedAt, @Nullable UUID runId, boolean runSuperseded,
-      boolean repeated, @Nullable String reason) {
+      boolean repeated, boolean sessionRemoved, @Nullable String reason) {
     static ImportView of(ImportEntry i) {
       return new ImportView(i.manifestId(), i.openingSession(), i.closingSession(), i.knowledgeCutoff().toInstant(),
-          i.importedBy(), i.receivedAt().toInstant(), i.runId(), i.runSuperseded(), i.repeated(), i.reason());
+          i.importedBy(), i.receivedAt().toInstant(), i.runId(), i.runSuperseded(), i.repeated(), i.sessionRemoved(),
+          i.reason());
     }
   }
 
@@ -201,11 +202,12 @@ final class Views {
   /** The replacement is a later revision's publication. Superseded without one means it is not published yet. */
   record PublicationView(UUID id, UUID runId, LocalDate openingDate, LocalDate closingDate, int revision,
       @Schema(allowableValues = {"CLEAR", "BREACH"}) String risk, String jsonSha256, String htmlSha256,
-      String approvedBy, String publishedBy, Instant publishedAt, boolean superseded, @Nullable UUID replacementId) {
+      String approvedBy, String publishedBy, Instant publishedAt, boolean superseded, @Nullable UUID replacementId,
+      boolean sessionRemoved) {
     static PublicationView of(Publication p) {
       return new PublicationView(p.id(), p.runId(), p.openingSession(), p.closingSession(), p.revision(),
           p.riskState(), p.jsonSha256(), p.htmlSha256(), p.approvedBy(), p.publishedBy(),
-          p.publishedAt().toInstant(), p.superseded(), p.replacement());
+          p.publishedAt().toInstant(), p.superseded(), p.replacement(), p.sessionRemoved());
     }
   }
 

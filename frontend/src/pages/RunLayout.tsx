@@ -114,7 +114,7 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
       {run.sessionRemoved && (
         <p className="notice">
           <strong>No longer a session.</strong> The registered calendar has none on {run.closingDate}, so this run needs
-          nothing more and cannot be published.
+          nothing more{run.review === 'PUBLISHED' ? '. Its published report is marked.' : ' and cannot be published.'}
         </p>
       )}
       {run.rulesReplaced && (

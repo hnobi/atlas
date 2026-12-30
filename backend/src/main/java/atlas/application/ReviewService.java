@@ -162,7 +162,7 @@ public final class ReviewService {
     GrantedBook book = BookService.find(c, actor, bookId);
     boolean waiting = BookStore.correctionWaiting(c, bookId, run.closingSession());
     return new Case(book, run, book.revision(), waiting, ReviewStore.events(c, runId),
-        ReviewStore.publicationOf(c, runId).orElse(null), ReferenceStore.laterPolicy(c, bookId, runId)
+        ReviewStore.publicationOf(c, bookId, runId).orElse(null), ReferenceStore.laterPolicy(c, bookId, runId)
             .map(m -> m.id() + " version " + m.version() + ", recorded " + m.recordedAt()).orElse(null));
   }
 

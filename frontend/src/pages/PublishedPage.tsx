@@ -80,6 +80,13 @@ export function PublishedPage() {
 }
 
 function Status({ publication: p }: { publication: Publication }) {
+  if (p.sessionRemoved) {
+    return (
+      <>
+        <Badge text="No longer a session" tone="warn" /> The calendar was corrected after this was published
+      </>
+    )
+  }
   if (!p.superseded) return <Badge text="Current" tone="good" />
   return (
     <>

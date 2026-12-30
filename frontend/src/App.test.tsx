@@ -35,7 +35,7 @@ const run = (submittedBy: string) => ({
 })
 const waitingImport = {
   manifestId: 'm1', openingDate: '2025-01-02', closingDate: '2025-01-03', knowledgeCutoff: '2025-01-04T08:00:00Z',
-  importedBy: 'olga', receivedAt: '2025-01-04T09:00:00Z', runSuperseded: false, repeated: false,
+  importedBy: 'olga', receivedAt: '2025-01-04T09:00:00Z', runSuperseded: false, repeated: false, sessionRemoved: false,
 }
 
 type Answer = unknown | ((request: Request) => Promise<Response>)
@@ -443,7 +443,7 @@ test('publishing after silence repeats the same request, and nothing is called p
   const publication = {
     id: 'p1', runId: 'r1', openingDate: '2025-01-02', closingDate: '2025-01-03', revision: 1, risk: 'BREACH',
     jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-05T10:00:00Z',
-    superseded: false,
+    superseded: false, sessionRemoved: false,
   }
   server.all['POST /v1/books/a/runs/r1/publications'] = () => {
     server.all[at('r1/reviews')] = underReview('v2', { review: 'PUBLISHED', decisions: [], publication })
@@ -526,4 +526,29 @@ test('a run of a date that is no longer a session has no action, and refused imp
   expect(screen.queryByRole('button', { name: /^Recalculate/ })).toBeNull()
   expect(screen.getByText(/scheduled import closing 2025-01-06 cannot be calculated/)).toBeTruthy()
   expect(screen.getByText(/session closing 2025-01-06 was replaced/)).toBeTruthy()
+})
+
+test('a waiting import of a date that is no longer a session cannot be calculated', async () => {
+  serve({
+    ...books,
+    'GET /v1/books/a/runs': { items: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [{ ...waitingImport, sessionRemoved: true }] },
+  })
+  open('/books/a/runs')
+  await screen.findByText('No longer a session')
+  expect(screen.getByText('Nothing to do')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Calculate/ })).toBeNull()
+})
+
+test('a published report of a date that is no longer a session is not called current', async () => {
+  const report = {
+    id: 'p1', runId: 'r1', openingDate: '2025-01-03', closingDate: '2025-01-06', revision: 1, risk: 'CLEAR',
+    jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-07T10:00:00Z',
+    superseded: false, sessionRemoved: true,
+  }
+  serve({ ...books, 'GET /v1/books/a/publications': { items: [report] } })
+  open('/books/a/published')
+  await screen.findByText('No longer a session')
+  expect(screen.queryByText('Current')).toBeNull()
+  expect(screen.getByRole('link', { name: /^Open to print/ })).toBeTruthy()
 })

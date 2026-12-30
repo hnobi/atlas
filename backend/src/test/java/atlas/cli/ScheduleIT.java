@@ -201,6 +201,59 @@ class ScheduleIT extends DatabaseTestBase {
     assertEquals(List.of(), open());
   }
 
+  @Test
+  void aSetThatOpensFromARemovedSessionIsReported() throws Exception {
+    deliver(dir, "friday", DUE);
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(0, atlas("work").exit());
+    deliver(thirdDay(), "tuesday", DUE);
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(List.of(), open(), "it only waits for Monday");
+
+    registerCalendar(withoutMonday());
+    at(DUE.plusSeconds(180)).check();
+    assertEquals(1, open().size(), open().toString());
+    assertTrue(open().getFirst().startsWith("IMPORT_REFUSED "), open().toString());
+    deliver(fridayToTuesday(), "tuesday-again", DUE);
+    at(DUE.plusSeconds(240)).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE.plusSeconds(240)).check();
+    assertEquals(2, count("run"));
+    assertEquals(List.of(), open());
+  }
+
+  @Test
+  void aScheduledImportOfARemovedSessionNeedsNobody() throws Exception {
+    deliver(nextDay, "monday", DUE);
+    at(DUE.plusSeconds(60)).check();
+    registerCalendar(withoutMonday());
+    deliver(dir, "friday", DUE);
+    at(DUE.plusSeconds(120)).check();
+    assertEquals(0, atlas("work").exit());
+    at(NEXT_DUE.plusSeconds(60)).check();
+    assertEquals(1, count("run"));
+    assertEquals(List.of(), open());
+  }
+
+  @Test
+  void theScheduleFollowsTheRegisteredCalendar() throws Exception {
+    registerCalendar(withoutMonday());
+    at(NEXT_DUE).check();
+    assertEquals(List.of("MISSING_INPUT 2025-01-03"), open(), "6 January is no session now");
+
+    Path added = made.resolve("added.json");
+    Files.writeString(added, Files.readString(withoutMonday()).replace("example-2", "example-3")
+        .replace("{\"date\":\"2025-01-10\"", "{\"date\":\"2025-01-09\",\"close\":\"16:00\"},{\"date\":\"2025-01-10\"")
+        .replace(",\"2025-01-09\"]", "]"));
+    registerCalendar(added);
+    at(Instant.parse("2025-01-10T03:00:00Z")).check();
+    assertTrue(open().contains("MISSING_INPUT 2025-01-09"), open().toString());
+  }
+
+  private void registerCalendar(Path file) throws IOException {
+    assertEquals(0, atlas("register-calendar", ORGANISATION, BOOK, file.toString()).exit());
+  }
+
   private void register() throws IOException {
     assertEquals(0, atlas("register-policy", ORGANISATION, BOOK, dir.resolve("policy.json").toString()).exit());
   }

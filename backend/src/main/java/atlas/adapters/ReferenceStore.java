@@ -5,6 +5,7 @@ import static atlas.adapters.Sql.many;
 import static atlas.adapters.Sql.uuid;
 
 import atlas.adapters.RunStore.BookKey;
+import atlas.domain.TradingCalendar;
 import atlas.ingestion.CalendarReader;
 import atlas.ingestion.Mandate;
 import atlas.ingestion.Rules;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /** SQL for the policies and calendars registered for a book. Callers own the transaction. */
 public final class ReferenceStore {
@@ -45,6 +47,19 @@ public final class ReferenceStore {
             .map(r -> new Rules.Calendar(r.file().sha256(), CalendarReader.read(r.file().content()))).toList());
   }
 
+  /** The calendar that decides what is a session, or empty if none is registered. */
+  public static Optional<TradingCalendar> latestCalendar(Connection c, UUID bookId) throws SQLException {
+    List<Reference> calendars = all(c, bookId, Kind.CALENDAR);
+    return calendars.isEmpty() ? Optional.empty()
+        : Optional.of(CalendarReader.read(calendars.getLast().file().content()));
+  }
+
+  /** Tells whether a date that was a session once is none of the latest calendar. */
+  static Predicate<LocalDate> removedSessions(Connection c, UUID bookId) throws SQLException {
+    Optional<TradingCalendar> latest = latestCalendar(c, bookId);
+    return date -> latest.isPresent() && latest.get().isNoSession(date);
+  }
+
   /** What became of a run's rules after it was calculated. */
   enum Change { RULES_REPLACED, SESSION_REMOVED }
 
@@ -64,9 +79,10 @@ public final class ReferenceStore {
   /** The current runs of a book whose rules have been replaced since, or were never registered. */
   static Map<UUID, Change> changed(Connection c, UUID bookId) throws SQLException {
     Rules rules = rules(c, bookId);
+    Predicate<LocalDate> removed = removedSessions(c, bookId);
     Map<UUID, Change> changed = new HashMap<>();
     for (Used u : used(c, bookId)) {
-      if (rules.sessionRemoved(u.use())) {
+      if (removed.test(u.use().closing())) {
         changed.put(u.run(), Change.SESSION_REMOVED);
       } else if (rules.refusal(u.use()).isPresent()) {
         changed.put(u.run(), Change.RULES_REPLACED);

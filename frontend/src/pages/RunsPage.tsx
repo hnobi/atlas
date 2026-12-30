@@ -277,14 +277,17 @@ function Waiting({ imports, canRun, busy, onCalculate }: CalculateProps & { impo
           {imports.map((i) => (
             <tr key={i.manifestId}>
               <th scope="row">
-                {i.closingDate} {i.repeated && <Badge text="Replaces a correction" tone="warn" />}
+                {i.closingDate} {i.repeated && <Badge text="Replaces a correction" tone="warn" />}{' '}
+                {i.sessionRemoved && <Badge text="No longer a session" tone="plain" />}
               </th>
               <td>{i.openingDate}</td>
               <td>{utc(i.knowledgeCutoff)}</td>
               <td>{i.importedBy}</td>
               <td>{utc(i.receivedAt)}</td>
               <td>
-                {canRun ? (
+                {i.sessionRemoved ? (
+                  'Nothing to do'
+                ) : canRun ? (
                   <button type="button" disabled={busy} onClick={() => onCalculate(i)}>
                     Calculate<span className="hidden"> the session closing {i.closingDate}</span>
                   </button>

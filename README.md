@@ -132,7 +132,7 @@ Whoever supplies the files cannot choose the rules they are checked against. Onl
 - After upgrading a database made before these commands, run `atlas migrate` and then register each book's policy and calendar. Until then its new sets are refused and its stored runs cannot be submitted, approved or published. No stored result changes.
 - If a policy or calendar is registered that would have applied to a run already calculated, that run and the sessions after it are held (`rules_replaced: true` in the history). Import its files again with the new policy or calendar. A policy recorded after a run's knowledge cutoff, or effective after its session, does not hold it. In the first case the review page says that a later policy exists.
 - Once a session has been calculated, a set with an earlier cutoff cannot bring back a policy that was replaced by then.
-- If a corrected calendar no longer has a run's closing session, the run is marked and needs nothing more.
+- The calendar registered last decides what is a session. If it no longer has a run's closing session, the run, any report published from it and any import waiting for that date are marked. They need nothing more and hold nothing. The report's bytes do not change.
 
 A book grows from its first run one session at a time, so a session after a gap is refused until the missing ones are calculated.
 
@@ -274,7 +274,7 @@ The example calendar ended in January 2025, so later sessions in it and the end 
 
 - **Inbox:** one folder per set, with its `manifest.json`. A folder is read once nothing in it has changed for a minute. Atlas changes nothing in it. `atlas validate FOLDER/manifest.json` shows why a set was refused.
 - **Older files:** a set whose knowledge cutoff is earlier than that of the current run is imported but not calculated. An analyst may still do so.
-- **Deadline:** counted from the exchange's close. `PT6H` is six hours. Run `atlas schedule` again to change anything, including the calendar, which it also registers, or `atlas unschedule` to stop.
+- **Deadline:** counted from the exchange's close. `PT6H` is six hours. A calendar registered later counts from the next check. Run `atlas schedule` again to change anything else, or `atlas unschedule` to stop.
 - **Alerts:** always written to the log. Set `ATLAS_ALERT_URL` to also send each one as JSON to a web address you control. It contains IDs, the kind and the session, and no names or figures. An alert that is not accepted is sent again.
 - **Health:** `atlas status` prints the queue, latency and incident figures. It exits 1 if someone has to look, including when the schedule itself has not run for five minutes.
 - **Recovery:** `atlas verify` recomputes every digest and recalculates every run. Before resuming on a restored database, stop the server, check `latest_import` and `latest_run` for what was lost since the backup, then point `ATLAS_DB_URL` at it. A backup holds everything Atlas does and is not encrypted, so keep it somewhere protected.

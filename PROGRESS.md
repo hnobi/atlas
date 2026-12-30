@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed and a hold on runs whose policy or calendar was replaced. The five defects of the review of `4330cbf..89d488d` are fixed on `review-fixes-2`. Awaiting an independent review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
+**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed and a hold on runs whose policy or calendar was replaced. The five defects of the review of `4330cbf..89d488d` are fixed, and the six of the review of `4330cbf..5f29999` on `review-fixes-3`. Awaiting an independent review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
 
 Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -30,6 +30,7 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | Review fixes test strength | Sixteen deliberate faults, at least one for each fix, each made its test fail. One-off, not saved | |
 | Hold on replaced rules | 147 unit tests, 88 on PostgreSQL (6 of them in `ReferenceHoldIT`), 33 component and 9 browser tests passed. An approved run is not published once its policy is replaced, a later session waits for it, and the same files with the new policy release both. A policy that did not apply yet holds nothing. A corrected calendar holds only the sessions it changes. In Chrome, the run, its review page and the queue say so at 1440 and 390 px. The history of 1,000 held sessions, with invented runs, takes under a second. Eight deliberate faults were caught | Review |
 | Second review fixes | 147 unit tests, 95 on PostgreSQL (17 of them in `FindingsIT`, 14 in `ScheduleIT`), 35 component and 9 browser tests passed. All seven new PostgreSQL tests failed before the fixes. Ten deliberate faults were each caught. A database of `89d488d` was upgraded: both stored runs recalculate and neither is held. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A history of 1,002 invented runs took 0.7 s. The set in `investigate.spec.ts` that brought the old limit back with an earlier cutoff now keeps the later policy, because the other is refused |
+| Third review fixes | 147 unit tests, 102 on PostgreSQL (21 of them in `FindingsIT`, 17 in `ScheduleIT`), 37 component and 9 browser tests passed. All seven new PostgreSQL tests failed before the fixes. Nine deliberate faults were each caught. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A database of `5f29999` reads the same, without a new migration. A history of 1,002 invented runs took 0.8 s |
 | E1 test strength | Fourteen deliberate faults each made a suite fail: deadline ignored, later session not held back, half-copied set taken, refused set not reported, missing inbox not reported, set for another book taken, unusual folder name repeated, undelivered alert forgotten, ending calendar not reported, resolved incident left open, damaged run not noticed, backup checksum not compared, backup readable by others, late session shown twice. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
@@ -92,7 +93,7 @@ Choices made while fixing them:
 
 Still open:
 
-- A waiting import cannot be dismissed. It stays listed until it is calculated.
+- A waiting import cannot be dismissed. It stays listed until it is calculated. One of a date that is no longer a session stays listed too, but holds nothing.
 - Symbols that differ only in case may be real in some feeds, for example preferred shares. Check against the real source.
 - A manifest with a bad offset that was imported before the fix still makes the lists fail.
 - A yesterday's price relabelled as today's needs an independent valuation to be noticed. Receipt times and source names are what the manifest says.
@@ -110,6 +111,19 @@ Made by the author in the same session, so not independent. All five were reprod
 | 5. A run of a date removed from the calendar needed attention for ever | Marked as no longer a session. It needs nobody and cannot be published |
 
 A first import with an early cutoff still uses the older policy, which is right for a set that was really made then. The reviewer sees the warning and decides. The published report does not repeat it.
+
+## Review of `4330cbf..5f29999`
+
+Made by the author in the same session, so not independent. All six were reproduced first. The first five had one cause: a corrected calendar reached finished runs and nothing else. Now the calendar registered last answers for all of them.
+
+| Defect | Fix |
+|---|---|
+| 1. An import waiting for a removed session held every later one for good | It holds nothing and is not counted. It stays listed, marked, without a Calculate button |
+| 2. A scheduled set that opens from a removed session waited for ever without an incident | A set that waits is checked too, and gets `IMPORT_REFUSED` |
+| 3. The published report of a removed session was still called current | Marked in the list. Its bytes do not change |
+| 4. The schedule kept the calendar it was set with | It uses the one registered last |
+| 5. A removed session was listed as missing | It is not |
+| 6. The last ready session could be one that is held | Held runs do not count, including those waiting for a correction |
 
 ## B1 choices where the contract is silent
 

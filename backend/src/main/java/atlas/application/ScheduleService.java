@@ -7,6 +7,7 @@ import atlas.adapters.BookStore;
 import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.BookStore.StoredManifest;
 import atlas.adapters.Database;
+import atlas.adapters.ReferenceStore;
 import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.BookKey;
 import atlas.adapters.ScheduleStore;
@@ -136,7 +137,6 @@ public final class ScheduleService {
 
   private void check(Schedule s) {
     Instant now = clock.instant();
-    TradingCalendar calendar = CalendarReader.read(s.calendar());
     Inbox inbox = read(s, now);
     for (Arrival a : inbox.arrivals()) {
       database.inTransaction(c -> {
@@ -147,6 +147,9 @@ public final class ScheduleService {
     List<Condition> refused = calculate(s);
     database.inTransaction(c -> {
       BookStore.lock(c, s.book().bookId());
+      // A corrected calendar counts from its registration. The schedule keeps the one it was set with.
+      TradingCalendar calendar = ReferenceStore.latestCalendar(c, s.book().bookId())
+          .orElseGet(() -> CalendarReader.read(s.calendar()));
       List<Condition> wrong = new ArrayList<>(inbox.wrong());
       wrong.addAll(refused);
       List<LocalDate> arrived = ScheduleStore.arrived(c, s.book().bookId());
@@ -241,8 +244,8 @@ public final class ScheduleService {
   private List<Condition> calculate(Schedule s) {
     List<Condition> refused = new ArrayList<>();
     for (ImportEntry i : database.inTransaction(c -> BookStore.waiting(c, s.book().bookId()))) {
-      if (!i.importedBy().equals(ACTOR)) {
-        continue; // Someone imported it by hand, and an analyst decides when to calculate it.
+      if (!i.importedBy().equals(ACTOR) || i.sessionRemoved()) {
+        continue; // An analyst decides when to calculate what someone imported by hand.
       }
       StoredManifest stored = database.inTransaction(
           c -> BookStore.manifest(c, s.book().bookId(), i.manifestId())).orElseThrow();
@@ -255,6 +258,8 @@ public final class ScheduleService {
               .filter(current -> i.knowledgeCutoff().isBefore(current)).isPresent();
           if (!older && (first || RunStore.latestClosing(c, s.book(), set.openingSession()).isPresent())) {
             RunService.accept(c, s.book(), set, stored, ACTOR, () -> { });
+          } else if (!older) {
+            References.check(c, s.book(), set); // What it waits for may never come.
           }
           return null;
         });

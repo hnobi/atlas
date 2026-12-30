@@ -2239,9 +2239,12 @@
           },
           "runSuperseded" : {
             "type" : "boolean"
+          },
+          "sessionRemoved" : {
+            "type" : "boolean"
           }
         },
-        "required" : [ "closingDate", "importedBy", "knowledgeCutoff", "manifestId", "openingDate", "receivedAt", "repeated", "runSuperseded" ]
+        "required" : [ "closingDate", "importedBy", "knowledgeCutoff", "manifestId", "openingDate", "receivedAt", "repeated", "runSuperseded", "sessionRemoved" ]
       },
       "IncidentView" : {
         "type" : "object",
@@ -2751,11 +2754,14 @@
             "type" : "string",
             "format" : "uuid"
           },
+          "sessionRemoved" : {
+            "type" : "boolean"
+          },
           "superseded" : {
             "type" : "boolean"
           }
         },
-        "required" : [ "approvedBy", "closingDate", "htmlSha256", "id", "jsonSha256", "openingDate", "publishedAt", "publishedBy", "revision", "risk", "runId", "superseded" ]
+        "required" : [ "approvedBy", "closingDate", "htmlSha256", "id", "jsonSha256", "openingDate", "publishedAt", "publishedBy", "revision", "risk", "runId", "sessionRemoved", "superseded" ]
       },
       "Quote" : {
         "type" : "object",

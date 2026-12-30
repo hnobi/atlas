@@ -9,50 +9,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-/** The defects found by the review of a307b5b..4330cbf. Each let something unverified look clean, or locked people out. */
+/** The defects found by the reviews since a307b5b. Each let something unverified look clean, or locked people out. */
 class FindingsIT extends ApiTestBase {
-  @TempDir Path made;
-
-  /** A copy of a set with some text replaced in every file, in order, and the checksums made right again. */
-  private Path changed(Path set, String name, String... replacements) throws IOException {
-    Path target = Files.createDirectory(made.resolve(name));
-    ObjectNode manifest = null;
-    try (Stream<Path> files = Files.list(set)) {
-      for (Path f : files.toList()) {
-        String text = Files.readString(f);
-        for (int i = 0; i < replacements.length && !f.endsWith("calendar.json"); i += 2) {
-          text = text.replace(replacements[i], replacements[i + 1]);
-        }
-        Files.writeString(target.resolve(f.getFileName()), text);
-        if (f.endsWith("manifest.json")) {
-          manifest = (ObjectNode) JSON.readTree(text);
-        }
-      }
-    }
-    pin(target, manifest);
-    return target;
-  }
-
-  private static void pin(Path set, ObjectNode manifest) throws IOException {
-    List<JsonNode> pinned = new ArrayList<>(List.of(manifest.get("calendar"), manifest.get("policy")));
-    manifest.get("batches").forEach(pinned::add);
-    for (JsonNode p : pinned) {
-      ((ObjectNode) p).put("sha256", sha256(Files.readAllBytes(set.resolve(p.get("file").asText()))));
-    }
-    JSON.writeValue(set.resolve("manifest.json").toFile(), manifest);
-  }
-
-  /** The set of 6 January moved one session on, so it opens on 6 and closes on 7 January. */
-  private Path thirdDay() throws IOException {
-    return changed(nextDay, "third", "2025-01-07", "2025-01-08", "2025-01-06", "2025-01-07", "2025-01-03", "2025-01-06");
-  }
-
   private Path withCalendar(Path set, String name, String from, String to) throws IOException {
     Path target = changed(set, name);
     String text = Files.readString(target.resolve("calendar.json")).replaceAll("\\s", "").replace(from, to);
@@ -323,11 +284,7 @@ class FindingsIT extends ApiTestBase {
     String gone = calculated(nextDay);
     assertEquals("BLOCKED", historyOf(gone).get("data_state").asText());
     String third = calculated(thirdDay());
-    Path corrected = made.resolve("calendar.json");
-    Files.writeString(corrected, Files.readString(dir.resolve("calendar.json")).replaceAll("\\s", "")
-        .replace("{\"date\":\"2025-01-06\",\"close\":\"16:00\"},", "")
-        .replace("\"closures\":[", "\"closures\":[\"2025-01-06\",").replace("example-1", "example-2"));
-    assertEquals(0, register("calendar", corrected));
+    assertEquals(0, register("calendar", withoutMonday()));
 
     assertTrue(historyOf(gone).path("session_removed").asBoolean());
     assertFalse(historyOf(gone).get("rules_replaced").asBoolean());
@@ -341,5 +298,71 @@ class FindingsIT extends ApiTestBase {
   private void replaceInNextDay(String file, String from, String to) throws IOException {
     Files.writeString(nextDay.resolve(file), Files.readString(nextDay.resolve(file)).replace(from, to));
     pin(nextDay, (ObjectNode) JSON.readTree(nextDay.resolve("manifest.json").toFile()));
+  }
+
+  // The review of 4330cbf..5f29999.
+
+  private JsonNode status() throws Exception {
+    return analyst.get("/v1/books").json().get("items").get(0).get("status");
+  }
+
+  @Test
+  void aWaitingImportOfARemovedSessionHoldsNothing() throws Exception {
+    calculated(dir);
+    ObjectNode monday = imported(nextDay);
+    assertEquals(0, register("calendar", withoutMonday()));
+    String tuesday = calculated(fridayToTuesday());
+
+    assertEquals(List.of(), reasons(analyst, runPath(tuesday), "SUBMIT"));
+    refused(422, "CALENDAR_OUTDATED", analyst.submit(key(), monday.put("bookRevision", bookRevision())));
+    assertEquals(0, status().get("waitingImports").asInt());
+    JsonNode listed = analyst.get("/v1/books/" + bookId + "/waiting").json().get("imports");
+    assertEquals(1, listed.size(), "it stays visible");
+    assertTrue(listed.get(0).path("sessionRemoved").asBoolean());
+    assertEquals("2025-01-07", status().get("lastReadySession").asText());
+  }
+
+  @Test
+  void aRemovedSessionIsNotMissing() throws Exception {
+    calculated(dir);
+    imported(thirdDay());
+    assertEquals(1, status().get("missingSessions").asInt());
+    assertEquals(0, register("calendar", withoutMonday()));
+    assertEquals(0, status().get("missingSessions").asInt());
+    assertEquals(0, analyst.get("/v1/books/" + bookId + "/waiting").json().get("missingSessions").size());
+  }
+
+  @Test
+  void aPublishedReportOfARemovedSessionSaysSo() throws Exception {
+    publish(calculated(dir));
+    String monday = calculated(nextDay);
+    String path = runPath(monday);
+    Session rita = new Session("rita");
+    assertEquals(201, decide(analyst, path, version(analyst, path), "SUBMIT", List.of(), null).status());
+    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of(), "Fine").status());
+    assertEquals(201, rita.send(path + "/publications", key(), version(rita, path), java.util.Map.of()).status());
+    String list = "/v1/books/" + bookId + "/publications";
+    JsonNode before = analyst.get(list).json().get("items");
+    assertFalse(before.get(0).path("sessionRemoved").asBoolean());
+    assertEquals(0, register("calendar", withoutMonday()));
+
+    JsonNode after = analyst.get(list).json().get("items");
+    assertTrue(after.get(0).path("sessionRemoved").asBoolean());
+    assertFalse(after.get(1).path("sessionRemoved").asBoolean());
+    assertEquals(before.get(0).get("jsonSha256"), after.get(0).get("jsonSha256"));
+    assertTrue(analyst.get(path + "/reviews").json().get("publication").path("sessionRemoved").asBoolean());
+  }
+
+  @Test
+  void aHeldRunIsNotTheLastReadySession() throws Exception {
+    calculated(dir);
+    calculated(nextDay);
+    assertEquals("2025-01-06", status().get("lastReadySession").asText());
+    replaceInNextDay("prices-closing.csv", "240.00", "240.01");
+    imported(nextDay);
+    assertEquals("2025-01-03", status().get("lastReadySession").asText(), "a correction is waiting");
+    editPolicy(p -> p.put("version", "2").put("recorded_at", "2025-01-04T07:00:00Z"));
+    assertEquals(0, register("policy", dir.resolve("policy.json")));
+    assertFalse(status().hasNonNull("lastReadySession"), "one is held and the other opened from it");
   }
 }

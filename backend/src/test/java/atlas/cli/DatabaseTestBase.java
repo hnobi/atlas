@@ -5,16 +5,19 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import atlas.adapters.Database;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,6 +41,7 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
       new PostgreSQLContainer(DockerImageName.parse(IMAGE).asCompatibleSubstituteFor("postgres"));
 
   @TempDir Path nextDay;
+  @TempDir Path made;
   Map<String, String> environment;
 
   static {
@@ -108,5 +112,56 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
     try (Connection c = Database.from(environment).open(); Statement s = c.createStatement()) {
       s.execute(statement);
     }
+  }
+
+  /** A copy of a set with some text replaced in every file, in order, and the checksums made right again. */
+  Path changed(Path set, String name, String... replacements) throws IOException {
+    Path target = Files.createDirectory(made.resolve(name));
+    ObjectNode manifest = null;
+    try (Stream<Path> files = Files.list(set)) {
+      for (Path f : files.toList()) {
+        String text = Files.readString(f);
+        for (int i = 0; i < replacements.length && !f.endsWith("calendar.json"); i += 2) {
+          text = text.replace(replacements[i], replacements[i + 1]);
+        }
+        Files.writeString(target.resolve(f.getFileName()), text);
+        if (f.endsWith("manifest.json")) {
+          manifest = (ObjectNode) JSON.readTree(text);
+        }
+      }
+    }
+    pin(target, manifest);
+    return target;
+  }
+
+  static void pin(Path set, ObjectNode manifest) throws IOException {
+    List<JsonNode> pinned = new ArrayList<>(List.of(manifest.get("calendar"), manifest.get("policy")));
+    manifest.get("batches").forEach(pinned::add);
+    for (JsonNode p : pinned) {
+      ((ObjectNode) p).put("sha256", sha256(Files.readAllBytes(set.resolve(p.get("file").asText()))));
+    }
+    JSON.writeValue(set.resolve("manifest.json").toFile(), manifest);
+  }
+
+  /** The set of 6 January moved one session on, so it opens on 6 and closes on 7 January. */
+  Path thirdDay() throws IOException {
+    return changed(nextDay, "third", "2025-01-07", "2025-01-08", "2025-01-06", "2025-01-07", "2025-01-03", "2025-01-06");
+  }
+
+  /** A corrected calendar on which the exchange was closed on 6 January. */
+  Path withoutMonday() throws IOException {
+    Path corrected = made.resolve("without-monday.json");
+    Files.writeString(corrected, Files.readString(EXAMPLES.resolve("batches/calendar.json")).replaceAll("\\s", "")
+        .replace("{\"date\":\"2025-01-06\",\"close\":\"16:00\"},", "")
+        .replace("\"closures\":[", "\"closures\":[\"2025-01-06\",").replace("example-1", "example-2"));
+    return corrected;
+  }
+
+  /** The set of 6 January moved to 7 January, still opening on the 3rd, as that calendar has it. */
+  Path fridayToTuesday() throws IOException {
+    Path set = changed(nextDay, "friday-to-tuesday", "2025-01-07", "2025-01-08", "2025-01-06", "2025-01-07");
+    Files.copy(withoutMonday(), set.resolve("calendar.json"), StandardCopyOption.REPLACE_EXISTING);
+    pin(set, (ObjectNode) JSON.readTree(set.resolve("manifest.json").toFile()));
+    return set;
   }
 }

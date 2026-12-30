@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /** SQL for grants, imports and request receipts. Callers own the transaction. */
 public final class BookStore {
@@ -41,15 +42,20 @@ public final class BookStore {
   public record StoredManifest(UUID id, boolean repeated, SourceFile manifest, Map<String, SourceFile> files) {}
 
   /**
-   * Where a book stands, from its current runs. Attention counts the runs someone must act on.
+   * Where a book stands, from its current runs. A run that is held is not ready. Attention counts the runs someone must act on.
    */
   public record BookStatus(LocalDate lastReadySession, LocalDate latestSession, int attention, int waitingImports,
       int missingSessions, int alerts) {}
 
-  /** An import with the latest run made from it, if any. */
+  /** An import with the latest run made from it, if any. One of a session that was removed needs nothing. */
   public record ImportEntry(UUID manifestId, LocalDate openingSession, LocalDate closingSession,
       OffsetDateTime knowledgeCutoff, String importedBy, OffsetDateTime receivedAt, UUID runId,
-      boolean runSuperseded, String reason, boolean repeated) {}
+      boolean runSuperseded, String reason, boolean repeated, boolean sessionRemoved) {
+    private ImportEntry checked(Predicate<LocalDate> removed) {
+      return new ImportEntry(manifestId, openingSession, closingSession, knowledgeCutoff, importedBy, receivedAt,
+          runId, runSuperseded, reason, repeated, removed.test(closingSession));
+    }
+  }
 
   // Every stored manifest passed the validator, so its dates are known to parse.
   private static final String IMPORTS = """
@@ -81,28 +87,38 @@ public final class BookStore {
       r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
       r.getObject("knowledge_cutoff", OffsetDateTime.class), r.getString("imported_by"),
       r.getObject("received_at", OffsetDateTime.class), uuid(r, "run_id"), r.getBoolean("run_superseded"),
-      r.getString("reason"), r.getBoolean("repeated"));
+      r.getString("reason"), r.getBoolean("repeated"), false);
 
   private BookStore() {}
 
   public static Optional<ImportEntry> importOf(Connection c, UUID bookId, UUID manifestId) throws SQLException {
-    return one(c, IMPORTS + "where book_id = ? and id = ?", IMPORT, bookId, manifestId);
+    Predicate<LocalDate> removed = ReferenceStore.removedSessions(c, bookId);
+    return one(c, IMPORTS + "where book_id = ? and id = ?", IMPORT, bookId, manifestId).map(i -> i.checked(removed));
   }
 
   /** Imports nobody has calculated yet, oldest session first. */
   public static List<ImportEntry> waiting(Connection c, UUID bookId) throws SQLException {
+    Predicate<LocalDate> removed = ReferenceStore.removedSessions(c, bookId);
     return many(c, IMPORTS + "where book_id = ? and run_id is null order by closing_session, received_at, id",
-        IMPORT, bookId);
+        IMPORT, bookId).stream().map(i -> i.checked(removed)).toList();
   }
 
   /**
    * True if newer files for this session, or for one before it in the book, are waiting to be calculated. Files
-   * with a later cutoff than the current run are newer, and with the same cutoff those that arrived later.
+   * with a later cutoff than the current run are newer, and with the same cutoff those that arrived later. Those
+   * of a session that was removed can never be calculated, so nothing waits for them.
    */
   public static boolean correctionWaiting(Connection c, UUID bookId, LocalDate session) throws SQLException {
-    return one(c, "select 1 from (" + NEWER + ") w where closing_session <= ? "
-        + "and closing_session >= (select min(opening_session) from run where book_id = w.book_id) limit 1",
-        r -> true, bookId, session).isPresent();
+    LocalDate first = firstCorrectionWaiting(c, bookId);
+    return first != null && !first.isAfter(session);
+  }
+
+  private static LocalDate firstCorrectionWaiting(Connection c, UUID bookId) throws SQLException {
+    Predicate<LocalDate> removed = ReferenceStore.removedSessions(c, bookId);
+    return many(c, "select closing_session from (" + NEWER + ") w "
+        + "where closing_session >= (select min(opening_session) from run where book_id = w.book_id) "
+        + "order by closing_session", r -> r.getObject("closing_session", LocalDate.class), bookId)
+        .stream().filter(removed.negate()).findFirst().orElse(null);
   }
 
   /** The waiting imports that nothing newer has replaced. */
@@ -115,24 +131,28 @@ public final class BookStore {
    * is not missing. A late session after the latest one is noticed by the schedule, not here.
    */
   public static List<LocalDate> missingSessions(Connection c, UUID bookId) throws SQLException {
+    Predicate<LocalDate> removed = ReferenceStore.removedSessions(c, bookId);
     return many(c, "with pairs as (select opening_session, closing_session from run where book_id = ? "
         + "union select opening_session, closing_session from (" + IMPORTS + "where book_id = ?) w) "
         + "select distinct opening_session from pairs where opening_session > (select min(opening_session) from pairs) "
         + "and opening_session not in (select closing_session from pairs) order by opening_session",
-        r -> r.getObject("opening_session", LocalDate.class), bookId, bookId);
+        r -> r.getObject("opening_session", LocalDate.class), bookId, bookId)
+        .stream().filter(removed.negate()).toList();
   }
 
   public static BookStatus status(Connection c, UUID bookId) throws SQLException {
-    int waiting = waiting(c, bookId).size();
+    int waiting = (int) waiting(c, bookId).stream().filter(i -> !i.sessionRemoved()).count();
+    LocalDate correction = firstCorrectionWaiting(c, bookId);
     List<Incident> incidents = ScheduleStore.open(c, bookId);
     Set<LocalDate> missing = new HashSet<>(missingSessions(c, bookId));
     incidents.stream().filter(i -> i.kind() == Kind.MISSING_INPUT).forEach(i -> missing.add(i.session()));
     int alerts = (int) incidents.stream().filter(i -> i.kind().alone()).count();
-    return one(c, "select max(closing_session) filter (where data_state = 'READY_FOR_REVIEW' and not session_removed) as ready, "
+    return one(c, "select max(closing_session) filter (where data_state = 'READY_FOR_REVIEW' and not session_removed "
+        + "and not rules_replaced and not opening_superseded and (?::date is null or closing_session < ?)) as ready, "
         + "max(closing_session) filter (where not session_removed) as latest, count(*) filter (where " + RunStore.ATTENTION + " < " + RunStore.WAITING
         + ") as attention from (" + RunStore.RUNS + "where later.id is null) t",
         r -> new BookStatus(r.getObject("ready", LocalDate.class), r.getObject("latest", LocalDate.class),
-            r.getInt("attention"), waiting, missing.size(), alerts), bookId, RunStore.changed(c, bookId)).orElseThrow();
+            r.getInt("attention"), waiting, missing.size(), alerts), correction, correction, bookId, RunStore.changed(c, bookId)).orElseThrow();
   }
 
   /** Returns false if there is no such book. */

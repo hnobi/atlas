@@ -67,12 +67,6 @@ public record Rules(List<Policy> policies, List<Calendar> calendars) {
         .map(Policy::mandate).filter(m -> m.recordedAt().isAfter(use.cutoff()));
   }
 
-  /** True if the closing date was a session of the calendar that was used and is none of the latest one. */
-  public boolean sessionRemoved(Use use) {
-    return calendars.stream().anyMatch(c -> c.sha256().equals(use.calendarSha256()))
-        && !calendars.getLast().calendar().closes().containsKey(use.closing());
-  }
-
   private static Optional<Refusal> refused(String code, String message) {
     return Optional.of(new Refusal(code, message));
   }
