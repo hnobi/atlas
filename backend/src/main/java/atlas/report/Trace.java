@@ -12,6 +12,7 @@ import atlas.domain.Instrument;
 import atlas.domain.Stress;
 import atlas.domain.StressResult;
 import atlas.domain.Valuation;
+import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
 import atlas.ingestion.BatchRow;
 import atlas.ingestion.Role;
@@ -22,13 +23,19 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
-/** Follows each figure of a run back to its source rows. USD and units are exact, GBP is rounded to pence. */
+/**
+ * Follows each figure of a run back to its source rows. USD and units are exact, GBP is rounded to pence. For one
+ * thread, because files are indexed when they are first needed.
+ */
 public final class Trace {
   /** Rows count from 1 after the header. Lines count from 1 at the top of the file. */
   public record Source(String file, int row, int line) {}
@@ -84,6 +91,8 @@ public final class Trace {
   private final Valuation valuation;
   private final LocalDate opening;
   private final LocalDate closing;
+  private final Map<String, Instrument> instruments = new HashMap<>();
+  private final Map<BatchManifest, Map<String, List<BatchRow>>> indexes = new HashMap<>();
 
   public Trace(ValidationResult set, CloseResult result) {
     this.set = set;
@@ -91,6 +100,7 @@ public final class Trace {
     this.valuation = result.valuation();
     this.opening = set.manifest().openingSession();
     this.closing = set.manifest().closingSession();
+    result.book().instruments().forEach(i -> instruments.putIfAbsent(i.id(), i));
   }
 
   public Bridge bridge() {
@@ -164,8 +174,8 @@ public final class Trace {
 
   public List<Holding> holdings() {
     BigDecimal limit = result.policy().maxWeight();
-    List<String> over = Concentration.breaches(valuation, limit).stream()
-        .map(f -> ((Finding.Weight) f).instrumentId()).toList();
+    Set<String> over = Concentration.breaches(valuation, limit).stream()
+        .map(f -> ((Finding.Weight) f).instrumentId()).collect(Collectors.toSet());
     return valuation.holdings().stream().map(h -> new Holding(h.instrumentId(), reference(h.instrumentId(), "symbol"),
         plain(h.units()), plain(instrument(h.instrumentId()).orElseThrow().closingPrice()), plain(h.valueUsd()),
         display(h.valueUsd().multiply(valuation.closingFx())), percent(Concentration.weight(h, valuation)),
@@ -260,13 +270,13 @@ public final class Trace {
   }
 
   private Optional<Instrument> instrument(String id) {
-    return result.book().instruments().stream().filter(i -> i.id().equals(id)).findFirst();
+    return Optional.ofNullable(instruments.get(id));
   }
 
   private @Nullable String reference(String id, String column) {
     String on = closing.toString(); // Dates in this format sort as text.
-    return rows(Role.INSTRUMENTS, closing).stream().map(BatchRow::values)
-        .filter(v -> v.get("instrument_id").equals(id) && v.get("valid_from").compareTo(on) <= 0
+    return rowsOf(Role.INSTRUMENTS, closing, id).stream().map(BatchRow::values)
+        .filter(v -> v.get("valid_from").compareTo(on) <= 0
             && (v.get("valid_to").isEmpty() || v.get("valid_to").compareTo(on) >= 0))
         .map(v -> v.get(column)).findFirst().orElse(null);
   }
@@ -299,8 +309,7 @@ public final class Trace {
   }
 
   private BatchRow row(Event event) {
-    return rows(Role.ACTIVITY, closing).stream().filter(r -> r.values().get("event_id").equals(event.id()))
-        .findFirst().orElseThrow();
+    return rowsOf(Role.ACTIVITY, closing, event.id()).getFirst();
   }
 
   private Source source(Event event) {
@@ -312,12 +321,20 @@ public final class Trace {
   }
 
   private Optional<Source> instrumentRow(Role role, LocalDate session, String id) {
-    return rows(role, session).stream().filter(r -> r.values().get("instrument_id").equals(id)).findFirst()
+    return rowsOf(role, session, id).stream().findFirst()
         .map(r -> source(role, session, r));
   }
 
   private static List<Source> sources(List<Optional<Source>> found) {
     return found.stream().flatMap(Optional::stream).toList();
+  }
+
+  /** The rows of one instrument, or of one event, in file order. */
+  private List<BatchRow> rowsOf(Role role, LocalDate session, String id) {
+    BatchResult batch = batch(role, session);
+    String column = role == Role.ACTIVITY ? "event_id" : "instrument_id";
+    return indexes.computeIfAbsent(batch.manifest(), m -> batch.rows().stream()
+        .collect(Collectors.groupingBy(r -> r.values().get(column)))).getOrDefault(id, List.of());
   }
 
   private List<BatchRow> rows(Role role, LocalDate session) {

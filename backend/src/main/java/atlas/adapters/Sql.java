@@ -49,6 +49,17 @@ final class Sql {
     }
   }
 
+  /** The same statement for each row, sent together instead of waiting for an answer to each. */
+  static void executeAll(Connection c, String sql, List<Object[]> rows) throws SQLException {
+    try (PreparedStatement s = c.prepareStatement(sql)) {
+      for (Object[] values : rows) {
+        bind(s, values);
+        s.addBatch();
+      }
+      s.executeBatch();
+    }
+  }
+
   private static void bind(PreparedStatement s, Object... values) throws SQLException {
     for (int i = 0; i < values.length; i++) {
       s.setObject(i + 1, values[i]);

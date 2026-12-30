@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import atlas.adapters.Database;
 import atlas.adapters.http.Server;
 import atlas.adapters.http.Sessions;
 import atlas.domain.InvalidInputException;
@@ -23,7 +24,10 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -765,6 +769,62 @@ class ApiIT extends ApiTestBase {
       case "integer" -> assertTrue(value.isIntegralNumber(), at);
       case "boolean" -> assertTrue(value.isBoolean(), at);
       default -> throw new AssertionError(at + ": " + schema);
+    }
+  }
+
+  /** With one holding, a row of the wrong file or the wrong row could look right. */
+  @Test
+  void everyHoldingIsTracedToItsOwnRowWhateverTheOrder() throws Exception {
+    String positions = "";
+    String opening = "";
+    String closing = "";
+    String instruments = "";
+    List<String> ids = List.of("ZED", "MID", "ABC");
+    for (int i = 0; i < ids.size(); i++) {
+      String id = ids.get(i);
+      positions += "%s,%d\n".formatted(id, i + 1);
+      instruments += id + "," + id + ",XNAS,USD,USD,2020-01-01,\n";
+      String day = ",2025-01-02,2025-01-02T16:00:00-05:00,2025-01-02T18:00:00-05:00,USD,";
+      opening += id + day + (10 + i) + ",px-1\n";
+      closing = id + day.replace("01-02", "01-03") + (20 + i) + ",px-2\n" + closing; // The other way round.
+    }
+    append("instruments.csv", instruments.strip());
+    append("opening-positions.csv", positions.strip().replaceAll("(?m)^", "2025-01-02,"));
+    append("control-positions.csv", positions.strip().replaceAll("(?m)^", "2025-01-03,"));
+    append("prices-opening.csv", opening.strip());
+    append("prices-closing.csv", closing.strip());
+    String run = calculated(dir);
+
+    for (int i = 0; i < ids.size(); i++) {
+      JsonNode trace = analyst.get(runPath(run) + "/instruments/" + ids.get(i)).json();
+      for (String quote : List.of("openingPrice", "closingPrice")) {
+        String price = String.valueOf((quote.equals("openingPrice") ? 10 : 20) + i);
+        assertEquals(price, trace.get(quote).get("price").asText());
+        String line = sourceLine(trace.get(quote).get("source"));
+        assertTrue(line.startsWith(ids.get(i) + ",") && line.contains(",USD," + price + ","), line);
+      }
+    }
+    int market = 0;
+    for (JsonNode driver : analyst.get(runPath(run) + "/bridge").json().get("drivers")) {
+      if (!driver.get("name").asText().equals("MARKET")) {
+        continue;
+      }
+      for (JsonNode line : driver.get("lines")) {
+        for (JsonNode source : line.get("sources")) {
+          assertTrue(sourceLine(source).contains(line.get("label").asText() + ","), line.toString());
+          market++;
+        }
+      }
+    }
+    assertEquals(4 * 3, market, "a position and two prices for each holding");
+
+    List<String> reported = new ArrayList<>();
+    analyst.get(runPath(run) + "/report").json().get("holdings").fieldNames().forEachRemaining(reported::add);
+    assertEquals(4, reported.size());
+    try (Connection c = Database.from(environment).open(); Statement s = c.createStatement();
+        ResultSet r = s.executeQuery("select string_agg(instrument_id, ',' order by report_position) from holding_result")) {
+      r.next();
+      assertEquals(String.join(",", reported), r.getString(1), "stored in the order of the report");
     }
   }
 }

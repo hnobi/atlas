@@ -285,7 +285,7 @@ The example calendar ended in January 2025, so later sessions in it and the end 
 
 ## Benchmark
 
-Times one generated book of 100, 1,000, 10,000 and 16,000 holdings. The last is the most that the row limit allows. It needs Docker and about 16 minutes. Leave the computer alone while it runs. PROGRESS.md has the results.
+Times one generated book of 100, 1,000, 10,000 and 16,000 holdings. The last is the most that the row limit allows. It needs Docker and about 7 minutes. Leave the computer alone while it runs. PROGRESS.md has the results.
 
 ```sh
 cd backend

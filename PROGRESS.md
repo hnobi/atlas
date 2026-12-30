@@ -36,6 +36,7 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | Sixth review fixes | 150 unit tests, 116 on PostgreSQL (32 of them in `FindingsIT`), 40 component and 10 browser tests passed. Two of the new PostgreSQL tests failed before the fixes. Nine deliberate faults were each caught, two of them only after the tests were made stricter. With 1 GB of memory, a file of 15 million blank lines and a set of 100,000 bad rows were each refused with an incident, and the other book was checked. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A database of `9323edb` reads the same, without a new migration |
 | Seventh review fixes | 152 unit tests, 118 on PostgreSQL (34 of them in `FindingsIT`), 41 component and 10 browser tests passed. The two new PostgreSQL tests failed before the fixes. Ten deliberate faults were each caught, one of them only after a test was added. A set of 100,001 instruments and a calendar of over 1 MB, stored by the build of `9323edb`, are `SOUND` and recalculate to the same figures, and are still refused when they arrive. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. No new migration |
 | Benchmark | Four sizes ran in 15.4 minutes and each closing value agreed. 100 and 1,000 holdings ran twice and most medians differed by less than a tenth. The section below has the results. No product code was changed |
+| Speed | 152 unit tests, 119 on PostgreSQL (`ApiIT` has one more), 41 component and 10 browser tests passed. The old and the new explanations were equal in every field for 382 sets with 879 holdings, some of them with a renamed instrument. Three deliberate faults were caught, two of them only by the new test with several holdings. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. The benchmark ran again in 6.4 minutes and every closing value agreed |
 | E1 test strength | Fourteen deliberate faults each made a suite fail: deadline ignored, later session not held back, half-copied set taken, refused set not reported, missing inbox not reported, set for another book taken, unusual folder name repeated, undelivered alert forgotten, ending calendar not reported, resolved incident left open, damaged run not noticed, backup checksum not compared, backup readable by others, late session shown twice. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
@@ -178,7 +179,7 @@ Made by the author in the same session, so not independent. Both were reproduced
 
 ## Benchmark
 
-`HoldingsBenchmark`, measured before any optimisation, as section 7 of the product contract asks. One book, one trade for each holding, 11 revisions of one session. Apple M2 Pro with 16 GB, PostgreSQL 17 in Docker Desktop, the packaged jar with `-Xmx1g`. Median times. Each closing value equals one worked out separately by the generator.
+`HoldingsBenchmark`, first measured before any optimisation, as section 7 of the product contract asks. One book, one trade for each holding, 11 revisions of one session. Apple M2 Pro with 16 GB, PostgreSQL 17 in Docker Desktop, the packaged jar with `-Xmx1g`. Median times. Each closing value equals one worked out separately by the generator.
 
 | | 100 | 1,000 | 10,000 | 16,000 |
 |---|---|---|---|---|
@@ -197,11 +198,22 @@ Made by the author in the same session, so not independent. Both were reproduced
 | Database CPU for each correction | 50 ms | 119 ms | 674 ms | 1.1 s |
 | Heap left after a collection, at most | 31 MB | 145 MB | 585 MB | 818 MB |
 
-- `Trace` searches whole files again for every holding and trade, so the bridge, the holdings and publishing grow with the square of the holdings. Samples of the server's threads were almost all there.
-- Each holding is stored by its own statement. That is where most of "Calculate and store" goes at 10,000: verifying recalculates a run in about 0.4 s.
+- `Trace` searched whole files again for every holding and trade, so the bridge, the holdings and publishing grew with the square of the holdings. Each holding was stored by its own statement. Both are fixed on `stage-speed`:
+
+| After the fixes | 100 | 1,000 | 10,000 | 16,000 |
+|---|---|---|---|---|
+| Calculate and store | 25 ms | 96 ms | 642 ms | 1.2 s |
+| Bridge | 16 ms | 47 ms | 409 ms | 763 ms |
+| Bridge, 4 people at once | 20 ms | 56 ms | 543 ms | 1.2 s |
+| Holdings, first page | 16 ms | 45 ms | 346 ms | 582 ms |
+| One holding | 15 ms | 40 ms | 319 ms | 525 ms |
+| Risk | 15 ms | 36 ms | 308 ms | 530 ms |
+| Submit, approve and publish, once | 0.3 s | 0.5 s | 1.0 s | 1.0 s |
+
+- Import, preview, risk and the book list did not change beyond the noise. What is left of a page at 10,000 is recalculating the run from its files, about 0.3 s, which proves that the explanation is of the stored figures.
+- Slowest at 10,000 after the fixes: the bridge took at most 0.8 s alone and 0.9 s with four people. With four people, 95 in 100 took under 0.8 s.
 - The bridge of 10,000 holdings is a reply of 6.4 MB. How a browser shows it was not measured.
-- Tail latency: from 1,000 holdings down, 95 in 100 single reads took under 130 ms. At 10,000 the slow pages were read only 3 to 5 times, which is too few for a percentile. The bridge took at most 9.3 s alone and 16.0 s with four people.
-- The row limit of 100,000 worked with 1 GB, without much to spare.
+- The row limit of 100,000 worked with 1 GB and with 768 MB. The heap was filled each time, so the smallest that works is not known.
 - No deadline is agreed, so nothing here passes or fails.
 
 ## B1 choices where the contract is silent

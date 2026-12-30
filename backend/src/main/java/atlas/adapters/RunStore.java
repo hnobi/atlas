@@ -1,6 +1,7 @@
 package atlas.adapters;
 
 import static atlas.adapters.Sql.execute;
+import static atlas.adapters.Sql.executeAll;
 import static atlas.adapters.Sql.many;
 import static atlas.adapters.Sql.one;
 import static atlas.adapters.Sql.uuid;
@@ -15,6 +16,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -177,13 +179,12 @@ public final class RunStore {
     if (close == null) {
       return;
     }
-    int position = 0;
-    for (Map.Entry<String, BigDecimal> held : close.units().entrySet()) {
-      execute(c, """
-          insert into holding_result (organisation_id, run_id, instrument_id, report_position, units,
-            closing_price_usd) values (?, ?, ?, ?, ?, ?)""",
-          organisation, runId, held.getKey(), position++, held.getValue(), close.prices().get(held.getKey()));
-    }
+    List<Object[]> holdings = new ArrayList<>();
+    close.units().forEach((id, units) -> holdings.add(
+        new Object[] {organisation, runId, id, holdings.size(), units, close.prices().get(id)}));
+    executeAll(c, """
+        insert into holding_result (organisation_id, run_id, instrument_id, report_position, units,
+          closing_price_usd) values (?, ?, ?, ?, ?, ?)""", holdings);
   }
 
   public static Optional<Result> result(Connection c, UUID runId) throws SQLException {
