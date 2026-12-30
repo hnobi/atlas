@@ -103,7 +103,7 @@ atlas recheck RUN_ID                                  # recalculates from stored
 docker stop atlas-db
 ```
 
-Submitting the same inputs again returns the same run. Submitting changed inputs for the same sessions creates the next revision. If an earlier session is corrected, later runs keep their reports but show `opening_superseded: true` in the history, and submitting them again opens them from the corrected close. Database triggers refuse to update or delete stored inputs and results.
+Submitting the same inputs again returns the same run. If a correction turns out to be wrong, import the original files again in the browser: they become a new revision that needs its own review. Submitting changed inputs for the same sessions creates the next revision. If an earlier session is corrected, later runs keep their reports but show `opening_superseded: true` in the history, and submitting them again opens them from the corrected close. Database triggers refuse to update or delete stored inputs and results.
 
 `show` uses the exit codes above. `work` exits 3 if a job failed unexpectedly. The database tests need Docker and run with `verify`, which `package` does not:
 

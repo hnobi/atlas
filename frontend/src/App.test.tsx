@@ -35,7 +35,7 @@ const run = (submittedBy: string) => ({
 })
 const waitingImport = {
   manifestId: 'm1', openingDate: '2025-01-02', closingDate: '2025-01-03', knowledgeCutoff: '2025-01-04T08:00:00Z',
-  importedBy: 'olga', receivedAt: '2025-01-04T09:00:00Z', runSuperseded: false,
+  importedBy: 'olga', receivedAt: '2025-01-04T09:00:00Z', runSuperseded: false, repeated: false,
 }
 
 type Answer = unknown | ((request: Request) => Promise<Response>)

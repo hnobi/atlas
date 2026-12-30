@@ -38,7 +38,7 @@ public final class BookStore {
 
   public record Receipt(String payloadDigest, UUID resultId) {}
 
-  public record StoredManifest(SourceFile manifest, Map<String, SourceFile> files) {}
+  public record StoredManifest(UUID id, boolean repeated, SourceFile manifest, Map<String, SourceFile> files) {}
 
   /**
    * Where a book stands, from its current runs. Attention counts the runs someone must act on.
@@ -49,12 +49,12 @@ public final class BookStore {
   /** An import with the latest run made from it, if any. */
   public record ImportEntry(UUID manifestId, LocalDate openingSession, LocalDate closingSession,
       OffsetDateTime knowledgeCutoff, String importedBy, OffsetDateTime receivedAt, UUID runId,
-      boolean runSuperseded, String reason) {}
+      boolean runSuperseded, String reason, boolean repeated) {}
 
   // Every stored manifest passed the validator, so its dates are known to parse.
   private static final String IMPORTS = """
       select * from (
-        select m.id, m.book_id, m.imported_by, m.received_at, m.reason,
+        select m.id, m.book_id, m.sha256, m.imported_by, m.received_at, m.reason, m.repeated,
           (body ->> 'opening_session')::date as opening_session,
           (body ->> 'closing_session')::date as closing_session,
           (body ->> 'knowledge_cutoff')::timestamptz as knowledge_cutoff, latest.id as run_id,
@@ -62,7 +62,8 @@ public final class BookStore {
         from manifest m
         join source_file f on f.organisation_id = m.organisation_id and f.sha256 = m.sha256
         cross join lateral (select convert_from(f.content, 'UTF8')::jsonb as body) j
-        left join lateral (select r.id from run r where r.book_id = m.book_id and r.manifest_sha256 = m.sha256
+        left join lateral (select r.id from run r where r.book_id = m.book_id
+            and (r.manifest_id = m.id or r.manifest_id is null and not m.repeated and r.manifest_sha256 = m.sha256)
           order by r.revision desc limit 1) latest on true) i
       """;
 
@@ -70,7 +71,7 @@ public final class BookStore {
       r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
       r.getObject("knowledge_cutoff", OffsetDateTime.class), r.getString("imported_by"),
       r.getObject("received_at", OffsetDateTime.class), uuid(r, "run_id"), r.getBoolean("run_superseded"),
-      r.getString("reason"));
+      r.getString("reason"), r.getBoolean("repeated"));
 
   private BookStore() {}
 
@@ -170,21 +171,28 @@ public final class BookStore {
         receipt.resultId());
   }
 
-  /** Returns the earlier import if this book already has the same set. The book must be locked. */
+  /**
+   * Returns the earlier import of the same set, unless a run made from it has been replaced since. Then this is
+   * a new import. The book must be locked.
+   */
   public static UUID storeManifest(
       Connection c, BookKey book, SourceFile manifest, Map<String, SourceFile> files, String importedBy,
       String reason)
       throws SQLException {
-    Optional<UUID> existing = one(c, "select id from manifest where book_id = ? and sha256 = ?",
-        r -> uuid(r, "id"), book.bookId(), manifest.sha256());
-    if (existing.isPresent()) {
-      return existing.get();
+    Optional<ImportEntry> latest = one(c, IMPORTS + "where book_id = ? and sha256 = ? "
+        + "order by repeated desc, received_at desc, id limit 1", IMPORT, book.bookId(), manifest.sha256());
+    if (latest.isPresent() && !latest.get().runSuperseded()) {
+      return latest.get().manifestId();
     }
+    // The command line stores runs without an import, so those count as well.
+    boolean repeated = latest.isPresent() || one(c, "select 1 from run r join run later on later.supersedes_id = r.id "
+        + "where r.book_id = ? and r.manifest_sha256 = ? limit 1", r -> true, book.bookId(), manifest.sha256())
+        .isPresent();
     UUID id = UUID.randomUUID();
     RunStore.storeFiles(c, book.organisationId(), manifest, files);
-    execute(c, "insert into manifest (organisation_id, id, book_id, sha256, imported_by, reason) "
-        + "values (?, ?, ?, ?, ?, ?)",
-        book.organisationId(), id, book.bookId(), manifest.sha256(), importedBy, reason);
+    execute(c, "insert into manifest (organisation_id, id, book_id, sha256, imported_by, reason, repeated) "
+        + "values (?, ?, ?, ?, ?, ?, ?)",
+        book.organisationId(), id, book.bookId(), manifest.sha256(), importedBy, reason, repeated);
     for (Map.Entry<String, SourceFile> file : files.entrySet()) {
       execute(c, "insert into manifest_file (organisation_id, manifest_id, name, sha256) values (?, ?, ?, ?)",
           book.organisationId(), id, file.getKey(), file.getValue().sha256());
@@ -205,10 +213,11 @@ public final class BookStore {
         r -> files.put(r.getString("name"), new SourceFile(r.getBytes("content"), r.getString("sha256"))),
         manifestId);
     return one(c, """
-        select f.sha256, f.content from manifest m
+        select m.repeated, f.sha256, f.content from manifest m
         join source_file f on f.organisation_id = m.organisation_id and f.sha256 = m.sha256
         where m.book_id = ? and m.id = ?""",
-        r -> new StoredManifest(new SourceFile(r.getBytes("content"), r.getString("sha256")), files),
+        r -> new StoredManifest(manifestId, r.getBoolean("repeated"),
+            new SourceFile(r.getBytes("content"), r.getString("sha256")), files),
         bookId, manifestId);
   }
 }

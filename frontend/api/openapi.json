@@ -2230,6 +2230,9 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "repeated" : {
+            "type" : "boolean"
+          },
           "runId" : {
             "type" : "string",
             "format" : "uuid"
@@ -2238,7 +2241,7 @@
             "type" : "boolean"
           }
         },
-        "required" : [ "closingDate", "importedBy", "knowledgeCutoff", "manifestId", "openingDate", "receivedAt", "runSuperseded" ]
+        "required" : [ "closingDate", "importedBy", "knowledgeCutoff", "manifestId", "openingDate", "receivedAt", "repeated", "runSuperseded" ]
       },
       "IncidentView" : {
         "type" : "object",

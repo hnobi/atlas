@@ -327,9 +327,11 @@ function Receipt({ bookId, manifestId, preview }: { bookId: string; manifestId: 
       {stored.data && (
         <p>
           {!stored.data.runId
-            ? 'It is waiting for an analyst to calculate it.'
+            ? stored.data.repeated
+              ? 'These exact files were imported before and replaced since. Once an analyst calculates them they become the current revision again, and need a new review.'
+              : 'It is waiting for an analyst to calculate it.'
             : stored.data.runSuperseded
-              ? 'These exact files were imported before and have since been corrected. Nothing changed, and the corrected run is still the current one.'
+              ? 'These files have been replaced since. The corrected run is the current one.'
               : 'These exact files were already imported and calculated. Nothing changed.'}
         </p>
       )}

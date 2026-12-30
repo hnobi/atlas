@@ -243,7 +243,7 @@ public final class ScheduleService {
         BookStore.lock(c, s.book().bookId());
         boolean first = !set.closingSession().isAfter(s.firstSession());
         if (first || RunStore.latestClosing(c, s.book(), set.openingSession()).isPresent()) {
-          RunService.accept(c, s.book(), set, stored.manifest(), stored.files(), ACTOR, () -> { });
+          RunService.accept(c, s.book(), set, stored, ACTOR, () -> { });
         }
         return null;
       });

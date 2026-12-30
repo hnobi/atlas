@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -134,6 +135,59 @@ class ReviewIT extends ApiTestBase {
     refused(428, "PRECONDITION_REQUIRED", decide(reviewer, path, null, "REJECT", List.of(), "Old"));
     assertEquals(400, decide(reviewer, path, "*", "REJECT", List.of(), "Old").status());
     assertEquals(201, decide(reviewer, path, version(reviewer, path), "REJECT", List.of(), "Old").status());
+  }
+
+  /** The first version was right after all. It comes back as a new revision that has to be reviewed again. */
+  @Test
+  void theOriginalFilesCanBecomeCurrentAgain() throws Exception {
+    ObjectNode original = imported(dir);
+    String first = accepted(analyst.submit(key(), original));
+    byte[] report = report(first);
+    submitted(first);
+    assertEquals(original.get("manifestId"), imported(dir).get("manifestId"), "nothing has replaced it yet");
+
+    replace("prices-closing.csv", "243.36", "243.40");
+    String wrong = calculated(dir);
+    copyAgain();
+    String importKey = key();
+    Reply again = operations.post("/manifests", importKey, dir, "The first price was right");
+    assertEquals(201, again.status());
+    String repeated = again.json().get("manifestId").asText();
+    assertNotEquals(original.get("manifestId").asText(), repeated);
+    assertEquals(again.json(), operations.post("/manifests", importKey, dir, "The first price was right").json());
+    ObjectNode wanted = imported(dir);
+    assertEquals(repeated, wanted.get("manifestId").asText(), "it is waiting already");
+    JsonNode waiting = analyst.get("/v1/books/" + bookId + "/waiting").json().get("imports");
+    assertEquals(1, waiting.size());
+    assertTrue(waiting.get(0).get("repeated").asBoolean());
+    assertEquals("The first price was right", waiting.get(0).get("reason").asText());
+
+    // A late retry for the first import must not bring anything back.
+    assertEquals(first, accepted(analyst.submit(key(), original)));
+    assertEquals(2, count("run"));
+
+    List<String> made = new ArrayList<>();
+    Callable<Reply> submission = () -> analyst.submit(key(), wanted);
+    for (Reply r : together(List.of(submission, submission))) {
+      made.add(accepted(r));
+    }
+    assertEquals(made.get(0), made.get(1));
+    JsonNode third = finished(made.getFirst());
+    assertEquals(3, third.get("revision").asInt());
+    assertEquals(wrong, third.get("supersedes").asText());
+    assertEquals("DRAFT", third.get("review").asText());
+    assertEquals("SUBMITTED", state(runPath(first)));
+    assertArrayEquals(report, report(made.getFirst()));
+    assertEquals(3, analyst.get(runPath(first) + "/history").json().get("items").size());
+    assertEquals("The first price was right", analyst.get(runPath(made.getFirst()) + "/changes?since=" + wrong)
+        .json().get("afterImport").get("reason").asText());
+
+    publish(made.getFirst());
+  }
+
+  private byte[] report(String run) throws Exception {
+    finished(run);
+    return analyst.get(runPath(run) + "/report").body();
   }
 
   /** Any accepted run moves the book on, so what the reviewer saw of the book is no longer current. */

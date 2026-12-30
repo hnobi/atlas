@@ -84,7 +84,7 @@ public final class RunStore {
   /** Stores the inputs, the run and its job. The book must be locked. */
   public static Accepted insertRun(Connection c, BookKey book, RunManifest manifest, SourceFile manifestFile,
       Map<String, SourceFile> files, UUID previousRunId, String canonicalInput, String inputDigest,
-      String buildVersion, String submittedBy) throws SQLException {
+      String buildVersion, String submittedBy, UUID manifestId) throws SQLException {
     UUID organisation = book.organisationId();
     storeFiles(c, organisation, manifestFile, files);
     Accepted latest = one(c, """
@@ -97,10 +97,10 @@ public final class RunStore {
     execute(c, """
         insert into run (organisation_id, id, book_id, opening_session, closing_session, revision, supersedes_id,
           previous_run_id, input_digest, canonical_input, manifest_sha256, knowledge_cutoff, build_version,
-          submitted_by) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+          submitted_by, manifest_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         organisation, run.runId(), book.bookId(), manifest.openingSession(), manifest.closingSession(),
         run.revision(), run.supersedes(), previousRunId, inputDigest, canonicalInput, manifestFile.sha256(),
-        manifest.knowledgeCutoff().atOffset(ZoneOffset.UTC), buildVersion, submittedBy);
+        manifest.knowledgeCutoff().atOffset(ZoneOffset.UTC), buildVersion, submittedBy, manifestId);
     for (Map.Entry<String, SourceFile> file : files.entrySet()) {
       execute(c, "insert into run_input (organisation_id, run_id, name, sha256) values (?, ?, ?, ?)",
           organisation, run.runId(), file.getKey(), file.getValue().sha256());
@@ -198,7 +198,8 @@ public final class RunStore {
       join job j on j.run_id = r.id
       left join run later on later.supersedes_id = r.id
       left join run_result s on s.run_id = r.id
-      left join manifest m on m.book_id = r.book_id and m.sha256 = r.manifest_sha256
+      left join manifest m on m.book_id = r.book_id
+        and (r.manifest_id = m.id or r.manifest_id is null and not m.repeated and r.manifest_sha256 = m.sha256)
       left join publication pub on pub.run_id = r.id
       left join lateral (select e.action from review_event e where e.run_id = r.id
         order by e.position desc limit 1) decision on true

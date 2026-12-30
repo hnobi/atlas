@@ -186,7 +186,7 @@ public final class BookService {
     }
     return once(request, payload, Action.RUN, (c, book, revision) -> {
       requireSameBook(book, set);
-      return RunService.accept(c, book.key(), set, stored.manifest(), stored.files(), actor, () -> {
+      return RunService.accept(c, book.key(), set, stored, actor, () -> {
         if (revision != wanted.bookRevision()) {
           throw new RefusedException(Kind.CONFLICT, "BOOK_REVISION_STALE",
               "Another run was accepted for this book. Its revision is now " + revision);

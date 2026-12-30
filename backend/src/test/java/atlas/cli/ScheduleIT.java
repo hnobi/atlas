@@ -127,6 +127,19 @@ class ScheduleIT extends DatabaseTestBase {
     assertEquals(List.of("MISSING_INPUT 2025-01-03", "MISSING_INPUT 2025-01-06"), open());
   }
 
+  /** Only a person can decide that replaced files were right, so an old folder never brings them back. */
+  @Test
+  void anOldFolderInTheInboxDoesNotUndoACorrection() throws Exception {
+    deliver(dir, "first", DUE.minusSeconds(600));
+    at(DUE).check();
+    replace("prices-closing.csv", "243.36", "243.40");
+    deliver(dir, "corrected", DUE);
+    at(DUE.plusSeconds(60)).check();
+    at(DUE.plusSeconds(90)).check();
+    assertEquals(2, count("run"));
+    assertEquals(2, count("manifest"));
+  }
+
   @Test
   void refusedSetsAndBrokenRunsNeedSomeoneUntilTheyAreCorrected() throws Exception {
     editBatch("activity.csv", b -> b.put("row_count", 99));

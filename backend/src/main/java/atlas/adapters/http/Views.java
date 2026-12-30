@@ -68,13 +68,13 @@ final class Views {
 
   record PageView<T>(List<T> items, @Nullable String nextCursor) {}
 
-  /** An accepted import, with the latest run made from it. */
+  /** An accepted import, with the latest run made from it. Repeated means that the same files were replaced before. */
   record ImportView(UUID manifestId, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff,
       String importedBy, Instant receivedAt, @Nullable UUID runId, boolean runSuperseded,
-      @Nullable String reason) {
+      boolean repeated, @Nullable String reason) {
     static ImportView of(ImportEntry i) {
       return new ImportView(i.manifestId(), i.openingSession(), i.closingSession(), i.knowledgeCutoff().toInstant(),
-          i.importedBy(), i.receivedAt().toInstant(), i.runId(), i.runSuperseded(), i.reason());
+          i.importedBy(), i.receivedAt().toInstant(), i.runId(), i.runSuperseded(), i.repeated(), i.reason());
     }
   }
 

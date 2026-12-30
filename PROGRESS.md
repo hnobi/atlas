@@ -24,6 +24,7 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | D3 | 147 unit tests, 56 on PostgreSQL (11 of them in `ReviewIT`), 32 component tests and 7 browser tests passed. In Chrome against the packaged jar, with four people signed in separately: a breach is acknowledged with a comment, a correction arrives first and the approval is refused, then the new revision is approved and published using the keyboard. The portfolio manager's download has the digest shown to the reviewer, and has the same bytes after a later correction. Two reviewers racing leave one decision, and two publishers leave one report. A database failure in the middle of publishing leaves nothing behind, and the same request then succeeds once. The report was read as an A4 PDF and at 390 px. The Python cross-check still agrees. A D2 database with a stored run was upgraded and the run recalculated to the same bytes | Review |
 | D3 test strength | Fifteen deliberate faults each made a suite fail: submitter may approve, calculator may approve, stale version accepted, breaches not acknowledged, superseded run approved, corrected opening ignored, blocked run submitted, waiting correction ignored, portfolio manager opens runs, comment becomes markup, download not recorded, acknowledgement kept after a change, retry with a new key, reason not shown, portfolio manager sent to the queue. One-off, not saved | |
 | E1 | 147 unit tests, 66 on PostgreSQL (10 of them in `ScheduleIT`), 33 component tests and 8 browser tests passed. On a controlled clock: nothing is reported one second before the deadline and one incident is opened at it, Monday's set waits for Friday's, and both are calculated in order once Friday's arrives. Alerts are repeated until the receiver accepts them and contain no names. `infra/backup.sh` and `infra/restore.sh` were run by the tests: a run stored after the backup is absent from the copy, both restored runs recalculate to the stored figures, submitting the known manifest returns the original run, and an altered report is found by `atlas verify`. The README commands were run as written. In Chrome, an incident disappears without a reload once it is dealt with. The Python cross-check still agrees. A D3 database with a stored run was upgraded and verified | Review |
+| Repeated imports | Decided on 2026-12-30: importing the original files after a wrong correction makes a new revision. In `ReviewIT`, the original files come back as revision 3 with the same report bytes, their own reason and a new review, and are published. A late retry for the first import and two simultaneous requests add nothing. In `ScheduleIT`, an old folder in the inbox does not undo a correction. With this change 147 unit, 68 PostgreSQL, 33 component and 8 browser tests pass, 4 of 4 deliberate faults were caught, and an E1 database with two runs was upgraded and verified SOUND | Review |
 | E1 test strength | Fourteen deliberate faults each made a suite fail: deadline ignored, later session not held back, half-copied set taken, refused set not reported, missing inbox not reported, set for another book taken, unusual folder name repeated, undelivered alert forgotten, ending calendar not reported, resolved incident left open, damaged run not noticed, backup checksum not compared, backup readable by others, late session shown twice. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
@@ -155,6 +156,10 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Access record | Whole reports only: the published page and JSON, and the stored report from the API. Opening a run on screen is not recorded |
 | List of reports | `GET /v1/books/{id}/publications` and the page `/books/{id}/published`, which the contract does not name. A portfolio manager needs a way to find reports |
 
+## Departure from the contract
+
+Section 10 says a run is unique per book and manifest. Since the decision on repeated imports, files that were replaced can have a second run, but only from a new import by a person. Everything else about the rule stands: the same import always gives the same run.
+
 ## E1 choices where the contract is silent
 
 | Topic | Choice |
@@ -184,7 +189,6 @@ E1:
 
 D3:
 
-- If a correction turns out to be wrong, the original files cannot be made current again, so that version can never be approved. See the first point under D2. This needs a decision.
 - The access record can only be read in the database. There is no page or command for it, and no retention period.
 - Nobody is told that a run waits for review, or that a report they opened has been replaced.
 - In a busy book, each calculation makes open reviews stale. This is deliberate, but has not been tried with real users.
@@ -193,7 +197,6 @@ D3:
 
 D2:
 
-- Importing the original files again after a correction still returns the old, superseded run. If the first version was right after all, there is no way back to it. This needs a decision.
 - Each page of a run recalculates it. Not measured with a large book.
 - A change of the calculation code that alters any figure makes older runs impossible to explain with the new version. Their reports stay readable.
 - Comments and owners stay with the run they were made on. They are not carried to its replacement.
@@ -222,7 +225,7 @@ C2:
 C1:
 
 - The triggers stop ordinary changes. The table owner can still remove them, so a hosted setup needs a separate application role.
-- Going back to an earlier version of a file returns the old, superseded run instead of making it current again.
+- `atlas submit` with files that were replaced still returns the old run. Going back to them needs an import through the server.
 
 B1 and B2:
 

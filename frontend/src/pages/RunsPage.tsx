@@ -268,7 +268,9 @@ function Waiting({ imports, canRun, busy, onCalculate }: CalculateProps & { impo
         <tbody>
           {imports.map((i) => (
             <tr key={i.manifestId}>
-              <th scope="row">{i.closingDate}</th>
+              <th scope="row">
+                {i.closingDate} {i.repeated && <Badge text="Replaces a correction" tone="warn" />}
+              </th>
               <td>{i.openingDate}</td>
               <td>{utc(i.knowledgeCutoff)}</td>
               <td>{i.importedBy}</td>

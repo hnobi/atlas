@@ -2,6 +2,7 @@ package atlas.application;
 
 import static atlas.domain.InvalidInputException.require;
 
+import atlas.adapters.BookStore.StoredManifest;
 import atlas.adapters.Database;
 import atlas.adapters.JobStore;
 import atlas.adapters.RunStore;
@@ -84,7 +85,8 @@ public final class RunService {
     return database.inTransaction(c -> {
       BookKey book = RunStore.lockBook(c, manifest.organisation(), manifest.book()).orElseThrow(
           () -> new InvalidInputException("This organisation and book are not registered"));
-      Acceptance a = accept(c, book, manifest, manifestFile, files, COMMAND_LINE, () -> { });
+      Acceptance a = accept(c, book, manifest, new StoredManifest(null, false, manifestFile, files), COMMAND_LINE,
+          () -> { });
       return new Submission(a.run(), a.created(), null, manifestFile.sha256());
     });
   }
@@ -95,25 +97,25 @@ public final class RunService {
    * Returns the existing run for the same inputs, or stores a new one. The check runs only before storing a
    * new one, and may refuse it. The book must be locked.
    */
-  static Acceptance accept(Connection c, BookKey book, RunManifest manifest, SourceFile manifestFile,
-      Map<String, SourceFile> files, String submittedBy, Runnable check) throws SQLException {
+  static Acceptance accept(Connection c, BookKey book, RunManifest manifest, StoredManifest stored,
+      String submittedBy, Runnable check) throws SQLException {
     UUID previous = RunStore.latestClosing(c, book, manifest.openingSession()).orElse(null);
-    String canonical = canonical(manifest, previous);
+    String canonical = canonical(manifest, previous, stored.repeated() ? stored.id() : null);
     String digest = SourceFile.of(canonical.getBytes(StandardCharsets.UTF_8)).sha256();
     Optional<Accepted> existing = RunStore.findRun(c, book, digest);
     if (existing.isPresent()) {
       return new Acceptance(existing.get(), false);
     }
     check.run();
-    return new Acceptance(RunStore.insertRun(c, book, manifest, manifestFile, files, previous, canonical, digest,
-        Build.version(), submittedBy), true);
+    return new Acceptance(RunStore.insertRun(c, book, manifest, stored.manifest(), stored.files(), previous, canonical,
+        digest, Build.version(), submittedBy, stored.id()), true);
   }
 
   /**
    * What makes two submissions the same run: every input, the build and the run it opens from. JSON layout
-   * and the order of the batches do not matter.
+   * and the order of the batches do not matter. Files imported again after being replaced count as new.
    */
-  private static String canonical(RunManifest m, UUID previousRunId) {
+  private static String canonical(RunManifest m, UUID previousRunId, UUID repeatedImport) {
     ObjectNode root = JSON.createObjectNode()
         .put("build_version", Build.version())
         .put("organisation", m.organisation())
@@ -126,6 +128,9 @@ public final class RunService {
         .put("calendar_sha256", m.calendarSha256())
         .put("policy_file", m.policyFile())
         .put("policy_sha256", m.policySha256());
+    if (repeatedImport != null) {
+      root.put("repeated_import", repeatedImport.toString());
+    }
     ArrayNode batches = root.putArray("batches");
     m.batches().stream()
         .sorted(Comparator.comparing(BatchManifest::role).thenComparing(BatchManifest::session))

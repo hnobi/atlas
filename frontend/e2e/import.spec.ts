@@ -69,7 +69,7 @@ test('an import is completed, calculated, and its blocked book comes first', asy
   await shot(ana, 'books-390')
 })
 
-test('a correction replaces the blocked run, and the same files again change nothing', async ({ browser }) => {
+test('a correction replaces the blocked run, and the original files can come back as a new revision', async ({ browser }) => {
   const olga = await signIn(browser, 'olga')
   const ana = await signIn(browser, 'ana')
   await ana.getByRole('link', { name: 'Training mandate' }).click()
@@ -101,7 +101,13 @@ test('a correction replaces the blocked run, and the same files again change not
   await expect(runs.getByRole('row')).toHaveCount(2)
 
   await importSet('batches-valuation-break')
-  await expect(olga.getByText(/have since been corrected. Nothing changed/)).toBeVisible()
+  await expect(olga.getByText(/become the current revision again/)).toBeVisible()
+  await ana.reload()
+  await expect(ana.getByText('Replaces a correction')).toBeVisible()
+  await shot(ana, 'queue-repeated-1440')
+  await ana.getByRole('button', { name: /^Calculate/ }).click()
+  await expect(runs.getByRole('row').nth(1)).toContainText('revision 3')
+  await expect(runs.getByRole('row').nth(1)).toContainText('Blocked')
 })
 
 test('an ended session hides everything, and a reviewer gets no actions', async ({ browser }) => {
