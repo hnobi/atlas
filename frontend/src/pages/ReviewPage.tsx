@@ -50,6 +50,18 @@ export function ReviewPage() {
                 policy was not applied.
               </p>
             )}
+            {r.earlierRejection && !['APPROVED', 'PUBLISHED'].includes(r.review) && (
+              <div className="notice warn">
+                <p>
+                  <strong>This session was rejected before.</strong> {r.earlierRejection.actor} rejected{' '}
+                  <Link to={`/books/${book.id}/runs/${r.earlierRejection.runId}/review`}>
+                    revision {r.earlierRejection.revision}
+                  </Link>{' '}
+                  on {utc(r.earlierRejection.decidedAt)}. Check that this revision puts it right.
+                </p>
+                <p className="prose">{r.earlierRejection.comment}</p>
+              </div>
+            )}
             {r.openingUnreviewed && !run.openingRejected && !run.openingSuperseded && r.review !== 'PUBLISHED' && (
               <p className="notice warn">
                 <strong>The session before this one has not been approved.</strong> This one opens from its close. If it

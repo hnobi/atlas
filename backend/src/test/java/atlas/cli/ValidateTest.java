@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** B1. Each test starts from the accepted fabricated set and changes one thing. */
 class ValidateTest extends BatchSetTestBase {
@@ -143,6 +145,24 @@ class ValidateTest extends BatchSetTestBase {
     Files.writeString(dir.resolve("manifest.json"),
         Files.readString(dir.resolve("manifest.json")) + " ".repeat(1024 * 1024));
     assertTrue(validate().text().contains("larger than 1 MB"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"policy", "calendar"})
+  void anOversizedPolicyOrCalendarIsRefused(String name) throws IOException {
+    Path file = dir.resolve(name + ".json");
+    Files.writeString(file, Files.readString(file) + " ".repeat(1024 * 1024));
+    editManifest(m -> ((ObjectNode) m.get(name)).put("sha256", sha256(read(file))));
+    assertEquals(2, validate().exit());
+    assertTrue(validate().text().contains("larger than 1 MB"));
+  }
+
+  private static byte[] read(Path file) {
+    try {
+      return Files.readAllBytes(file);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   @Test

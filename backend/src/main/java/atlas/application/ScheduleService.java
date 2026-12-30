@@ -22,6 +22,7 @@ import atlas.domain.TradingCalendar;
 import atlas.ingestion.BatchValidator;
 import atlas.ingestion.CalendarReader;
 import atlas.ingestion.InputFiles;
+import atlas.ingestion.Limits;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
@@ -80,6 +81,7 @@ public final class ScheduleService {
 
   public void set(String organisation, String name, SourceFile calendarFile, LocalDate firstSession,
       Duration deadline, Path inbox) {
+    Limits.requireSettings(calendarFile);
     TradingCalendar calendar = CalendarReader.read(calendarFile.content());
     require(calendar.closes().containsKey(firstSession), "The first session is not in the calendar");
     require(deadline.toMinutes() >= 1 && deadline.compareTo(Duration.ofDays(7)) <= 0,
@@ -258,7 +260,7 @@ public final class ScheduleService {
       }
       StoredManifest stored = database.inTransaction(
           c -> BookStore.manifest(c, s.book().bookId(), i.manifestId())).orElseThrow();
-      RunManifest set = BatchValidator.validate(stored.manifest(), InputFiles.of(stored.files())).manifest();
+      RunManifest set = BatchValidator.validateStored(stored.manifest(), InputFiles.of(stored.files())).manifest();
       try {
         database.inTransaction(c -> {
           BookStore.lock(c, s.book().bookId());

@@ -51,6 +51,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.BiFunction;
 
 /**
  * What a signed-in person can do with a book. Every method checks current grants in the database first, so a
@@ -135,7 +136,7 @@ public final class BookService {
   /** Checks a set exactly as an import would, and stores nothing. Row problems are part of the answer. */
   public ValidationResult preview(String actor, UUID bookId, SourceFile manifest, Map<String, SourceFile> files) {
     GrantedBook book = database.inTransaction(c -> authorise(c, actor, bookId, Action.IMPORT));
-    ValidationResult set = validate(manifest, files, new HashMap<>());
+    ValidationResult set = validate(BatchValidator::validate, manifest, files, new HashMap<>());
     requireSameBook(book, set.manifest());
     if (set.accepted()) { // Otherwise the problems in the files are the better answer.
       database.inTransaction(c -> {
@@ -165,7 +166,7 @@ public final class BookService {
     }
 
     HashMap<String, SourceFile> used = new HashMap<>();
-    RunManifest set = accepted(validate(manifest, files, used));
+    RunManifest set = accepted(validate(BatchValidator::validate, manifest, files, used));
     return once(request, payload, Action.IMPORT, (c, book, revision) -> {
       requireSameBook(book, set);
       References.check(c, book.key(), set);
@@ -187,7 +188,8 @@ public final class BookService {
     }
     StoredManifest stored = start.manifest().orElseThrow(
         () -> rejected("UNKNOWN_MANIFEST", "This book has no import with this manifest ID"));
-    RunManifest set = accepted(validate(stored.manifest(), stored.files(), new HashMap<>()));
+    RunManifest set = accepted(
+        validate(BatchValidator::validateStored, stored.manifest(), stored.files(), new HashMap<>()));
     if (!set.openingSession().equals(wanted.openingDate()) || !set.closingSession().equals(wanted.closingDate())
         || !sameTime(set.knowledgeCutoff(), wanted.knowledgeCutoff())) {
       throw rejected("MANIFEST_MISMATCH", "The dates or knowledge cutoff differ from the imported manifest");
@@ -423,11 +425,11 @@ public final class BookService {
   }
 
   /** Refuses a set with a file the manifest does not mention. Used receives the files that it does. */
-  private static ValidationResult validate(
+  private static ValidationResult validate(BiFunction<SourceFile, InputFiles, ValidationResult> check,
       SourceFile manifest, Map<String, SourceFile> files, HashMap<String, SourceFile> used) {
     ValidationResult set;
     try {
-      set = BatchValidator.validate(manifest, InputFiles.recording(InputFiles.of(files), used));
+      set = check.apply(manifest, InputFiles.recording(InputFiles.of(files), used));
     } catch (InvalidInputException e) {
       throw rejected("INVALID_MANIFEST", e.getMessage());
     }

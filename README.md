@@ -245,7 +245,7 @@ atlas grant "Example organisation" "Training mandate" mo PORTFOLIO_MANAGER
 4. As `ana`, calculate the correction and submit it. As `rita`, approve and publish it.
 5. As `mo`, open the book. Only the published report is there, as a page to print and as JSON.
 
-Nobody can approve a run that they calculated or ever submitted, even with both roles. A run is published once, and the report keeps showing the breach. After a correction the original report stays as it was and is marked superseded. If a session is rejected, the ones after it can be calculated but not submitted, approved or published until it, or a correction of it, is approved.
+Nobody can approve a run that they calculated or ever submitted, even with both roles. A run is published once, and the report keeps showing the breach. After a correction the original report stays as it was and is marked superseded. If a session is rejected, the ones after it can be calculated but not submitted, approved or published until it, or a correction of it, is approved. The review of the correction shows who rejected the session and why.
 
 ## Schedule, alerts and recovery (ticket E1)
 
@@ -274,7 +274,7 @@ docker stop atlas-db; rm -r $WORK
 
 The example calendar ended in January 2025, so later sessions in it and the end of the calendar stay open as incidents.
 
-- **File size:** a set is refused if a file has more rows than its manifest declares, if the manifest declares more than 100,000 for all files together, or if the manifest, policy or calendar is larger than 1 MB. Atlas stops reading there, so it does not list that file's rows.
+- **File size:** a set is refused if a file has more rows than its manifest declares, if the manifest declares more than 100,000 for all files together, or if the manifest, policy or calendar is larger than 1 MB. Atlas stops reading there, so it does not list that file's rows. These limits apply to files that arrive. Anything accepted earlier stays readable.
 - **Inbox:** one folder per set, with its `manifest.json`. A folder is read once nothing in it has changed for a minute. Atlas changes nothing in it. `atlas validate FOLDER/manifest.json` shows why a set was refused.
 - **Older files:** a set whose knowledge cutoff is earlier than that of the current run is imported but not calculated. An analyst may still do so.
 - **By hand:** what a person imports is never calculated by the schedule. If nobody calculates it within 15 minutes and the deadline has passed, that is an incident. After a correction, the first later session that needs calculating again is one too.

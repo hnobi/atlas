@@ -59,6 +59,22 @@ public final class ReviewStore {
 
   private ReviewStore() {}
 
+  /** A decision on an earlier revision of the same session. */
+  public record EarlierRejection(UUID id, UUID runId, int revision, String actor, String comment,
+      OffsetDateTime decidedAt) {}
+
+  /** What was said when the session was rejected before this revision, if no revision before it was approved since. */
+  public static Optional<EarlierRejection> earlierRejection(Connection c, UUID bookId, LocalDate closingSession,
+      int revision) throws SQLException {
+    return one(c, """
+        select * from (select e.*, r.revision from run r join review_event e on e.run_id = r.id
+        where r.book_id = ? and r.closing_session = ? and r.revision < ? and e.action in ('REJECT', 'APPROVE')
+        order by r.revision desc, e.position desc limit 1) last where action = 'REJECT'""",
+        r -> new EarlierRejection(uuid(r, "id"), uuid(r, "run_id"),
+            r.getInt("revision"), r.getString("actor"), r.getString("comment"),
+            r.getObject("decided_at", OffsetDateTime.class)), bookId, closingSession, revision);
+  }
+
   /** Every decision on a run, oldest first. */
   public static List<ReviewEvent> events(Connection c, UUID runId) throws SQLException {
     return many(c, "select * from review_event where run_id = ? order by position",

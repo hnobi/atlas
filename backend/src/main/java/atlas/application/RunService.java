@@ -254,11 +254,11 @@ public final class RunService {
   /** The parsed files of a run, whatever its outcome. */
   ValidationResult parsed(UUID runId) {
     Inputs inputs = inputs(runId);
-    return BatchValidator.validate(inputs.manifest(), InputFiles.of(inputs.files()));
+    return BatchValidator.validateStored(inputs.manifest(), InputFiles.of(inputs.files()));
   }
 
   private BatchSession session(Inputs inputs) {
-    BatchSession session = BatchSession.of(inputs.manifest(), InputFiles.of(inputs.files()));
+    BatchSession session = BatchSession.stored(inputs.manifest(), InputFiles.of(inputs.files()));
     if (inputs.previousRunId() != null) {
       session = session.openedFrom(
           database.inTransaction(c -> RunStore.closingBook(c, inputs.previousRunId())).orElse(null));

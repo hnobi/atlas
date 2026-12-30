@@ -23,7 +23,7 @@ public final class CalendarReader {
   private CalendarReader() {}
 
   public static TradingCalendar read(byte[] content) {
-    JsonNode root = StrictJson.settings(content);
+    JsonNode root = StrictJson.parse(content);
     requireOnly(root, Set.of("calendar_id", "version", "source", "zone", "fx_fixing_zone", "sessions", "closures"),
         "calendar");
     Map<LocalDate, LocalTime> closes = new HashMap<>();

@@ -122,7 +122,7 @@ class ReviewController {
     if (ifMatch == null) {
       throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED);
     }
-    require(ifMatch.matches("\"[A-Za-z0-9-]{1,100}\""), "If-Match must be the ETag of this run's reviews");
+    require(ifMatch.matches("\"[A-Za-z0-9-]{1,200}\""), "If-Match must be the ETag of this run's reviews");
     return ifMatch.substring(1, ifMatch.length() - 1);
   }
 }

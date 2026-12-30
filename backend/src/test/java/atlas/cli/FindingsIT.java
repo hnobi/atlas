@@ -2,9 +2,15 @@ package atlas.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import atlas.adapters.BookStore;
 import atlas.adapters.Database;
+import atlas.adapters.ReferenceStore;
+import atlas.adapters.ReferenceStore.Reference;
+import atlas.adapters.RunStore;
+import atlas.adapters.RunStore.BookKey;
 import atlas.application.ScheduleService;
 import atlas.ingestion.SourceFile;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,6 +24,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -589,5 +596,80 @@ class FindingsIT extends ApiTestBase {
         "cursor=0_-0001-01-01_00000000-0000-0000-0000-000000000000")) {
       assertEquals(400, analyst.get("/v1/books/" + bookId + "/runs?" + query).status(), query);
     }
+  }
+
+  // The review of 4330cbf..34929f6.
+
+  /** Stored the way a version without the limits did it: 100,000 spare instruments and a calendar of over 1 MB. */
+  @Test
+  void whatWasAcceptedBeforeALimitStaysReadable() throws Exception {
+    String calendar = Files.readString(dir.resolve("calendar.json")).replace("example-1", "example-9");
+    Files.writeString(dir.resolve("calendar.json"), calendar + " ".repeat(1024 * 1024));
+    StringBuilder spare = new StringBuilder(Files.readString(dir.resolve("instruments.csv")));
+    for (int i = 0; i < 100_000; i++) {
+      spare.append("SPARE%06d,S%d,XNAS,USD,USD,2020-01-01,\n".formatted(i, i));
+    }
+    supply("instruments.csv", spare.toString(), 100_001);
+    pin(dir, (ObjectNode) JSON.readTree(dir.resolve("manifest.json").toFile()));
+    assertEquals(2, register("calendar", dir.resolve("calendar.json")));
+    refused(422, "INVALID_MANIFEST", operations.upload(key(), dir));
+
+    SourceFile manifest = SourceFile.read(dir.resolve("manifest.json"));
+    Map<String, SourceFile> files = new HashMap<>();
+    try (var folder = Files.list(dir)) {
+      for (Path f : folder.filter(f -> !f.endsWith("manifest.json")).toList()) {
+        files.put(f.getFileName().toString(), SourceFile.read(f));
+      }
+    }
+    String id = Database.from(environment).inTransaction(c -> {
+      BookKey book = RunStore.lockBook(c, ORGANISATION, BOOK).orElseThrow();
+      ReferenceStore.insert(c, book, ReferenceStore.Kind.CALENDAR,
+          new Reference("XNYS", "example-9", files.get("calendar.json")));
+      return BookStore.storeManifest(c, book, manifest, files, "olga", null).toString();
+    });
+    String run = accepted(analyst.submit(key(), JSON.createObjectNode().put("manifestId", id)
+        .put("openingDate", "2025-01-02").put("closingDate", "2025-01-03")
+        .put("knowledgeCutoff", "2025-01-04T08:00:00Z").put("bookRevision", bookRevision())));
+    assertEquals("READY_FOR_REVIEW", finished(run).get("data").asText());
+    assertEquals("SOUND", atlas("verify").json().get("status").asText());
+    assertEquals(0, atlas("recheck", run).exit());
+    assertEquals(run, historyOf(run).get("run_id").asText());
+    assertEquals(200, analyst.get(runPath(run) + "/bridge").status());
+    refused(422, "INVALID_MANIFEST", operations.preview(dir));
+    assertEquals(2, atlas("submit", dir.resolve("manifest.json").toString()).exit());
+  }
+
+  /** Approving lifts the hold on later sessions, so nobody should do it without knowing what was turned down. */
+  @Test
+  void aNewRevisionShowsThatTheOneBeforeWasRejected() throws Exception {
+    String friday = calculated(dir);
+    Session rita = reviewer();
+    submitted(friday, null);
+    assertNull(earlierRejection(rita, friday));
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T08:00:01Z"));
+    String again = calculated(dir);
+    submitted(again, null);
+    String path = runPath(again);
+    String seen = version(rita, path);
+    String old = runPath(friday);
+    assertEquals(201, decide(rita, old, version(rita, old), "REJECT", List.of(), "The price is wrong").status());
+    JsonNode earlier = earlierRejection(rita, again);
+    assertEquals(friday, earlier.get("runId").asText());
+    assertEquals(1, earlier.get("revision").asInt());
+    assertEquals("rita", earlier.get("actor").asText());
+    assertEquals("The price is wrong", earlier.get("comment").asText());
+    refused(412, "REVIEW_CHANGED", decide(rita, path, seen, "APPROVE", List.of("x1"), "Agreed"));
+    assertNull(earlierRejection(rita, friday), "it is its own decision");
+
+    assertEquals(201, decide(rita, path, version(rita, path), "APPROVE", List.of("x1"), "Checked").status());
+    editManifest(m -> m.put("knowledge_cutoff", "2025-01-04T08:00:02Z"));
+    String third = calculated(dir);
+    assertNull(earlierRejection(rita, third), "approved since");
+  }
+
+  private JsonNode earlierRejection(Session who, String run) throws Exception {
+    Reply r = who.get(runPath(run) + "/reviews");
+    assertEquals(200, r.status());
+    return r.json().get("earlierRejection");
   }
 }

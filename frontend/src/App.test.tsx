@@ -592,6 +592,27 @@ test('a published report that is out of date says why', async () => {
   expect(screen.queryByText('Current')).toBeNull()
 })
 
+test('a reviewer is told that an earlier revision was rejected, and why, until this one is approved', async () => {
+  const earlierRejection = {
+    runId: 'r0', revision: 1, actor: 'sam', comment: 'The price is wrong', decidedAt: '2025-01-05T09:00:00Z',
+  }
+  const show = (review: string) => {
+    serve({
+      ...books, [at('r1')]: detail('r1', { review }), [at('r1/bridge')]: bridge,
+      [at('r1/reviews')]: underReview('v1', { review, earlierRejection }),
+    })
+    open('/books/a/runs/r1/review')
+  }
+  show('SUBMITTED')
+  expect(await screen.findByText('This session was rejected before.')).toBeTruthy()
+  expect(screen.getByText('The price is wrong')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'revision 1' }).getAttribute('href')).toBe('/books/a/runs/r0/review')
+  cleanup()
+  show('APPROVED')
+  await screen.findByText('Decision history')
+  expect(screen.queryByText('This session was rejected before.')).toBeNull()
+})
+
 test('a session that opens from a rejected one says so everywhere, and one not reviewed yet is only a notice', async () => {
   const rejected = { openingRejected: true, risk: 'CLEAR', review: 'APPROVED' }
   const server = serve({

@@ -2059,6 +2059,30 @@
         },
         "required" : [ "currency", "execution", "fees", "income", "market", "residual" ]
       },
+      "EarlierRejectionView" : {
+        "type" : "object",
+        "properties" : {
+          "actor" : {
+            "type" : "string"
+          },
+          "comment" : {
+            "type" : "string"
+          },
+          "decidedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "revision" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "runId" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "actor", "comment", "decidedAt", "revision", "runId" ]
+      },
       "ErrorView" : {
         "type" : "object",
         "properties" : {
@@ -2890,6 +2914,9 @@
             "items" : {
               "$ref" : "#/components/schemas/DecisionView"
             }
+          },
+          "earlierRejection" : {
+            "$ref" : "#/components/schemas/EarlierRejectionView"
           },
           "events" : {
             "type" : "array",

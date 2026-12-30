@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed and a hold on runs whose policy or calendar was replaced. The five defects of the review of `4330cbf..89d488d` are fixed, and so are the six of the review of `4330cbf..5f29999`. So are the four of the review of `4330cbf..a690a02`. So are the five of the review of `4330cbf..43b2b62`. The three of the review of `4330cbf..9323edb` are fixed on `review-fixes-6`. Awaiting an independent review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
+**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed and a hold on runs whose policy or calendar was replaced. The five defects of the review of `4330cbf..89d488d` are fixed, and so are the six of the review of `4330cbf..5f29999`. So are the four of the review of `4330cbf..a690a02`. So are the five of the review of `4330cbf..43b2b62`. So are the three of the review of `4330cbf..9323edb`. The two of the review of `4330cbf..34929f6` are fixed on `review-fixes-7`. Awaiting an independent review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
 
 Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -34,6 +34,7 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | Fourth review fixes | 147 unit tests, 106 on PostgreSQL (24 of them in `FindingsIT`, 18 in `ScheduleIT`), 39 component and 9 browser tests passed. The four new PostgreSQL tests and two new component tests failed before the fixes. Seven deliberate faults were each caught. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A database of `a690a02` reads the same, without a new migration. A history of 1,002 invented runs took 0.7 s |
 | Fifth review fixes | 147 unit tests, 113 on PostgreSQL (29 of them in `FindingsIT`, 20 in `ScheduleIT`), 40 component and 10 browser tests passed. Four of the seven new PostgreSQL tests failed on their defect before the fixes. Two others stopped earlier on wrong test data and were checked with deliberate faults instead, as was the last, written afterwards. Ten deliberate faults were each caught. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A database of `43b2b62` was upgraded with migration V9 and verified SOUND. On this machine, with 1,500 invented sessions and a six-year calendar, the book list took 0.27 s instead of 1.4 s, and the runs list 0.11 s instead of 0.53 s |
 | Sixth review fixes | 150 unit tests, 116 on PostgreSQL (32 of them in `FindingsIT`), 40 component and 10 browser tests passed. Two of the new PostgreSQL tests failed before the fixes. Nine deliberate faults were each caught, two of them only after the tests were made stricter. With 1 GB of memory, a file of 15 million blank lines and a set of 100,000 bad rows were each refused with an incident, and the other book was checked. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A database of `9323edb` reads the same, without a new migration |
+| Seventh review fixes | 152 unit tests, 118 on PostgreSQL (34 of them in `FindingsIT`), 41 component and 10 browser tests passed. The two new PostgreSQL tests failed before the fixes. Ten deliberate faults were each caught, one of them only after a test was added. A set of 100,001 instruments and a calendar of over 1 MB, stored by the build of `9323edb`, are `SOUND` and recalculate to the same figures, and are still refused when they arrive. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. No new migration |
 | E1 test strength | Fourteen deliberate faults each made a suite fail: deadline ignored, later session not held back, half-copied set taken, refused set not reported, missing inbox not reported, set for another book taken, unusual folder name repeated, undelivered alert forgotten, ending calendar not reported, resolved incident left open, damaged run not noticed, backup checksum not compared, backup readable by others, late session shown twice. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
@@ -165,6 +166,15 @@ Made by the author in the same session, so not independent. All three were repro
 | 2. Any new revision lifted a rejection, even one with the same figures | Only the approval of that revision or a later one does. This replaces the rule of the review before |
 | 3. Two malformed filters of the runs list gave a server error | 400 |
 
+## Review of `4330cbf..34929f6`
+
+Made by the author in the same session, so not independent. Both were reproduced first.
+
+| Defect | Fix |
+|---|---|
+| 1. The new size limits also applied to stored files. Sets accepted before them were reported as damaged, and one large calendar broke the book list | The limits are checked only where files arrive. Stored files are protected by their checksums |
+| 2. The review of a new revision did not say that the one before had been rejected | It shows who rejected it, when and why. A rejection made while the page is open must be seen before deciding |
+
 ## B1 choices where the contract is silent
 
 Each errs towards refusing the file. Confirm them against a real source in B2.
@@ -172,7 +182,7 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Topic | Choice |
 |---|---|
 | Batches | One file per role and session, so prices and FX are two files each. File names have no spaces |
-| Size | At most 100,000 rows in all files of a set. The contract's largest benchmark has 10,000 holdings, which is about 60,000 rows and its events. A file with more rows than declared is refused without listing them |
+| Size | At most 100,000 rows in all files of a set. The contract's largest benchmark has 10,000 holdings, which is about 50,000 rows and its events. The limits apply to files that arrive, never to stored ones. A file with more rows than declared is refused without listing them |
 | Calendar | Supplied and pinned by checksum. Every weekday must be a session or a stated closure |
 | Closing price time | Observed at or after the close, on the same exchange date |
 | FX time | Observed on the session's own date in the fixing zone. A US session on a day without an ECB fix is refused |

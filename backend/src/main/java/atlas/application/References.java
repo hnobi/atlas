@@ -9,6 +9,7 @@ import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.BookKey;
 import atlas.domain.TradingCalendar;
 import atlas.ingestion.CalendarReader;
+import atlas.ingestion.Limits;
 import atlas.ingestion.Mandate;
 import atlas.ingestion.Rules;
 import atlas.ingestion.Rules.Refusal;
@@ -33,6 +34,7 @@ final class References {
   /** Registering the same file again changes nothing. The book must be locked. */
   static void registerPolicy(Connection c, BookKey book, String organisation, String name, SourceFile file)
       throws SQLException {
+    Limits.requireSettings(file);
     Mandate policy = Mandate.read(file.content());
     require(policy.organisation().equals(organisation) && policy.book().equals(name),
         "Policy belongs to another organisation or book");
@@ -46,6 +48,7 @@ final class References {
    * can decide which sessions are consecutive.
    */
   static void registerCalendar(Connection c, BookKey book, SourceFile file) throws SQLException {
+    Limits.requireSettings(file);
     TradingCalendar calendar = CalendarReader.read(file.content());
     if (register(c, book, Kind.CALENDAR, new Reference(calendar.id(), calendar.version(), file))) {
       for (Reference earlier : ReferenceStore.all(c, book.bookId(), Kind.CALENDAR)) {

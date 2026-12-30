@@ -15,6 +15,7 @@ import atlas.report.ReportWriter;
 import atlas.report.ValidationWriter;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.file.Path;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /**
@@ -31,13 +32,18 @@ public record BatchSession(SourceFile manifest, ValidationResult set, CloseResul
       return new BatchSession(null, null, null, e.getMessage());
     }
     digests.accept(manifest.sha256());
-    return of(manifest, InputFiles.in(path.toAbsolutePath().getParent()));
+    return of(manifest, InputFiles.in(path.toAbsolutePath().getParent()), BatchValidator::validate);
   }
 
-  static BatchSession of(SourceFile manifest, InputFiles files) {
+  static BatchSession stored(SourceFile manifest, InputFiles files) {
+    return of(manifest, files, BatchValidator::validateStored);
+  }
+
+  private static BatchSession of(SourceFile manifest, InputFiles files,
+      BiFunction<SourceFile, InputFiles, ValidationResult> check) {
     ValidationResult set = null;
     try {
-      set = BatchValidator.validate(manifest, files);
+      set = check.apply(manifest, files);
       return new BatchSession(manifest, set, set.accepted() ? calculate(CloseAssembler.assemble(set)) : null, null);
     } catch (InvalidInputException e) {
       return new BatchSession(manifest, set, null, e.getMessage());

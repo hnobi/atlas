@@ -7,6 +7,7 @@ import atlas.adapters.Database;
 import atlas.adapters.ReferenceStore;
 import atlas.adapters.ReviewStore;
 import atlas.adapters.ReviewStore.Access;
+import atlas.adapters.ReviewStore.EarlierRejection;
 import atlas.adapters.ReviewStore.Publication;
 import atlas.adapters.ReviewStore.ReviewEvent;
 import atlas.adapters.RunStore;
@@ -44,20 +45,22 @@ public final class ReviewService {
 
   /** Everything the decision page shows. The version changes whenever a decision could turn out differently. */
   public record Review(HistoryEntry run, String version, List<Option> options, List<ReviewEvent> events,
-      Publication publication, String laterPolicy) {}
+      Publication publication, String laterPolicy, EarlierRejection earlierRejection) {}
 
   public record Request(Decision decision, List<String> acknowledged, String comment) {}
 
   public record Download(byte[] content, Publication publication) {}
 
   private record Case(GrantedBook book, HistoryEntry run, long bookRevision, boolean correctionWaiting,
-      List<ReviewEvent> events, Publication publication, String laterPolicy) {
+      List<ReviewEvent> events, Publication publication, String laterPolicy,
+      EarlierRejection earlierRejection) {
     String version() {
       return bookRevision + "-" + run.revision() + "-" + events.size() + "-" + run.reviewState()
           + (run.supersededBy() == null ? "" : "-superseded") + (run.openingSuperseded() ? "-reopened" : "")
           + (run.openingRejected() ? "-doubted" : "")
           + (run.rulesReplaced() ? "-replaced" : "") + (run.sessionRemoved() ? "-removed" : "")
           + (laterPolicy == null ? "" : "-later" + Integer.toHexString(laterPolicy.hashCode()))
+          + (earlierRejection == null ? "" : "-refused" + earlierRejection.id().toString().substring(0, 8))
           + (correctionWaiting ? "-waiting" : "");
     }
 
@@ -83,7 +86,8 @@ public final class ReviewService {
       for (Decision d : Decision.values()) {
         options.add(new Option(d, reasons(d, now, actor)));
       }
-      return new Review(now.run(), now.version(), options, now.events(), now.publication(), now.laterPolicy());
+      return new Review(now.run(), now.version(), options, now.events(), now.publication(), now.laterPolicy(),
+          now.earlierRejection());
     });
   }
 
@@ -164,7 +168,8 @@ public final class ReviewService {
     boolean waiting = BookStore.correctionWaiting(c, bookId, run.closingSession());
     return new Case(book, run, book.revision(), waiting, ReviewStore.events(c, runId),
         ReviewStore.publicationOf(c, bookId, runId).orElse(null), ReferenceStore.laterPolicy(c, bookId, runId)
-            .map(m -> m.id() + " version " + m.version() + ", recorded " + m.recordedAt()).orElse(null));
+            .map(m -> m.id() + " version " + m.version() + ", recorded " + m.recordedAt()).orElse(null),
+        ReviewStore.earlierRejection(c, bookId, run.closingSession(), run.revision()).orElse(null));
   }
 
   private static Case check(Connection c, String actor, UUID bookId, UUID runId, String version, Decision decision)

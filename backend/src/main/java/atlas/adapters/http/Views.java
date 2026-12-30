@@ -7,6 +7,7 @@ import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.InvestigationStore.Scenario;
+import atlas.adapters.ReviewStore.EarlierRejection;
 import atlas.adapters.ReviewStore.Publication;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
@@ -212,9 +213,18 @@ final class Views {
     }
   }
 
+  /** Left out once an earlier revision was approved after it. */
+  record EarlierRejectionView(UUID runId, int revision, String actor, String comment, Instant decidedAt) {
+    static @Nullable EarlierRejectionView of(@Nullable EarlierRejection e) {
+      return e == null ? null
+          : new EarlierRejectionView(e.runId(), e.revision(), e.actor(), e.comment(), e.decidedAt().toInstant());
+    }
+  }
+
   record ReviewView(@Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review,
       String version, List<DecisionView> decisions, List<ReviewEventView> events,
-      @Nullable PublicationView publication, boolean openingUnreviewed, @Nullable String laterPolicy) {
+      @Nullable PublicationView publication, boolean openingUnreviewed, @Nullable String laterPolicy,
+      @Nullable EarlierRejectionView earlierRejection) {
     static ReviewView of(Review r) {
       return new ReviewView(r.run().reviewState(), "\"" + r.version() + "\"",
           r.options().stream().map(o -> new DecisionView(o.decision().name(), o.reasons().isEmpty(),
@@ -222,7 +232,7 @@ final class Views {
           r.events().stream().map(e -> new ReviewEventView(e.id(), e.action(), e.actor(), e.comment(),
               e.acknowledged(), e.decidedAt().toInstant())).toList(),
           r.publication() == null ? null : PublicationView.of(r.publication()),
-          r.run().openingUnreviewed(), r.laterPolicy());
+          r.run().openingUnreviewed(), r.laterPolicy(), EarlierRejectionView.of(r.earlierRejection()));
     }
   }
 

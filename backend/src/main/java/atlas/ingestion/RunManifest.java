@@ -28,12 +28,6 @@ public record RunManifest(
     String policyFile,
     String policySha256,
     List<BatchManifest> batches) {
-  /**
-   * For all files together. The largest book the contract asks to be measured has 10,000 holdings, which is about
-   * 60,000 rows and its events. Every row may be wrong in several ways, and each error is kept.
-   */
-  static final int MAX_ROWS = 100_000;
-
   private static final Set<String> FIELDS = Set.of("organisation", "book", "opening_session", "closing_session",
       "knowledge_cutoff", "calendar", "policy", "batches");
   private static final Set<String> BATCH_FIELDS = Set.of("role", "organisation", "book", "session", "file",
@@ -45,7 +39,7 @@ public record RunManifest(
   }
 
   static RunManifest read(byte[] content) {
-    JsonNode root = StrictJson.settings(content);
+    JsonNode root = StrictJson.parse(content);
     requireOnly(root, FIELDS, "manifest");
     JsonNode calendar = root.get("calendar");
     requireOnly(calendar, Set.of("file", "sha256"), "calendar");
@@ -55,8 +49,6 @@ public record RunManifest(
     for (JsonNode node : array(root, "batches", "manifest")) {
       batches.add(batch(node, "batches[" + batches.size() + "]"));
     }
-    require(batches.stream().mapToLong(BatchManifest::rowCount).sum() <= MAX_ROWS,
-        "The files of one set may have at most " + MAX_ROWS + " rows together");
     return new RunManifest(label(root, "organisation", "manifest"), label(root, "book", "manifest"),
         date(root, "opening_session", "manifest"), date(root, "closing_session", "manifest"),
         instant(root, "knowledge_cutoff", "manifest"), label(calendar, "file", "calendar"),

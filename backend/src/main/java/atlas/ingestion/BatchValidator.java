@@ -80,12 +80,28 @@ public final class BatchValidator {
         "Policy was recorded after the knowledge cutoff");
   }
 
+  /** For files that arrive. */
   public static ValidationResult validate(SourceFile manifestFile, InputFiles files) {
+    Limits.requireSettings(manifestFile);
     RunManifest manifest = RunManifest.read(manifestFile.content());
+    Limits.requireRows(manifest);
+    return validate(manifest, files, true);
+  }
+
+  /** For files that Atlas accepted earlier, whatever its limits were then. */
+  public static ValidationResult validateStored(SourceFile manifestFile, InputFiles files) {
+    return validate(RunManifest.read(manifestFile.content()), files, false);
+  }
+
+  private static ValidationResult validate(RunManifest manifest, InputFiles files, boolean arriving) {
     SourceFile calendar = files.open(manifest.calendarFile());
     require(calendar.sha256().equals(manifest.calendarSha256()), "Calendar does not match its checksum");
     SourceFile policy = files.open(manifest.policyFile());
     require(policy.sha256().equals(manifest.policySha256()), "Policy does not match its checksum");
+    if (arriving) {
+      Limits.requireSettings(calendar);
+      Limits.requireSettings(policy);
+    }
     return new BatchValidator(
         manifest, CalendarReader.read(calendar.content()), Mandate.read(policy.content()), files).run();
   }
