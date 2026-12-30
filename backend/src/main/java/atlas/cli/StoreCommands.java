@@ -5,6 +5,9 @@ import static atlas.domain.InvalidInputException.require;
 import atlas.adapters.Database;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.Result;
+import atlas.adapters.http.Server;
+import atlas.application.BookRole;
+import atlas.application.BookService;
 import atlas.application.Build;
 import atlas.application.RunService;
 import atlas.domain.InvalidInputException;
@@ -14,6 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.PrintStream;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,16 +26,20 @@ import java.util.function.Consumer;
 
 /** The commands that need a database. */
 final class StoreCommands {
-  static final Set<String> NAMES = Set.of("migrate", "register", "submit", "work", "show", "history", "recheck");
+  static final Set<String> NAMES = Set.of(
+      "migrate", "register", "submit", "work", "show", "history", "recheck", "grant", "revoke", "serve");
   static final String USAGE = "Stored runs: atlas migrate, register <organisation> <book>, submit <manifest.json>,"
-      + " work, show <run>, history <organisation> <book> or recheck <run>";
+      + " work, show <run>, history <organisation> <book>, recheck <run>,"
+      + " grant or revoke <organisation> <book> <subject> <role>, or serve";
   private static final ObjectMapper JSON = new ObjectMapper();
 
+  private final Map<String, String> environment;
   private final Database database;
   private final RunService runs;
   private final PrintStream out;
 
   StoreCommands(Map<String, String> environment, PrintStream out) {
+    this.environment = environment;
     this.database = Database.from(environment);
     this.runs = new RunService(database);
     this.out = out;
@@ -39,7 +47,8 @@ final class StoreCommands {
 
   int run(String command, List<String> args, Consumer<String> digests) {
     int expected = switch (command) {
-      case "migrate", "work" -> 0;
+      case "migrate", "work", "serve" -> 0;
+      case "grant", "revoke" -> 4;
       case "register", "history" -> 2;
       default -> 1;
     };
@@ -58,8 +67,36 @@ final class StoreCommands {
       case "show" -> show(runId(args.getFirst()));
       case "history" -> history(args.get(0), args.get(1));
       case "recheck" -> recheck(runId(args.getFirst()));
+      case "grant", "revoke" -> changeGrant(command, args.get(0), args.get(1), args.get(2), role(args.get(3)));
+      case "serve" -> serve();
       default -> throw new IllegalArgumentException(command);
     };
+  }
+
+  private int changeGrant(String command, String organisation, String book, String subject, BookRole role) {
+    BookService books = new BookService(database);
+    boolean done = command.equals("grant")
+        ? books.grant(organisation, book, subject, role)
+        : books.revoke(organisation, book, subject, role);
+    require(done, command.equals("grant") ? "There is no such book" : "There is no such grant");
+    return print(status(command.equals("grant") ? "GRANTED" : "REVOKED"));
+  }
+
+  private static BookRole role(String name) {
+    try {
+      return BookRole.valueOf(name);
+    } catch (IllegalArgumentException e) {
+      throw new InvalidInputException("Role must be one of " + Arrays.toString(BookRole.values()));
+    }
+  }
+
+  /** Runs until the process is stopped. */
+  private int serve() {
+    Server server = Server.start(environment);
+    print(status("LISTENING").put("url", "http://localhost:" + server.port()));
+    out.flush();
+    server.awaitClose();
+    return Main.READY;
   }
 
   private int submit(String manifest, Consumer<String> digests) {
@@ -120,7 +157,8 @@ final class StoreCommands {
           .put("data_state", r.dataState())
           .put("risk_state", r.riskState())
           .put("manifest_sha256", r.manifestSha256())
-          .put("build_version", r.buildVersion());
+          .put("build_version", r.buildVersion())
+          .put("submitted_by", r.submittedBy());
     }
     return print(root);
   }

@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: C1, complete and awaiting review.** Corrected runs are stored in PostgreSQL without changing earlier ones. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1 and B2 are merged, with no separate review recorded. There is no API, React app or pilot yet.
+**Current stage: C2, complete and awaiting review.** Stored runs are served over HTTP with sign-in and a role per book. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2 and C1 are merged, with no separate review recorded. There is no React app or pilot yet.
 
 Evidence below was observed on 2026-12-28 and 2026-12-29 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -15,6 +15,8 @@ Evidence below was observed on 2026-12-28 and 2026-12-29 with JDK 21.0.4 and Pyt
 | B2 test strength | Ten deliberate faults each made the suite fail: sequence ignored, window ignored, opening and closing prices swapped, valuation gap not blocking, policy date ignored, unverified previous close accepted, session gap ignored, dropped holding ignored, revised opening price ignored, earlier breaks not carried forward. One-off, not saved | |
 | C1 | `StoredRunsIT` 14 passed on PostgreSQL 17 in Docker, plus the 142 other Java tests. After a corrected price, the old report is byte-identical and recalculates to the same bytes, and the next session is flagged and can be rerun. Stored reports equal those of `replay`. The packaged jar was also run by hand against a separate database | Review |
 | C1 test strength | Five deliberate faults each made the suite fail: lost lease can still write, stored runs editable, previous session not awaited, previous run left out of the run's identity, superseded opening not flagged. One-off, not saved | |
+| C2 | `ApiIT` 15 and `WorkerRecoveryIT` 2 passed, with 142 unit tests and the 14 of `StoredRunsIT`. Eight simultaneous submissions of the same inputs made one run, one job and one result. Two of different inputs at the same book revision: one accepted, one told it was stale. A worker process killed with SIGKILL, once while reading inputs and once while writing its result, left nothing behind, and the job was finished once with the figures of an uninterrupted close. Sign-in in the tests uses a real login flow against a development provider. The README commands were run as written on the packaged jar and gave the figures in the contract's example | Review |
+| C2 test strength | Nine deliberate faults each made the suite fail: receipt not rechecked under the lock, retry skipping the permission check, stale revision accepted, CSRF off, portfolio manager reading unpublished runs, run readable through another book, revoked grant still working, live lease stolen, report not reproducible. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
 
@@ -89,12 +91,35 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Books | Must be registered first, so a typing error in a manifest cannot create one |
 | Retries | Three attempts, with a five-minute lease and a longer wait after each unexpected failure |
 
+## C2 design decisions
+
+| Topic | Decision |
+|---|---|
+| Permission | Grants are read from the database on every request, before looking up a receipt, so a revoked grant also stops retries |
+| No access | A book without a grant answers 404, the same as one that does not exist. A missing role on a visible book answers 403 |
+| Importing | `POST /v1/books/{id}/manifests`, which the contract implies but does not name. Operations imports, an analyst runs. All or nothing: one refused row stores nothing |
+| Stale book revision | 409 `BOOK_REVISION_STALE`. The contract gives 412 to `If-Match`, and here the revision is in the body |
+| Same inputs, new key | Returns the existing run, even if the book has moved on |
+| Reused key, new body | 409 `IDEMPOTENCY_KEY_REUSED` |
+| Refused files | The contract's error fields hold the first problem, and `problems` lists all of them |
+| Exception IDs | Position in the stored report (`x1`, `x2`), which never changes |
+| Access administrator | `atlas grant` and `atlas revoke`, by whoever holds the database password. Revoked grants are kept |
+| Worker | One inside the server. `atlas work` can run beside it on the same queue |
+| Spring | Started only by `serve`. The other commands run without it |
+
 ## Remaining gaps
+
+C2:
+
+- The server listens on this machine only. Hosting needs HTTPS in front, forwarded-address handling and shared sessions, none of which is built or tested.
+- Sign-in has only been tried with the development provider, not a real one. Disabling someone there does not end their session here, but revoking their grants does take effect at once.
+- Sessions end after 30 idle minutes. The tests end them directly and do not wait.
+- The lease expiry after a kill is set by the test. Nobody waited the five minutes.
+- A job that fails for good can only be seen in the run list. There is no command to retry it.
+- Not built: scenarios, reviews, `If-Match`, comments and assignments, and publications (D2 and D3), and the record of who viewed a report. No rate limits.
 
 C1:
 
-- Leases and fencing tokens are in place, but real worker kills and concurrent submissions are only tested in C2.
-- There are no users or roles. Anyone with the database password can submit and read everything, and submissions do not record who made them. This comes with C2.
 - The triggers stop ordinary changes. The table owner can still remove them, so a hosted setup needs a separate application role.
 - Going back to an earlier version of a file returns the old, superseded run instead of making it current again.
 - Not created yet: tables for exceptions, investigation, reviews and publications, which later tickets need.

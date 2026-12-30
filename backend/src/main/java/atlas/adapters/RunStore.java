@@ -1,18 +1,20 @@
 package atlas.adapters;
 
+import static atlas.adapters.Sql.execute;
+import static atlas.adapters.Sql.many;
+import static atlas.adapters.Sql.one;
+import static atlas.adapters.Sql.uuid;
+
 import atlas.domain.ClosingBook;
 import atlas.domain.FxFix;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
 import java.math.BigDecimal;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,7 +35,13 @@ public final class RunStore {
 
   public record HistoryEntry(UUID runId, LocalDate openingSession, LocalDate closingSession, int revision,
       OffsetDateTime recordedAt, UUID supersedes, UUID supersededBy, UUID previousRunId, boolean openingSuperseded,
-      String jobState, String dataState, String riskState, String manifestSha256, String buildVersion) {}
+      String jobState, String dataState, String riskState, String manifestSha256, OffsetDateTime knowledgeCutoff,
+      String buildVersion, String submittedBy) {}
+
+  /** Which runs to list. Null means any. The cursor is the last run already seen. */
+  public record RunFilter(String job, String data, String risk, LocalDate beforeSession, UUID afterId, int limit) {}
+
+  public record NamedDigest(String name, String sha256) {}
 
   private RunStore() {}
 
@@ -69,12 +77,9 @@ public final class RunStore {
   /** Stores the inputs, the run and its job. The book must be locked. */
   public static Accepted insertRun(Connection c, BookKey book, RunManifest manifest, SourceFile manifestFile,
       Map<String, SourceFile> files, UUID previousRunId, String canonicalInput, String inputDigest,
-      String buildVersion) throws SQLException {
+      String buildVersion, String submittedBy) throws SQLException {
     UUID organisation = book.organisationId();
-    storeFile(c, organisation, manifestFile);
-    for (SourceFile file : files.values()) {
-      storeFile(c, organisation, file);
-    }
+    storeFiles(c, organisation, manifestFile, files);
     Accepted latest = one(c, """
         select id, revision, supersedes_id from run
         where book_id = ? and opening_session = ? and closing_session = ? order by revision desc limit 1""",
@@ -84,11 +89,11 @@ public final class RunStore {
         UUID.randomUUID(), latest == null ? 1 : latest.revision() + 1, latest == null ? null : latest.runId());
     execute(c, """
         insert into run (organisation_id, id, book_id, opening_session, closing_session, revision, supersedes_id,
-          previous_run_id, input_digest, canonical_input, manifest_sha256, knowledge_cutoff, build_version)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+          previous_run_id, input_digest, canonical_input, manifest_sha256, knowledge_cutoff, build_version,
+          submitted_by) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         organisation, run.runId(), book.bookId(), manifest.openingSession(), manifest.closingSession(),
         run.revision(), run.supersedes(), previousRunId, inputDigest, canonicalInput, manifestFile.sha256(),
-        manifest.knowledgeCutoff().atOffset(ZoneOffset.UTC), buildVersion);
+        manifest.knowledgeCutoff().atOffset(ZoneOffset.UTC), buildVersion, submittedBy);
     for (Map.Entry<String, SourceFile> file : files.entrySet()) {
       execute(c, "insert into run_input (organisation_id, run_id, name, sha256) values (?, ?, ?, ?)",
           organisation, run.runId(), file.getKey(), file.getValue().sha256());
@@ -96,6 +101,14 @@ public final class RunStore {
     execute(c, "insert into job (organisation_id, run_id) values (?, ?)", organisation, run.runId());
     execute(c, "update book set revision = revision + 1 where id = ?", book.bookId());
     return run;
+  }
+
+  static void storeFiles(Connection c, UUID organisation, SourceFile manifest, Map<String, SourceFile> files)
+      throws SQLException {
+    storeFile(c, organisation, manifest);
+    for (SourceFile file : files.values()) {
+      storeFile(c, organisation, file);
+    }
   }
 
   private static void storeFile(Connection c, UUID organisation, SourceFile file) throws SQLException {
@@ -163,71 +176,58 @@ public final class RunStore {
             new FxFix(r.getBigDecimal("closing_usd_per_eur"), r.getBigDecimal("closing_gbp_per_eur"))), runId);
   }
 
+  // The opening is superseded if the run it came from was corrected, or did not exist yet and now does.
+  private static final String RUNS = """
+      select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state,
+        exists (select 1 from run p where p.book_id = r.book_id and p.closing_session = r.opening_session
+          and p.id is distinct from r.previous_run_id
+          and not exists (select 1 from run q where q.supersedes_id = p.id)) as opening_superseded
+      from run r
+      join book b on b.id = r.book_id
+      join organisation o on o.id = r.organisation_id
+      join job j on j.run_id = r.id
+      left join run later on later.supersedes_id = r.id
+      left join run_result s on s.run_id = r.id
+      """;
+
+  private static final Sql.RowMapper<HistoryEntry> RUN = r -> new HistoryEntry(uuid(r, "id"),
+      r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
+      r.getInt("revision"), r.getObject("recorded_at", OffsetDateTime.class), uuid(r, "supersedes_id"),
+      uuid(r, "superseded_by"), uuid(r, "previous_run_id"), r.getBoolean("opening_superseded"),
+      r.getString("job_state"), r.getString("data_state"), r.getString("risk_state"),
+      r.getString("manifest_sha256"), r.getObject("knowledge_cutoff", OffsetDateTime.class),
+      r.getString("build_version"), r.getString("submitted_by"));
+
   public static List<HistoryEntry> history(Connection c, String organisation, String book) throws SQLException {
-    // The opening is superseded if the run it came from was corrected, or did not exist yet and now does.
-    return many(c, """
-        select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state,
-          exists (select 1 from run p where p.book_id = r.book_id and p.closing_session = r.opening_session
-            and p.id is distinct from r.previous_run_id
-            and not exists (select 1 from run q where q.supersedes_id = p.id)) as opening_superseded
-        from run r
-        join book b on b.id = r.book_id
-        join organisation o on o.id = r.organisation_id
-        join job j on j.run_id = r.id
-        left join run later on later.supersedes_id = r.id
-        left join run_result s on s.run_id = r.id
-        where o.name = ? and b.name = ?
-        order by r.closing_session, r.revision""",
-        r -> new HistoryEntry(uuid(r, "id"), r.getObject("opening_session", LocalDate.class),
-            r.getObject("closing_session", LocalDate.class), r.getInt("revision"),
-            r.getObject("recorded_at", OffsetDateTime.class), uuid(r, "supersedes_id"), uuid(r, "superseded_by"),
-            uuid(r, "previous_run_id"), r.getBoolean("opening_superseded"), r.getString("job_state"),
-            r.getString("data_state"), r.getString("risk_state"), r.getString("manifest_sha256"),
-            r.getString("build_version")),
-        organisation, book);
+    return many(c, RUNS + "where o.name = ? and b.name = ? order by r.closing_session, r.revision",
+        RUN, organisation, book);
   }
 
-  private interface RowMapper<T> {
-    T map(ResultSet row) throws SQLException;
+  /** Newest session first, then by ID, so pages stay stable while runs are added. */
+  public static List<HistoryEntry> runs(Connection c, UUID bookId, RunFilter f) throws SQLException {
+    return many(c, RUNS + """
+        where r.book_id = ?
+          and (?::text is null or j.state = ?) and (?::text is null or s.data_state = ?)
+          and (?::text is null or s.risk_state = ?)
+          and (?::date is null or r.closing_session < ? or r.closing_session = ? and r.id > ?::uuid)
+        order by r.closing_session desc, r.id limit ?""", RUN,
+        bookId, f.job(), f.job(), f.data(), f.data(), f.risk(), f.risk(),
+        f.beforeSession(), f.beforeSession(), f.beforeSession(), f.afterId(), f.limit());
   }
 
-  private static UUID uuid(ResultSet row, String column) throws SQLException {
-    return row.getObject(column, UUID.class);
+  public static Optional<HistoryEntry> run(Connection c, UUID bookId, UUID runId) throws SQLException {
+    return one(c, RUNS + "where r.book_id = ? and r.id = ?", RUN, bookId, runId);
   }
 
-  private static <T> Optional<T> one(Connection c, String sql, RowMapper<T> mapper, Object... values)
+  /** Every version of one pair of sessions, oldest first. */
+  public static List<HistoryEntry> revisions(Connection c, UUID bookId, LocalDate opening, LocalDate closing)
       throws SQLException {
-    List<T> rows = many(c, sql, mapper, values);
-    if (rows.size() > 1) {
-      throw new IllegalStateException("Expected at most one row, found " + rows.size());
-    }
-    return rows.stream().findFirst();
+    return many(c, RUNS + "where r.book_id = ? and r.opening_session = ? and r.closing_session = ? order by r.revision",
+        RUN, bookId, opening, closing);
   }
 
-  private static <T> List<T> many(Connection c, String sql, RowMapper<T> mapper, Object... values)
-      throws SQLException {
-    try (PreparedStatement s = c.prepareStatement(sql)) {
-      bind(s, values);
-      try (ResultSet r = s.executeQuery()) {
-        List<T> rows = new ArrayList<>();
-        while (r.next()) {
-          rows.add(mapper.map(r));
-        }
-        return rows;
-      }
-    }
-  }
-
-  private static void execute(Connection c, String sql, Object... values) throws SQLException {
-    try (PreparedStatement s = c.prepareStatement(sql)) {
-      bind(s, values);
-      s.executeUpdate();
-    }
-  }
-
-  private static void bind(PreparedStatement s, Object... values) throws SQLException {
-    for (int i = 0; i < values.length; i++) {
-      s.setObject(i + 1, values[i]);
-    }
+  public static List<NamedDigest> inputDigests(Connection c, UUID runId) throws SQLException {
+    return many(c, "select name, sha256 from run_input where run_id = ? order by name",
+        r -> new NamedDigest(r.getString("name"), r.getString("sha256")), runId);
   }
 }

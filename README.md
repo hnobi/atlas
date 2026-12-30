@@ -111,6 +111,50 @@ Submitting the same inputs again returns the same run. Submitting changed inputs
 (cd backend && ./mvnw clean verify)
 ```
 
+## HTTP server (ticket C2)
+
+Serves the stored runs under `/v1`, with sign-in, a role per book and a background worker. It listens on this machine only. The sign-in server below is for development: it accepts any name without a password. Use fabricated data only.
+
+```sh
+export ATLAS_DB_URL=jdbc:postgresql://127.0.0.1:55432/atlas ATLAS_DB_USER=atlas ATLAS_DB_PASSWORD=$(openssl rand -hex 16)
+export ATLAS_OIDC_ISSUER=http://localhost:55433/atlas ATLAS_OIDC_CLIENT_ID=atlas ATLAS_OIDC_CLIENT_SECRET=development ATLAS_PORT=8080
+docker run -d --rm --name atlas-db -e POSTGRES_USER=atlas -e POSTGRES_PASSWORD=$ATLAS_DB_PASSWORD -p 127.0.0.1:55432:5432 postgres:17-alpine
+docker run -d --rm --name atlas-login -e JSON_CONFIG='{"interactiveLogin":true}' -p 127.0.0.1:55433:8080 ghcr.io/navikt/mock-oauth2-server:8.1.1
+sleep 8
+atlas() { "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar "$@"; }
+atlas migrate
+atlas register "Example organisation" "Training mandate"
+atlas grant "Example organisation" "Training mandate" olga OPERATIONS
+atlas grant "Example organisation" "Training mandate" ana ANALYST
+atlas serve                                           # Ctrl-C stops it
+```
+
+In a browser, open <http://localhost:8080/oauth2/authorization/atlas>, sign in as `ana`, then open `/v1/books`. To import and calculate from a second terminal, in the repository folder:
+
+```sh
+API=http://localhost:8080; JARS=$(mktemp -d)
+as() { WHO=$1; shift; curl -s -b $JARS/$WHO -c $JARS/$WHO -H "X-XSRF-TOKEN: $(awk '$6=="XSRF-TOKEN"{print $7}' $JARS/$WHO 2>/dev/null)" "$@"; }
+login() { as $1 -L -d username=$1 "$(as $1 -L -o /dev/null -w '%{url_effective}' $API/oauth2/authorization/atlas)"; echo; }
+field() { python3 -c "import json,sys; print(eval('json.load(sys.stdin)'+sys.argv[1]))" "$1"; }
+login olga; login ana
+BOOK=$(as ana $API/v1/books | field "['items'][0]['id']")
+MANIFEST=$(as olga -H "Idempotency-Key: import-1" -F manifest=@example/batches/manifest.json \
+  $(for f in example/batches/*; do [ "$(basename $f)" = manifest.json ] || printf -- '-F files=@%s ' $f; done | xargs -n1 echo) \
+  $API/v1/books/$BOOK/manifests | field "['manifestId']")
+RUN=$(as ana -H "Idempotency-Key: run-1" -H "Content-Type: application/json" -d "{\"manifestId\":\"$MANIFEST\",\"openingDate\":\"2025-01-02\",\"closingDate\":\"2025-01-03\",\"knowledgeCutoff\":\"2025-01-04T08:00:00Z\",\"bookRevision\":0}" $API/v1/books/$BOOK/runs | field "['id']")
+sleep 2; as ana $API/v1/books/$BOOK/runs/$RUN
+rm -r $JARS; docker stop atlas-db atlas-login
+```
+
+| Role | May |
+|---|---|
+| `OPERATIONS` | Import, read |
+| `ANALYST` | Run, read |
+| `REVIEWER` | Read. Approving comes with D3 |
+| `PORTFOLIO_MANAGER` | See the book, and published runs once publishing exists |
+
+`atlas revoke` takes a role away from the next request on. The subject is the `sub` claim that `/v1/me` shows after sign-in. The generated API description is at `/v3/api-docs`.
+
 ## Claude Code
 
 Open Claude Code in the extracted atlas folder and paste the first instruction.

@@ -23,11 +23,14 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -36,6 +39,7 @@ import java.util.function.Consumer;
 public final class RunService {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final Duration LEASE = Duration.ofMinutes(5);
+  private static final String COMMAND_LINE = "command line";
 
   /** Either a run, or the validation result of a set that was refused and not stored. */
   public record Submission(Accepted run, boolean created, ValidationResult refused, String manifestSha256) {}
@@ -78,17 +82,29 @@ public final class RunService {
     return database.inTransaction(c -> {
       BookKey book = RunStore.lockBook(c, manifest.organisation(), manifest.book()).orElseThrow(
           () -> new InvalidInputException("This organisation and book are not registered"));
-      UUID previous = RunStore.latestClosing(c, book, manifest.openingSession()).orElse(null);
-      String canonical = canonical(manifest, previous);
-      String digest = SourceFile.of(canonical.getBytes(StandardCharsets.UTF_8)).sha256();
-      Optional<Accepted> existing = RunStore.findRun(c, book, digest);
-      if (existing.isPresent()) {
-        return new Submission(existing.get(), false, null, manifestFile.sha256());
-      }
-      Accepted run = RunStore.insertRun(
-          c, book, manifest, manifestFile, files, previous, canonical, digest, Build.version());
-      return new Submission(run, true, null, manifestFile.sha256());
+      Acceptance a = accept(c, book, manifest, manifestFile, files, COMMAND_LINE, () -> { });
+      return new Submission(a.run(), a.created(), null, manifestFile.sha256());
     });
+  }
+
+  record Acceptance(Accepted run, boolean created) {}
+
+  /**
+   * Returns the existing run for the same inputs, or stores a new one. The check runs only before storing a
+   * new one, and may refuse it. The book must be locked.
+   */
+  static Acceptance accept(Connection c, BookKey book, RunManifest manifest, SourceFile manifestFile,
+      Map<String, SourceFile> files, String submittedBy, Runnable check) throws SQLException {
+    UUID previous = RunStore.latestClosing(c, book, manifest.openingSession()).orElse(null);
+    String canonical = canonical(manifest, previous);
+    String digest = SourceFile.of(canonical.getBytes(StandardCharsets.UTF_8)).sha256();
+    Optional<Accepted> existing = RunStore.findRun(c, book, digest);
+    if (existing.isPresent()) {
+      return new Acceptance(existing.get(), false);
+    }
+    check.run();
+    return new Acceptance(RunStore.insertRun(c, book, manifest, manifestFile, files, previous, canonical, digest,
+        Build.version(), submittedBy), true);
   }
 
   /**

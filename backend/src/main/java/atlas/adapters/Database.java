@@ -2,11 +2,14 @@ package atlas.adapters;
 
 import static atlas.domain.InvalidInputException.require;
 
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Map;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.postgresql.ds.PGSimpleDataSource;
 
 /** PostgreSQL connections and transactions. */
 public final class Database {
@@ -14,14 +17,10 @@ public final class Database {
     T run(Connection connection) throws SQLException;
   }
 
-  private final String url;
-  private final String user;
-  private final String password;
+  private final DataSource source;
 
-  private Database(String url, String user, String password) {
-    this.url = url;
-    this.user = user;
-    this.password = password;
+  private Database(DataSource source) {
+    this.source = source;
   }
 
   /** Settings come from the environment, so a password never appears in a command line or a file here. */
@@ -32,15 +31,30 @@ public final class Database {
     require(url != null && user != null && password != null,
         "Set ATLAS_DB_URL, ATLAS_DB_USER and ATLAS_DB_PASSWORD");
     require(url.startsWith("jdbc:postgresql:"), "ATLAS_DB_URL must start with jdbc:postgresql:");
-    return new Database(url, user, password);
+    PGSimpleDataSource source = new PGSimpleDataSource();
+    source.setUrl(url);
+    source.setUser(user);
+    source.setPassword(password);
+    return new Database(source);
+  }
+
+  /** Reuses connections, for the server. The caller closes the pool. */
+  public static Database pooled(HikariDataSource pool) {
+    return new Database(pool);
+  }
+
+  public HikariDataSource newPool() {
+    HikariConfig config = new HikariConfig();
+    config.setDataSource(source);
+    return new HikariDataSource(config);
   }
 
   public void migrate() {
-    Flyway.configure().dataSource(url, user, password).load().migrate();
+    Flyway.configure().dataSource(source).load().migrate();
   }
 
   public Connection open() throws SQLException {
-    return DriverManager.getConnection(url, user, password);
+    return source.getConnection();
   }
 
   /** Commits if the work returns, and rolls back if it throws. */
