@@ -13,6 +13,25 @@ python3 -m unittest discover -s tests -v
 
 Change reported_units to "109" in a copy for a one-share discrepancy. Exit 0 means ready for review, 1 is blocked and 2 is invalid. The calculator trusts prevalidated JSON and does not check source authenticity, time alignment, independent origin or approvals.
 
+## Everything with one command
+
+Needs only Docker. This builds Atlas and starts it with PostgreSQL and a development sign-in server:
+
+```sh
+docker compose -f infra/compose.yaml --profile sample up --build
+```
+
+Open <http://localhost:8080>. The sample is one fabricated book with one session, already calculated. Sign in as `ana` (analyst), `olga` (operations), `rita` (reviewer) or `mo` (portfolio manager). Use a separate browser profile for each. Leave out `--profile sample` to start with no data. Then add books with the commands below.
+
+```sh
+docker compose -f infra/compose.yaml exec app atlas status      # any atlas command works here
+ATLAS_DB_CONTAINER=atlas-dev-db-1 ATLAS_DB_USER=atlas infra/backup.sh FILE
+docker compose -f infra/compose.yaml --profile sample down      # stops it and keeps the data
+docker compose -f infra/compose.yaml --profile sample down -v   # also deletes the data
+```
+
+For development only, with fabricated data: the sign-in server accepts any name without a password. Only this machine can reach it. If a port is taken, set `ATLAS_PORT` (8080) or `ATLAS_LOGIN_PORT` (55433). The database password is made on the first start and stays in a Docker volume. The sections below start the parts one by one instead, and use the same ports.
+
 ## Java calculator (stage A)
 
 Requires a JDK 21. The Maven Wrapper downloads a checksum-pinned Maven on first use. Run everything from this folder. `java_home` is macOS only; elsewhere set `JAVA_HOME` to a JDK 21 yourself.

@@ -1,0 +1,108 @@
+# Everything on this machine, for development only: the sign-in server accepts any name without a password.
+# docker compose -f infra/compose.yaml up --build
+name: atlas-dev
+
+x-atlas: &atlas
+  image: atlas-dev
+  build:
+    context: ..
+    dockerfile: infra/Dockerfile
+  environment: &settings
+    ATLAS_DB_URL: jdbc:postgresql://db:5432/atlas
+    ATLAS_DB_USER: atlas
+    ATLAS_DB_PASSWORD_FILE: /run/atlas/db-password
+  volumes: ["password:/run/atlas:ro"]
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  # Makes a password for the database the first time. It never leaves this volume.
+  password:
+    image: postgres:17-alpine
+    network_mode: none
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        [ -s /run/atlas/db-password ] && exit
+        head -c 24 /dev/urandom | base64 > /run/atlas/new
+        chmod 444 /run/atlas/new
+        mv /run/atlas/new /run/atlas/db-password
+    volumes: ["password:/run/atlas"]
+
+  db:
+    image: postgres:17-alpine
+    depends_on:
+      password: { condition: service_completed_successfully }
+    environment:
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD_FILE: /run/atlas/db-password
+    volumes: ["db:/var/lib/postgresql/data", "password:/run/atlas:ro"]
+    healthcheck: # Over TCP, because the server that sets the database up answers on its socket only.
+      test: pg_isready -h 127.0.0.1 -U atlas
+      interval: 1s
+      retries: 60
+
+  migrate:
+    <<: *atlas
+    command: [migrate]
+    depends_on:
+      db: { condition: service_healthy }
+
+  # The browser and Atlas must both reach this at the same address, so Atlas shares its network. That is why the
+  # port of Atlas is published here.
+  login:
+    image: ghcr.io/navikt/mock-oauth2-server:8.1.1
+    environment:
+      JSON_CONFIG: '{"interactiveLogin":true}'
+      SERVER_PORT: ${ATLAS_LOGIN_PORT:-55433}
+    ports:
+      - "127.0.0.1:${ATLAS_LOGIN_PORT:-55433}:${ATLAS_LOGIN_PORT:-55433}"
+      - "127.0.0.1:${ATLAS_PORT:-8080}:${ATLAS_PORT:-8080}"
+
+  app:
+    <<: *atlas
+    network_mode: service:login
+    environment:
+      <<: *settings
+      ATLAS_OIDC_ISSUER: http://localhost:${ATLAS_LOGIN_PORT:-55433}/atlas
+      ATLAS_OIDC_CLIENT_ID: atlas
+      ATLAS_OIDC_CLIENT_SECRET: development
+      ATLAS_PORT: ${ATLAS_PORT:-8080}
+      ATLAS_LISTEN: container
+    entrypoint: # The sign-in image has no shell to check its own health with.
+      - sh
+      - -euc
+      - |
+        for i in $$(seq 60); do wget -q -O /dev/null "$$ATLAS_OIDC_ISSUER/.well-known/openid-configuration" && break; sleep 1; done
+        exec atlas serve
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      login: { condition: service_started }
+    healthcheck:
+      test: wget -q -O /dev/null "http://127.0.0.1:$$ATLAS_PORT/"
+      interval: 2s
+      retries: 60
+
+  # Only with --profile sample: one fabricated book, four people and one session.
+  sample:
+    <<: *atlas
+    profiles: [sample]
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        atlas register "Example organisation" "Training mandate"
+        for grant in "olga OPERATIONS" "ana ANALYST" "rita REVIEWER" "mo PORTFOLIO_MANAGER"; do
+          atlas grant "Example organisation" "Training mandate" $$grant
+        done
+        atlas submit /example/batches/manifest.json
+    volumes: ["password:/run/atlas:ro", "../example:/example:ro"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  db:
+  password:

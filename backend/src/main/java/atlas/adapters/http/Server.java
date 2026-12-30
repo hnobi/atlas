@@ -25,7 +25,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.event.ContextClosedEvent;
 
-/** The HTTP server, with one calculation worker and the schedule beside it. Listens on this machine only. */
+/** The HTTP server, with one calculation worker and the schedule beside it. Listens on this machine only, unless it is told to be in a container. */
 public final class Server implements AutoCloseable {
   /** Settings of the identity provider. */
   record SignIn(String issuer, String clientId, String clientSecret, boolean local) {}
@@ -49,7 +49,7 @@ public final class Server implements AutoCloseable {
     Database database = Database.from(environment);
     Alerts alerts = Alerts.from(environment);
     Map<String, Object> settings = new HashMap<>();
-    settings.put("server.address", "127.0.0.1");
+    settings.put("server.address", address(environment.get("ATLAS_LISTEN")));
     settings.put("server.port", port(environment.getOrDefault("ATLAS_PORT", "8080")));
     settings.put("server.servlet.session.timeout", "30m");
     settings.put("server.servlet.session.cookie.http-only", true);
@@ -90,6 +90,12 @@ public final class Server implements AutoCloseable {
     boolean local = "http".equals(uri.getScheme()) && uri.getHost() != null && LOCAL_HOSTS.contains(uri.getHost());
     require(local || "https".equals(uri.getScheme()), "ATLAS_OIDC_ISSUER must use https unless it is on localhost");
     return new SignIn(issuer, id, secret, local);
+  }
+
+  /** A container has its own loopback, so there Atlas has to listen on every address. What is published decides. */
+  private static String address(String listen) {
+    require(listen == null || listen.equals("container"), "ATLAS_LISTEN can only be container");
+    return listen == null ? "127.0.0.1" : "0.0.0.0";
   }
 
   private static int port(String text) {

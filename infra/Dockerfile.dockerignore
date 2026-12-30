@@ -1,0 +1,14 @@
+# Only what the build needs, so private files in this folder never reach an image.
+**
+!backend/pom.xml
+!backend/mvnw
+!backend/.mvn
+!backend/src
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/index.html
+!frontend/api
+!frontend/src
+!infra/atlas.sh

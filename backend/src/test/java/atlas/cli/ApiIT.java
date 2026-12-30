@@ -7,16 +7,25 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import atlas.adapters.http.Server;
 import atlas.adapters.http.Sessions;
+import atlas.domain.InvalidInputException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.Socket;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -299,6 +308,26 @@ class ApiIT extends ApiTestBase {
         .get("items").size());
     assertEquals(1, analyst.get("/v1/books/" + bookId + "/runs?from=2025-01-04").json().get("items").size());
     assertEquals(0, analyst.get("/v1/books/" + bookId + "/runs?submittedBy=olga").json().get("items").size());
+  }
+
+  /** Development sign-in accepts anyone, so other machines must not reach it by default. */
+  @Test
+  void listensOnThisMachineOnly() throws Exception {
+    for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+      for (InetAddress address : Collections.list(network.getInetAddresses())) {
+        if (address instanceof Inet4Address && !address.isLoopbackAddress()) {
+          assertThrows(IOException.class, () -> {
+            try (Socket socket = new Socket()) {
+              socket.connect(new InetSocketAddress(address, server.port()), 1000);
+            }
+          }, address.getHostAddress());
+        }
+      }
+    }
+    Map<String, String> settings = new HashMap<>(environment);
+    settings.putAll(Map.of("ATLAS_OIDC_ISSUER", "http://localhost/atlas", "ATLAS_OIDC_CLIENT_ID", "atlas",
+        "ATLAS_OIDC_CLIENT_SECRET", "development only", "ATLAS_LISTEN", "0.0.0.0"));
+    assertThrows(InvalidInputException.class, () -> Server.start(settings));
   }
 
   @Test
