@@ -3020,6 +3020,9 @@
             "type" : "string",
             "enum" : [ "UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH" ]
           },
+          "rulesReplaced" : {
+            "type" : "boolean"
+          },
           "submittedBy" : {
             "type" : "string"
           },
@@ -3032,7 +3035,7 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "submittedBy" ]
+        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "submittedBy" ]
       },
       "RunView" : {
         "type" : "object",
@@ -3111,6 +3114,9 @@
             "type" : "string",
             "enum" : [ "UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH" ]
           },
+          "rulesReplaced" : {
+            "type" : "boolean"
+          },
           "submittedBy" : {
             "type" : "string"
           },
@@ -3123,7 +3129,7 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "submittedBy" ]
+        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "submittedBy" ]
       },
       "ScenarioBody" : {
         "type" : "object",

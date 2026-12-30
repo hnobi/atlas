@@ -304,11 +304,12 @@ function RunLine({ run, canRun, busy, onCalculate }: CalculateProps & { run: Run
         </Link>
       </th>
       <td>
-        {run.openingDate}
+        {run.openingDate}{' '}
         {outdated && <Badge text="Corrected since" tone="bad" />}
       </td>
       <td className="badges">
         <Badge {...runState(run)} />
+        {run.rulesReplaced && <Badge text="Rules replaced" tone="bad" />}
         {run.supersededBy && <Badge text="Superseded" tone="plain" />}
       </td>
       <td>
@@ -320,7 +321,7 @@ function RunLine({ run, canRun, busy, onCalculate }: CalculateProps & { run: Run
       <td>{utc(run.recordedAt)}</td>
       {canRun && (
         <td>
-          {outdated && manifestId ? (
+          {outdated && manifestId && !run.rulesReplaced ? (
             <button type="button" disabled={busy} onClick={() => onCalculate({ ...run, manifestId })}>
               Recalculate<span className="hidden"> the session closing {run.closingDate}</span>
             </button>

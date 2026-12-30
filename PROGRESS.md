@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed on `review-fixes`, awaiting review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
+**Current stage: E1, with the defects of the review of `a307b5b..4330cbf` fixed and a hold on runs whose policy or calendar was replaced, awaiting an independent review.** B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A was reviewed separately. The later review was made by the author of the code, so an independent one is still needed. There has been no pilot.
 
 Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -28,6 +28,7 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | Compose start | One command starts PostgreSQL, development sign-in, migrations and Atlas with its browser app. Observed on other ports: without the sample there are no books; with it, the stored report has the same bytes as `close` gives on this machine; in Chrome one person imports, a second calculates and submits, and a third approves; both ports refuse connections to this machine's network address; the container is read-only, not root, and holds no sample files; the data survives `down` and `up`; `verify` is SOUND and `infra/backup.sh` works. `ApiIT` checks that Atlas itself still listens on this machine only by default | Review |
 | Review fixes | 147 unit tests, 82 on PostgreSQL (12 of them in `FindingsIT`), 33 component and 8 browser tests passed. Each regression test failed before its fix. The Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A database of the version before was upgraded and verified SOUND: its next set was refused until the policy and calendar were registered. The history of 1,000 linked sessions takes about a second, with invented runs that hold no figures. The README commands for stored runs and schedules, and the Compose sample, were run | Independent review |
 | Review fixes test strength | Sixteen deliberate faults, at least one for each fix, each made its test fail. One-off, not saved | |
+| Hold on replaced rules | 147 unit tests, 88 on PostgreSQL (6 of them in `ReferenceHoldIT`), 33 component and 9 browser tests passed. An approved run is not published once its policy is replaced, a later session waits for it, and the same files with the new policy release both. A policy that did not apply yet holds nothing. A corrected calendar holds only the sessions it changes. In Chrome, the run, its review page and the queue say so at 1440 and 390 px. The history of 1,000 held sessions, with invented runs, takes under a second. Eight deliberate faults were caught | Review |
 | E1 test strength | Fourteen deliberate faults each made a suite fail: deadline ignored, later session not held back, half-copied set taken, refused set not reported, missing inbox not reported, set for another book taken, unusual folder name repeated, undelivered alert forgotten, ending calendar not reported, resolved incident left open, damaged run not noticed, backup checksum not compared, backup readable by others, late session shown twice. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
@@ -84,12 +85,12 @@ Choices made while fixing them:
 | Policy in force | The latest effective date, then the latest recorded time, then the latest registered, among those effective by the close and recorded by the cutoff |
 | Correcting a calendar | A new version that covers every date of the earlier one. An older version serves only where both agree |
 | What counts as a waiting correction | Files that arrived after those of the current run and whose cutoff is not earlier. Before, any import that was not calculated held its session, even one that had been replaced |
+| Rules replaced after a run | The run, and every session that follows from it, cannot be submitted, approved or published until its files are imported again with the rules in force. Worked out on each request from the same rule that checks imports, so nothing stored can go stale. A published report stays as it was |
 | Future cutoff | Refused, because nothing could be newer than it. Added with fix 5 |
 | Example with an external valuation | Its policy has its own ID now, because it shared an ID and version with a different one |
 
 Still open:
 
-- A policy or calendar registered later does not hold runs that were already calculated with the one before.
 - A waiting import cannot be dismissed. It stays listed until it is calculated.
 - Symbols that differ only in case may be real in some feeds, for example preferred shares. Check against the real source.
 - A manifest with a bad offset that was imported before the fix still makes the lists fail.
@@ -162,7 +163,7 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Serving the app | From the same jar and address as the API, so the session cookie needs no exceptions. The app is public and holds no data |
 | Approved API | `frontend/api/openapi.json` is kept in source control and the server is tested against it. The typed client is generated and is not kept |
 | Preview | The server checks the files, so the browser never decides what is valid. Nothing is stored |
-| Order | Failed, blocked, invalid, opened from a corrected close, waiting, breach, then the rest. A superseded run comes last |
+| Order | Failed, blocked, invalid, opened from a corrected close or with replaced rules, waiting, breach, then the rest. A superseded run comes last |
 | Missing session | One that a later run opens from and nothing closes on. The first session of a book is not counted |
 | Problem list | Gives the place and reason of each error and leaves out the values, so it can be sent to the source |
 | Stale data | Book, person and filter are part of every cache key. Loading shows a placeholder and never the previous rows |

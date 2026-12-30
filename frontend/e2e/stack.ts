@@ -76,6 +76,14 @@ export default async function start() {
     atlas('register', ORGANISATION, 'Scheduled book')
     register('Scheduled book', exampleFor('Scheduled book'))
 
+    // Its policy is replaced while a run is under review.
+    atlas('register', ORGANISATION, 'Rules book')
+    register('Rules book', exampleFor('Rules book'))
+    for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST']] as const) {
+      atlas('grant', ORGANISATION, 'Rules book', who, role)
+    }
+    process.env.ATLAS_CLI = JSON.stringify({ java: JAVA, jar: JAR, db: env.ATLAS_DB_URL, password })
+
     // Its files are years late, and one set in its inbox is broken.
     const inbox = mkdtempSync(join(tmpdir(), 'atlas-inbox-'))
     stops.push(() => rmSync(inbox, { recursive: true }))

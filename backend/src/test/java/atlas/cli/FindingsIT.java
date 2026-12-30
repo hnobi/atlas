@@ -62,20 +62,6 @@ class FindingsIT extends ApiTestBase {
     return target;
   }
 
-  private static void refused(int status, String code, Reply reply) {
-    assertEquals(status + " " + code, reply.status() + " " + (reply.status() < 400 ? "accepted" : reply.code()));
-  }
-
-  private static List<String> reasons(Session who, String path, String action) throws Exception {
-    List<String> codes = new ArrayList<>();
-    for (JsonNode d : who.get(path + "/reviews").json().get("decisions")) {
-      if (d.get("action").asText().equals(action)) {
-        d.get("reasons").forEach(r -> codes.add(r.get("code").asText()));
-      }
-    }
-    return codes;
-  }
-
   private int register(String kind, Path file) throws IOException {
     return atlas("register-" + kind, ORGANISATION, BOOK, file.toString()).exit();
   }
@@ -110,7 +96,7 @@ class FindingsIT extends ApiTestBase {
     String third = calculated(thirdDay());
     sql("insert into run (organisation_id, id, book_id, opening_session, closing_session, revision, input_digest, "
         + "canonical_input, manifest_sha256, knowledge_cutoff, build_version, submitted_by) select organisation_id, "
-        + "gen_random_uuid(), book_id, '2025-01-02', '2025-01-03', 1, 'x', 'x', manifest_sha256, knowledge_cutoff, "
+        + "gen_random_uuid(), book_id, '2025-01-02', '2025-01-03', 1, 'x', canonical_input, manifest_sha256, knowledge_cutoff, "
         + "build_version, submitted_by from run");
     sql("insert into job (organisation_id, run_id) select organisation_id, id from run where input_digest = 'x'");
     assertTrue(historyOf(third).get("opening_superseded").asBoolean());

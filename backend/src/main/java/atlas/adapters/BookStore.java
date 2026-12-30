@@ -123,7 +123,7 @@ public final class BookStore {
         + "max(closing_session) as latest, count(*) filter (where " + RunStore.ATTENTION + " < " + RunStore.WAITING
         + ") as attention from (" + RunStore.RUNS + "where later.id is null) t",
         r -> new BookStatus(r.getObject("ready", LocalDate.class), r.getObject("latest", LocalDate.class),
-            r.getInt("attention"), waiting, missing.size(), alerts), bookId).orElseThrow();
+            r.getInt("attention"), waiting, missing.size(), alerts), bookId, RunStore.replaced(c, bookId)).orElseThrow();
   }
 
   /** Returns false if there is no such book. */

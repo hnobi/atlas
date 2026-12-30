@@ -111,10 +111,16 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
           </Link>
         </p>
       )}
+      {run.rulesReplaced && (
+        <p className="notice bad">
+          <strong>Policy or calendar replaced.</strong> The rules registered for this session are not the ones this
+          run used. Import its files again with the policy and calendar that apply.
+        </p>
+      )}
       {run.openingSuperseded && (
         <p className="notice bad">
-          <strong>Opens from a corrected close.</strong> An earlier session was corrected or is missing. Calculate
-          the earlier ones first, then this one again from the review queue.
+          <strong>Opens from an outdated close.</strong> An earlier session was corrected, needs importing again or is
+          missing. Calculate the earlier ones first, then this one again from the review queue.
         </p>
       )}
       {run.data === 'BLOCKED' && (

@@ -41,21 +41,6 @@ class ReviewIT extends ApiTestBase {
     return analyst.get(path).json().get("review").asText();
   }
 
-  private static List<String> reasons(Session who, String path, String action) throws Exception {
-    List<String> codes = new ArrayList<>();
-    for (JsonNode d : who.get(path + "/reviews").json().get("decisions")) {
-      if (d.get("action").asText().equals(action)) {
-        d.get("reasons").forEach(r -> codes.add(r.get("code").asText()));
-        assertEquals(codes.isEmpty(), d.get("allowed").asBoolean());
-      }
-    }
-    return codes;
-  }
-
-  private static void refused(int status, String code, Reply reply) {
-    assertEquals(status + " " + code, reply.status() + " " + reply.code());
-  }
-
   /** The D3 demonstration, part one. */
   @Test
   void twoPeopleApproveABreachAndItStaysVisibleInWhatIsPublished() throws Exception {

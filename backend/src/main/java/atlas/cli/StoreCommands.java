@@ -249,6 +249,7 @@ final class StoreCommands {
           .put("superseded_by", text(r.supersededBy()))
           .put("opened_from", text(r.previousRunId()))
           .put("opening_superseded", r.openingSuperseded())
+          .put("rules_replaced", r.rulesReplaced())
           .put("job_state", r.jobState())
           .put("data_state", r.dataState())
           .put("risk_state", r.riskState())

@@ -267,6 +267,21 @@ abstract class ApiTestBase extends DatabaseTestBase {
     return who.send(path + "/reviews", key(), version, body);
   }
 
+  static List<String> reasons(Session who, String path, String action) throws Exception {
+    List<String> codes = new ArrayList<>();
+    for (JsonNode d : who.get(path + "/reviews").json().get("decisions")) {
+      if (d.get("action").asText().equals(action)) {
+        d.get("reasons").forEach(r -> codes.add(r.get("code").asText()));
+        assertEquals(codes.isEmpty(), d.get("allowed").asBoolean());
+      }
+    }
+    return codes;
+  }
+
+  static void refused(int status, String code, Reply reply) {
+    assertEquals(status + " " + code, reply.status() + " " + (reply.status() < 400 ? "accepted" : reply.code()));
+  }
+
   /** Takes a run with one breach all the way, and returns the publication ID. */
   String publish(String run) throws Exception {
     grant("rita", "REVIEWER");

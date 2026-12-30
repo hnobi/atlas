@@ -54,6 +54,7 @@ public final class ReviewService {
     String version() {
       return bookRevision + "-" + run.revision() + "-" + events.size() + "-" + run.reviewState()
           + (run.supersededBy() == null ? "" : "-superseded") + (run.openingSuperseded() ? "-reopened" : "")
+          + (run.rulesReplaced() ? "-replaced" : "")
           + (correctionWaiting ? "-waiting" : "");
     }
 
@@ -207,9 +208,13 @@ public final class ReviewService {
     if (run.supersededBy() != null) {
       reasons.add(new Reason(Kind.CONFLICT, "RUN_SUPERSEDED", "A later revision has replaced this run"));
     }
+    if (run.rulesReplaced()) {
+      reasons.add(new Reason(Kind.CONFLICT, "RULES_REPLACED",
+          "Its policy or calendar is not the registered one that applies. Import its files again with the right one"));
+    }
     if (run.openingSuperseded()) {
       reasons.add(new Reason(Kind.CONFLICT, "OPENING_SUPERSEDED",
-          "An earlier session was corrected or is missing, so this one must be calculated again after it"));
+          "An earlier session was corrected, needs importing again or is missing, so this one must be calculated again after it"));
     }
     if (now.correctionWaiting()) {
       reasons.add(new Reason(Kind.CONFLICT, "CORRECTION_WAITING",

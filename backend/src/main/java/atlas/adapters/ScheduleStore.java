@@ -95,7 +95,8 @@ public final class ScheduleStore {
         + "when data_state = 'BLOCKED' then 'RUN_BLOCKED' when data_state = 'INVALID' then 'RUN_INVALID' end as kind "
         + "from (" + RunStore.RUNS + "where later.id is null) t) k where kind is not null",
         r -> new Condition(Kind.valueOf(r.getString("kind")), r.getString("id"),
-            r.getObject("closing_session", LocalDate.class), uuid(r, "id")), at(lateBefore), bookId);
+            r.getObject("closing_session", LocalDate.class), uuid(r, "id")), at(lateBefore), bookId,
+        RunStore.replaced(c, bookId));
   }
 
   /** Opens what is newly wrong and resolves what no longer is. The book must be locked. */

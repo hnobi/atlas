@@ -30,7 +30,7 @@ const book = (id: string, roles = ['ANALYST']) => ({
 })
 const run = (submittedBy: string) => ({
   id: submittedBy, openingDate: '2025-01-02', closingDate: '2025-01-03', knowledgeCutoff: '2025-01-04T08:00:00Z',
-  revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false,
+  revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false, rulesReplaced: false,
   recordedAt: '2025-01-04T09:00:00Z', submittedBy,
 })
 const waitingImport = {

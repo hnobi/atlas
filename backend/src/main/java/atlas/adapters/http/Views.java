@@ -146,12 +146,12 @@ final class Views {
       @Schema(allowableValues = {"INVALID", "BLOCKED", "READY_FOR_REVIEW"}) @Nullable String data,
       @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk,
       @Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review,
-      @Nullable UUID supersedes, @Nullable UUID supersededBy, boolean openingSuperseded, Instant recordedAt,
+      @Nullable UUID supersedes, @Nullable UUID supersededBy, boolean openingSuperseded, boolean rulesReplaced, Instant recordedAt,
       String submittedBy) {
     static RunRow of(HistoryEntry r) {
       return new RunRow(r.runId(), r.manifestId(), r.openingSession(), r.closingSession(),
           r.knowledgeCutoff().toInstant(), r.revision(), r.jobState(), r.dataState(), r.riskState(),
-          r.reviewState(), r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.recordedAt().toInstant(),
+          r.reviewState(), r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.rulesReplaced(), r.recordedAt().toInstant(),
           r.submittedBy());
     }
   }
@@ -169,7 +169,7 @@ final class Views {
       @Schema(allowableValues = {"INVALID", "BLOCKED", "READY_FOR_REVIEW"}) @Nullable String data,
       @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk,
       @Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review, @Nullable UUID supersedes,
-      @Nullable UUID supersededBy, boolean openingSuperseded, Instant recordedAt, String submittedBy,
+      @Nullable UUID supersededBy, boolean openingSuperseded, boolean rulesReplaced, Instant recordedAt, String submittedBy,
       @Nullable UUID openedFrom, String currency, @Nullable String openingValue, @Nullable String netFlow,
       @Nullable String closingValue, @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
       List<ExceptionView> exceptions) {
@@ -178,7 +178,7 @@ final class Views {
       JsonNode report = detail.result() == null ? JSON.createObjectNode() : read(detail.result().report());
       return new RunView(r.runId(), r.openingSession(), r.closingSession(), r.knowledgeCutoff().toInstant(),
           r.revision(), r.jobState(), r.dataState(), r.riskState(), r.reviewState(), r.supersedes(), r.supersededBy(),
-          r.openingSuperseded(), r.recordedAt().toInstant(), r.submittedBy(), r.previousRunId(),
+          r.openingSuperseded(), r.rulesReplaced(), r.recordedAt().toInstant(), r.submittedBy(), r.previousRunId(),
           "GBP", text(report, "opening_gbp"),
           text(report, "flow_gbp"), text(report, "closing_gbp"), text(report, "pnl_gbp"),
           text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()));

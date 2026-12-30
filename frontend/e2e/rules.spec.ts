@@ -1,0 +1,53 @@
+import { expect, test } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { bothSizes, calculate, exampleFor, importSet } from './book'
+import { signIn } from './people'
+
+const BOOK = 'Rules book'
+
+/** What an administrator does at a terminal while people work in the browser. */
+function registerPolicy(content: Buffer) {
+  const { java, jar, db, password } = JSON.parse(process.env.ATLAS_CLI!)
+  const folder = mkdtempSync(join(tmpdir(), 'atlas-policy-'))
+  try {
+    writeFileSync(join(folder, 'policy.json'), content)
+    execFileSync(java, ['-jar', jar, 'register-policy', 'Example organisation', BOOK, join(folder, 'policy.json')], {
+      env: { ...process.env, ATLAS_DB_URL: db, ATLAS_DB_USER: 'atlas', ATLAS_DB_PASSWORD: password },
+    })
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
+}
+
+test('a run under a replaced policy is held until its files are imported with the new one', async ({ browser }) => {
+  const olga = await signIn(browser, 'olga')
+  const ana = await signIn(browser, 'ana')
+  await importSet(olga, BOOK, exampleFor(BOOK))
+  await calculate(ana, BOOK, 'Limit breach')
+  const run = ana.url()
+
+  const stricter = exampleFor(BOOK, {
+    'policy.json': [['"version": "1"', '"version": "2"'], ['"0.75"', '"0.70"']],
+  })
+  registerPolicy(stricter.find((f) => f.name === 'policy.json')!.buffer)
+  await ana.reload()
+  await expect(ana.getByText('Policy or calendar replaced.')).toBeVisible()
+  await bothSizes(ana, 'run-rules-replaced')
+  await ana.getByRole('link', { name: 'Review', exact: true }).click()
+  await expect(ana.getByText(/not the registered one that applies/).first()).toBeVisible()
+  await expect(ana.getByRole('button', { name: /^Submit/ })).toBeDisabled()
+  await bothSizes(ana, 'review-rules-replaced')
+  await ana.goto(run.replace(/\/runs\/.*/, '/runs'))
+  const row = ana.getByRole('region', { name: 'Runs', exact: true }).getByRole('row').nth(1)
+  await expect(row).toContainText('Rules replaced')
+  await expect(row.getByRole('button')).toHaveCount(0)
+  await bothSizes(ana, 'queue-rules-replaced')
+
+  await importSet(olga, BOOK, stricter, 'Stricter policy')
+  await calculate(ana, BOOK, 'Limit breach', 2)
+  await expect(ana.getByText('Policy or calendar replaced.')).toHaveCount(0)
+  await expect(ana.getByText(/against a limit of 70%/)).toBeVisible()
+})
