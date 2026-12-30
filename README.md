@@ -1,6 +1,6 @@
 # Atlas · Portfolio risk, valuation and reconciliation
 
-[Product and financial rules](docs/01-product.md) · [Data contracts](docs/02-data.md) · [React workspace](docs/03-workspace.md) · [Backend and API](docs/04-engineering.md) · [Delivery and operations](docs/05-delivery.md) · [Pilot](Pilot.md) · [Sources](Sources.md)
+[Product and financial rules](docs/01-product.md) · [Data contracts](docs/02-data.md) · [React workspace](docs/03-workspace.md) · [Backend and API](docs/04-engineering.md) · [Delivery and operations](docs/05-delivery.md)  · [Sources](Sources.md)
 
 Open Atlas-Preview.html locally to try the analyst view. The HTML is a self-contained design prototype. It uses the included example and cannot connect to or update an investment account.
 
@@ -282,6 +282,19 @@ The example calendar ended in January 2025, so later sessions in it and the end 
 - **Alerts:** always written to the log. Set `ATLAS_ALERT_URL` to also send each one as JSON to a web address you control. It contains IDs, the kind and the session, and no names or figures. An alert that is not accepted is sent again.
 - **Health:** `atlas status` prints the queue, latency and incident figures. It exits 1 if someone has to look, including when the schedule itself has not run for five minutes.
 - **Recovery:** `atlas verify` recomputes every digest and recalculates every run. Before resuming on a restored database, stop the server, check `latest_import` and `latest_run` for what was lost since the backup, then point `ATLAS_DB_URL` at it. A backup holds everything Atlas does and is not encrypted, so keep it somewhere protected.
+
+## Benchmark
+
+Times one generated book of 100, 1,000, 10,000 and 16,000 holdings. The last is the most that the row limit allows. It needs Docker and about 16 minutes. Leave the computer alone while it runs. PROGRESS.md has the results.
+
+```sh
+cd backend
+./mvnw -B -o verify -Dtest=None -Dit.test=HoldingsBenchmark -Dsurefire.failIfNoSpecifiedTests=false
+# Only some sizes, or another heap
+./mvnw -B -o verify -Dtest=None -Dit.test=HoldingsBenchmark -Dsurefire.failIfNoSpecifiedTests=false -Dbenchmark.sizes=100,1000 -Dbenchmark.heap=2g
+```
+
+The tables, the raw figures and every query plan are written to `backend/target/benchmark`. The files are the same every time, but the times depend on the computer.
 
 ## Claude Code
 

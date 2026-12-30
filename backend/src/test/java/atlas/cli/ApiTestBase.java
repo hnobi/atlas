@@ -38,7 +38,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 
-/** The server over real connections, with real sign-in through a development identity provider. */
 abstract class ApiTestBase extends DatabaseTestBase {
   @SuppressWarnings("resource")
   private static final GenericContainer<?> IDENTITY = new GenericContainer<>(DockerImageName.parse(
@@ -53,6 +52,7 @@ abstract class ApiTestBase extends DatabaseTestBase {
   }
 
   Server server;
+  int port;
   String bookId;
   Session operations;
   Session analyst;
@@ -67,10 +67,15 @@ abstract class ApiTestBase extends DatabaseTestBase {
     settings.put("ATLAS_OIDC_CLIENT_SECRET", "development only");
     grant("olga", "OPERATIONS");
     grant("ana", "ANALYST");
-    server = Server.start(settings);
+    port = start(settings);
     operations = new Session("olga");
     analyst = new Session("ana");
     bookId = analyst.get("/v1/books").json().get("items").get(0).get("id").asText();
+  }
+
+  int start(Map<String, String> settings) throws Exception {
+    server = Server.start(settings);
+    return server.port();
   }
 
   @AfterEach
@@ -110,7 +115,7 @@ abstract class ApiTestBase extends DatabaseTestBase {
     }
 
     HttpRequest.Builder request(String path) {
-      return HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + path));
+      return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
     }
 
     Reply send(HttpRequest.Builder request) throws IOException, InterruptedException {
