@@ -4,7 +4,6 @@ import atlas.application.RunService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Calculates waiting runs in the background. Other processes may work on the same queue. */
 final class Worker {
   private static final Logger LOG = LoggerFactory.getLogger(Worker.class);
   private static final long PAUSE_MILLIS = 500;
@@ -47,7 +46,6 @@ final class Worker {
     }
   }
 
-  /** Lets a calculation in progress finish. If it cannot, its lease ends and another worker takes the job. */
   void stop() throws InterruptedException {
     stopping = true;
     thread.join(10_000);

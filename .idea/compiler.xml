@@ -12,7 +12,7 @@
   </component>
   <component name="JavacSettings">
     <option name="ADDITIONAL_OPTIONS_OVERRIDE">
-      <module name="atlas" options="-Xlint:all -Werror" />
+      <module name="atlas" options="-parameters -Xlint:all -Werror" />
     </option>
   </component>
 </project>

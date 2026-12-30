@@ -1,3 +1,4 @@
+
 ## 1. Scope and acceptance criteria
 
 **Calculate.** Reconstruct positions and value the portfolio in GBP as of a chosen session close. Support on-demand analysis and replay of historical sessions.
