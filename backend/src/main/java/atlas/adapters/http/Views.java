@@ -1,18 +1,32 @@
 package atlas.adapters.http;
 
+import atlas.adapters.BookStore.BookStatus;
 import atlas.adapters.BookStore.GrantedBook;
+import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
+import atlas.adapters.http.ApiErrors.ProblemView;
+import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.RunDetail;
+import atlas.ingestion.BatchManifest;
+import atlas.ingestion.BatchResult;
+import atlas.ingestion.Problem;
+import atlas.ingestion.RunManifest;
+import atlas.ingestion.ValidationResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Response bodies. Amounts are strings, taken from the stored report and never recalculated. A value that
@@ -25,37 +39,112 @@ final class Views {
 
   record MeView(String subject) {}
 
-  record BookView(UUID id, String organisation, String name, String currency, long revision, Set<String> roles) {
-    static BookView of(GrantedBook b) {
-      return new BookView(b.id(), b.organisation(), b.name(), "GBP", b.revision(), b.roles());
+  /** Attention counts current runs that failed, are blocked or invalid, or opened from a corrected close. */
+  record StatusView(@Nullable LocalDate lastReadySession, @Nullable LocalDate latestSession, int attention,
+      int waitingImports, int missingSessions) {}
+
+  /** The status is left out for someone who may only see published reports. */
+  record BookView(UUID id, String organisation, String name, String currency, long revision, Set<String> roles,
+      @Nullable StatusView status) {
+    static BookView of(BookOverview o) {
+      GrantedBook b = o.book();
+      BookStatus s = o.status();
+      return new BookView(b.id(), b.organisation(), b.name(), "GBP", b.revision(), b.roles(), s == null ? null
+          : new StatusView(s.lastReadySession(), s.latestSession(), s.attention(), s.waitingImports(),
+              s.missingSessions()));
     }
   }
 
-  record PageView<T>(List<T> items, String nextCursor) {}
+  record PageView<T>(List<T> items, @Nullable String nextCursor) {}
+
+  /** An accepted import, with the latest run made from it. */
+  record ImportView(UUID manifestId, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff,
+      String importedBy, Instant receivedAt, @Nullable UUID runId, boolean runSuperseded) {
+    static ImportView of(ImportEntry i) {
+      return new ImportView(i.manifestId(), i.openingSession(), i.closingSession(), i.knowledgeCutoff().toInstant(),
+          i.importedBy(), i.receivedAt().toInstant(), i.runId(), i.runSuperseded());
+    }
+  }
+
+  record WaitingView(List<LocalDate> missingSessions, List<ImportView> imports) {}
+
+  /** Values are in the order of the batch's columns. */
+  record PreviewRow(int row, int line, List<String> values, List<String> errorColumns) {}
+
+  /** Row counts are left out if the file could not be read, because then they are unknown and not zero. */
+  record PreviewBatch(String role, LocalDate session, String file, String producingSystem, String mappingVersion,
+      List<String> basis, int rowsDeclared, @Nullable Integer rowsRead, @Nullable Integer rowsAccepted,
+      @Nullable Integer rowsRejected, List<String> columns, List<PreviewRow> rows) {
+    private static final int FIRST = 20;
+    private static final int REJECTED = 100;
+
+    static PreviewBatch of(ValidationResult set, BatchResult batch) {
+      BatchManifest m = batch.manifest();
+      if (batch.rows() == null) {
+        return new PreviewBatch(m.role().name(), m.session(), m.file(), m.producingSystem(), m.mappingVersion(),
+            List.of(), m.rowCount(), null, null, null, List.of(), List.of());
+      }
+      Map<Integer, List<Problem>> problems = set.rowProblems(batch);
+      List<String> columns = batch.rows().stream().map(r -> List.copyOf(r.values().keySet()))
+          .filter(k -> !k.isEmpty()).findFirst().orElse(List.of());
+      // A rejected row far down the file must be visible too.
+      List<PreviewRow> rows = Stream.concat(batch.rows().stream().limit(FIRST),
+              batch.rows().stream().skip(FIRST).filter(r -> problems.containsKey(r.number())).limit(REJECTED))
+          .map(r -> new PreviewRow(r.number(), r.line(), List.copyOf(r.values().values()),
+              problems.getOrDefault(r.number(), List.of()).stream().map(Problem::column)
+                  .filter(Objects::nonNull).distinct().toList())).toList();
+      List<String> basis = batch.rows().stream().map(r -> r.values().get("basis")).filter(Objects::nonNull)
+          .distinct().toList();
+      return new PreviewBatch(m.role().name(), m.session(), m.file(), m.producingSystem(), m.mappingVersion(), basis,
+          m.rowCount(), batch.rows().size(), batch.rows().size() - problems.size(), problems.size(), columns, rows);
+    }
+  }
+
+  /** What an import would do. Only an accepted set can be imported. */
+  record PreviewView(boolean accepted, String organisation, String book, LocalDate openingDate, LocalDate closingDate,
+      Instant knowledgeCutoff, String timeZone, String profile, int excludedEvents, List<PreviewBatch> batches,
+      List<ProblemView> problems) {
+    static PreviewView of(ValidationResult set) {
+      RunManifest m = set.manifest();
+      return new PreviewView(set.accepted(), m.organisation(), m.book(), m.openingSession(), m.closingSession(),
+          m.knowledgeCutoff(), set.calendar().zone().getId(), set.mandate().profile().name(), set.excluded().size(),
+          set.batches().stream().map(b -> PreviewBatch.of(set, b)).toList(),
+          set.problems().stream().map(ProblemView::of).toList());
+    }
+  }
 
   record ManifestView(UUID manifestId) {}
 
   record RunAcceptedView(UUID id, String statusUrl) {}
 
-  record RunRow(UUID id, LocalDate openingDate, LocalDate closingDate, int revision, String job, String data,
-      String risk, UUID supersedes, UUID supersededBy, boolean openingSuperseded, Instant recordedAt,
+  /** The manifest ID is left out for a run submitted from the command line. */
+  record RunRow(UUID id, @Nullable UUID manifestId, LocalDate openingDate, LocalDate closingDate,
+      Instant knowledgeCutoff, int revision,
+      @Schema(allowableValues = {"QUEUED", "RUNNING", "SUCCEEDED", "FAILED"}) String job,
+      @Schema(allowableValues = {"INVALID", "BLOCKED", "READY_FOR_REVIEW"}) @Nullable String data,
+      @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk,
+      @Nullable UUID supersedes, @Nullable UUID supersededBy, boolean openingSuperseded, Instant recordedAt,
       String submittedBy) {
     static RunRow of(HistoryEntry r) {
-      return new RunRow(r.runId(), r.openingSession(), r.closingSession(), r.revision(), r.jobState(), r.dataState(),
-          r.riskState(), r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.recordedAt().toInstant(),
+      return new RunRow(r.runId(), r.manifestId(), r.openingSession(), r.closingSession(),
+          r.knowledgeCutoff().toInstant(), r.revision(), r.jobState(), r.dataState(), r.riskState(),
+          r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.recordedAt().toInstant(),
           r.submittedBy());
     }
   }
 
   /** Which fields are present depends on the kind. */
-  record ExceptionView(String id, String kind, String instrumentId, String limit, String actualPct, String item,
-      String reason, String measure, String expected, String reported, String previousClose, String opening,
-      String amountGbp, String atlasGbp, String externalGbp, String differenceGbp) {}
+  record ExceptionView(String id, String kind, @Nullable String instrumentId, @Nullable String limit,
+      @Nullable String actualPct, @Nullable String item, @Nullable String reason, @Nullable String measure,
+      @Nullable String expected, @Nullable String reported, @Nullable String previousClose,
+      @Nullable String opening, @Nullable String amountGbp, @Nullable String atlasGbp,
+      @Nullable String externalGbp, @Nullable String differenceGbp) {}
 
   record RunView(UUID id, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff, int revision,
-      String job, String data, String risk, String review, UUID supersedes, UUID supersededBy,
-      boolean openingSuperseded, Instant recordedAt, String submittedBy, String currency, String openingValue,
-      String netFlow, String closingValue, String pnl, String externalValuation, String reason,
+      String job, @Nullable String data, @Nullable String risk, String review, @Nullable UUID supersedes,
+      @Nullable UUID supersededBy, boolean openingSuperseded, Instant recordedAt, String submittedBy,
+      String currency, @Nullable String openingValue, @Nullable String netFlow, @Nullable String closingValue,
+      @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
       List<ExceptionView> exceptions) {
     static RunView of(RunDetail detail) {
       HistoryEntry r = detail.run();
@@ -72,7 +161,7 @@ final class Views {
 
   record DriversView(String market, String execution, String income, String fees, String currency, String residual) {}
 
-  record InputsView(String manifestSha256, String buildVersion, UUID openedFrom, List<NamedDigest> files) {}
+  record InputsView(String manifestSha256, String buildVersion, @Nullable UUID openedFrom, List<NamedDigest> files) {}
 
   /** The report is stored and never changes, so an exception's position is a stable ID within its run. */
   static List<ExceptionView> exceptions(JsonNode report) {

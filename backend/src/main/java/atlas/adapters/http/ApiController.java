@@ -2,19 +2,23 @@ package atlas.adapters.http;
 
 import static atlas.domain.InvalidInputException.require;
 
+import atlas.adapters.RunStore.Cursor;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.RunFilter;
 import atlas.adapters.http.Views.BookView;
 import atlas.adapters.http.Views.DriversView;
 import atlas.adapters.http.Views.ExceptionView;
 import atlas.adapters.http.Views.HoldingView;
+import atlas.adapters.http.Views.ImportView;
 import atlas.adapters.http.Views.InputsView;
 import atlas.adapters.http.Views.ManifestView;
 import atlas.adapters.http.Views.MeView;
 import atlas.adapters.http.Views.PageView;
+import atlas.adapters.http.Views.PreviewView;
 import atlas.adapters.http.Views.RunAcceptedView;
 import atlas.adapters.http.Views.RunRow;
 import atlas.adapters.http.Views.RunView;
+import atlas.adapters.http.Views.WaitingView;
 import atlas.application.BookService;
 import atlas.application.BookService.RunDetail;
 import atlas.application.BookService.RunRequest;
@@ -45,6 +49,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -76,22 +81,51 @@ class ApiController {
     return all(books.books(user.getSubject()).stream().map(BookView::of).toList());
   }
 
-  @PostMapping(path = "/books/{bookId}/manifests", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-  ResponseEntity<ManifestView> importSet(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+  /** Checks a file set and shows its rows without storing anything. */
+  @PostMapping(path = "/books/{bookId}/manifests/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  PreviewView preview(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
       @RequestHeader("Idempotency-Key") String key, @RequestPart MultipartFile manifest,
       @RequestPart List<MultipartFile> files) throws IOException {
+    checked(key); // Required of every POST. This one changes nothing, so there is no receipt to keep.
+    return PreviewView.of(
+        books.preview(user.getSubject(), bookId, SourceFile.of(manifest.getBytes()), named(files)));
+  }
+
+  @GetMapping("/books/{bookId}/manifests/{manifestId}")
+  ImportView importOf(
+      @AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID manifestId) {
+    return ImportView.of(books.importOf(user.getSubject(), bookId, manifestId));
+  }
+
+  /** Imports nobody has calculated, and sessions with nothing imported. */
+  @GetMapping("/books/{bookId}/waiting")
+  WaitingView waiting(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId) {
+    BookService.Waiting waiting = books.waiting(user.getSubject(), bookId);
+    return new WaitingView(waiting.missingSessions(), waiting.imports().stream().map(ImportView::of).toList());
+  }
+
+  @PostMapping(path = "/books/{bookId}/manifests", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  @ResponseStatus(HttpStatus.CREATED)
+  ManifestView importSet(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @RequestHeader("Idempotency-Key") String key, @RequestPart MultipartFile manifest,
+      @RequestPart List<MultipartFile> files) throws IOException {
+    return new ManifestView(books.importSet(
+        user.getSubject(), bookId, checked(key), SourceFile.of(manifest.getBytes()), named(files)));
+  }
+
+  private static Map<String, SourceFile> named(List<MultipartFile> files) throws IOException {
     Map<String, SourceFile> named = new HashMap<>();
     for (MultipartFile file : files) {
       String name = file.getOriginalFilename();
       require(name != null && name.matches("[A-Za-z0-9][A-Za-z0-9._-]*"), "Each file needs a plain file name");
       require(named.put(name, SourceFile.of(file.getBytes())) == null, "Two files have the same name");
     }
-    UUID id = books.importSet(user.getSubject(), bookId, checked(key), SourceFile.of(manifest.getBytes()), named);
-    return ResponseEntity.status(HttpStatus.CREATED).body(new ManifestView(id));
+    return named;
   }
 
   /** Answers before the calculation starts. Poll the status URL. */
   @PostMapping(path = "/books/{bookId}/runs", consumes = MediaType.APPLICATION_JSON_VALUE)
+  @ResponseStatus(HttpStatus.ACCEPTED)
   ResponseEntity<RunAcceptedView> submit(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
       @RequestHeader("Idempotency-Key") String key, @RequestBody RunBody body) {
     require(body.manifestId() != null && body.openingDate() != null && body.closingDate() != null
@@ -105,27 +139,33 @@ class ApiController {
   @GetMapping("/books/{bookId}/runs")
   PageView<RunRow> runs(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
       @RequestParam(required = false) String job, @RequestParam(required = false) String data,
-      @RequestParam(required = false) String risk, @RequestParam(required = false) String cursor,
+      @RequestParam(required = false) String risk, @RequestParam(required = false) LocalDate from,
+      @RequestParam(required = false) LocalDate to, @RequestParam(required = false) String submittedBy,
+      @RequestParam(defaultValue = "false") boolean current, @RequestParam(defaultValue = "newest") String order,
+      @RequestParam(required = false) String cursor,
       @RequestParam(defaultValue = "50") int limit) {
     require(limit >= 1 && limit <= MAX_PAGE, "limit must be from 1 to " + MAX_PAGE);
     require((job == null || JOB.contains(job)) && (data == null || DATA.contains(data))
         && (risk == null || RISK.contains(risk)), "Unknown job, data or risk state");
-    LocalDate session = null;
-    UUID after = null;
+    require(order.equals("newest") || order.equals("attention"), "order must be newest or attention");
+    boolean urgent = order.equals("attention");
+    Cursor after = null;
     if (cursor != null) {
       try {
-        String[] parts = cursor.split("_", 2);
-        session = LocalDate.parse(parts[0]);
-        after = UUID.fromString(parts[1]);
+        String[] parts = cursor.split("_", 3);
+        after = new Cursor(Integer.parseInt(parts[0]), LocalDate.parse(parts[1]), UUID.fromString(parts[2]));
       } catch (DateTimeParseException | IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
         throw new InvalidInputException("cursor must be a nextCursor from an earlier page");
       }
     }
     // One more than asked for shows whether another page exists.
     List<HistoryEntry> found = books.runs(
-        user.getSubject(), bookId, new RunFilter(job, data, risk, session, after, limit + 1));
+        user.getSubject(), bookId,
+        new RunFilter(job, data, risk, from, to, submittedBy, current, urgent, after, limit + 1));
     List<HistoryEntry> page = found.subList(0, Math.min(limit, found.size()));
-    String next = found.size() > limit ? page.getLast().closingSession() + "_" + page.getLast().runId() : null;
+    HistoryEntry last = page.isEmpty() ? null : page.getLast();
+    String next = found.size() > limit
+        ? (urgent ? last.attention() : 0) + "_" + last.closingSession() + "_" + last.runId() : null;
     return new PageView<>(page.stream().map(RunRow::of).toList(), next);
   }
 

@@ -1,8 +1,8 @@
 # Delivery log
 
-**Current stage: C2, complete and awaiting review.** Stored runs are served over HTTP with sign-in and a role per book. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2 and C1 are merged, with no separate review recorded. There is no React app or pilot yet.
+**Current stage: D1, complete and awaiting review.** An import can be completed in the browser, and blocked books come first. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2, C1 and C2 are merged, with no separate review recorded. There has been no pilot.
 
-Evidence below was observed on 2026-12-28 and 2026-12-29 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
+Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
 | Ticket | Evidence | Next action |
 |---|---|---|
@@ -17,6 +17,8 @@ Evidence below was observed on 2026-12-28 and 2026-12-29 with JDK 21.0.4 and Pyt
 | C1 test strength | Five deliberate faults each made the suite fail: lost lease can still write, stored runs editable, previous session not awaited, previous run left out of the run's identity, superseded opening not flagged. One-off, not saved | |
 | C2 | `ApiIT` 15 and `WorkerRecoveryIT` 2 passed, with 142 unit tests and the 14 of `StoredRunsIT`. Eight simultaneous submissions of the same inputs made one run, one job and one result. Two of different inputs at the same book revision: one accepted, one told it was stale. A worker process killed with SIGKILL, once while reading inputs and once while writing its result, left nothing behind, and the job was finished once with the figures of an uninterrupted close. Sign-in in the tests uses a real login flow against a development provider. The README commands were run as written on the packaged jar and gave the figures in the contract's example | Review |
 | C2 test strength | Nine deliberate faults each made the suite fail: receipt not rechecked under the lock, retry skipping the permission check, stale revision accepted, CSRF off, portfolio manager reading unpublished runs, run readable through another book, revoked grant still working, live lease stolen, report not reproducible. One-off, not saved | |
+| D1 | 16 component tests and 4 browser tests passed, with 142 unit tests and 35 on PostgreSQL. In Chrome against the packaged jar: a set with errors is explained cell by cell and refused, a second set is imported by one person and calculated by another, and its blocked book moves above one that is first by name. Pages are checked for accessibility faults with axe and for sideways scrolling at 390 px. Four faults that no test had caught were found by looking at the screenshots, and fixed | Review |
+| D1 test strength | Seven deliberate faults. Six made a suite fail at once: retry with a new key, old rows under a new filter, private data kept after the session ends, blocked runs not first, preview without the role, API change not in the approved description. The seventh, one cache shared by all books, was not caught until a test was added. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
 
@@ -107,7 +109,30 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Worker | One inside the server. `atlas work` can run beside it on the same queue |
 | Spring | Started only by `serve`. The other commands run without it |
 
+## D1 design decisions
+
+| Topic | Decision |
+|---|---|
+| Serving the app | From the same jar and address as the API, so the session cookie needs no exceptions. The app is public and holds no data |
+| Approved API | `frontend/api/openapi.json` is kept in source control and the server is tested against it. The typed client is generated and is not kept |
+| Preview | The server checks the files, so the browser never decides what is valid. Nothing is stored |
+| Order | Failed, blocked, invalid, opened from a corrected close, waiting, breach, then the rest. A superseded run comes last |
+| Missing session | One that a later run opens from and nothing closes on. The first session of a book is not counted |
+| Problem list | Gives the place and reason of each error and leaves out the values, so it can be sent to the source |
+| Stale data | Book, person and filter are part of every cache key. Loading shows a placeholder and never the previous rows |
+| No answer | The app says the outcome is unknown and repeats the same request with the same key |
+
 ## Remaining gaps
+
+D1:
+
+- A run has no page of its own yet, so the queue says that a run is blocked but not why. That is D2.
+- A session that is late today is not noticed, only gaps before a later one. That needs the scheduler in E1.
+- "Owner" in the filters means who submitted the run. Assigning exceptions comes with D2.
+- Only the canonical columns can be imported, so there is no mapping step on the page. It depends on B2.
+- Signing in again returns to the book list and not to the page that was open.
+- Tried only in Chrome. The accessibility checks are automatic, and nobody has used it with a screen reader.
+- The counts on the book list are calculated on each request. Not measured with many books or years of runs.
 
 C2:
 

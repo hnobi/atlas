@@ -36,10 +36,17 @@ public final class RunStore {
   public record HistoryEntry(UUID runId, LocalDate openingSession, LocalDate closingSession, int revision,
       OffsetDateTime recordedAt, UUID supersedes, UUID supersededBy, UUID previousRunId, boolean openingSuperseded,
       String jobState, String dataState, String riskState, String manifestSha256, OffsetDateTime knowledgeCutoff,
-      String buildVersion, String submittedBy) {}
+      String buildVersion, String submittedBy, UUID manifestId, int attention) {}
 
-  /** Which runs to list. Null means any. The cursor is the last run already seen. */
-  public record RunFilter(String job, String data, String risk, LocalDate beforeSession, UUID afterId, int limit) {}
+  /** The last run already seen. */
+  public record Cursor(int attention, LocalDate session, UUID runId) {}
+
+  /**
+   * Which runs to list. Null means any. Current leaves out superseded runs, and urgent puts those that need
+   * someone first.
+   */
+  public record RunFilter(String job, String data, String risk, LocalDate from, LocalDate to, String submittedBy,
+      boolean current, boolean urgent, Cursor after, int limit) {}
 
   public record NamedDigest(String name, String sha256) {}
 
@@ -177,8 +184,8 @@ public final class RunStore {
   }
 
   // The opening is superseded if the run it came from was corrected, or did not exist yet and now does.
-  private static final String RUNS = """
-      select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state,
+  static final String RUNS = """
+      select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state, m.id as manifest_id,
         exists (select 1 from run p where p.book_id = r.book_id and p.closing_session = r.opening_session
           and p.id is distinct from r.previous_run_id
           and not exists (select 1 from run q where q.supersedes_id = p.id)) as opening_superseded
@@ -188,7 +195,18 @@ public final class RunStore {
       join job j on j.run_id = r.id
       left join run later on later.supersedes_id = r.id
       left join run_result s on s.run_id = r.id
+      left join manifest m on m.book_id = r.book_id and m.sha256 = r.manifest_sha256
       """;
+
+  /**
+   * Lower is more urgent. Below WAITING, someone has to act before the session can be reviewed. A superseded
+   * run needs nobody, whatever its state.
+   */
+  static final int WAITING = 4;
+  static final String ATTENTION = """
+      case when superseded_by is not null then 7 when job_state = 'FAILED' then 0 when data_state = 'BLOCKED' then 1 when data_state = 'INVALID' then 2
+        when opening_superseded then 3 when job_state in ('QUEUED', 'RUNNING') then 4 when risk_state = 'BREACH' then 5
+        else 6 end""";
 
   private static final Sql.RowMapper<HistoryEntry> RUN = r -> new HistoryEntry(uuid(r, "id"),
       r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
@@ -196,33 +214,42 @@ public final class RunStore {
       uuid(r, "superseded_by"), uuid(r, "previous_run_id"), r.getBoolean("opening_superseded"),
       r.getString("job_state"), r.getString("data_state"), r.getString("risk_state"),
       r.getString("manifest_sha256"), r.getObject("knowledge_cutoff", OffsetDateTime.class),
-      r.getString("build_version"), r.getString("submitted_by"));
+      r.getString("build_version"), r.getString("submitted_by"), uuid(r, "manifest_id"), r.getInt("attention"));
 
   public static List<HistoryEntry> history(Connection c, String organisation, String book) throws SQLException {
-    return many(c, RUNS + "where o.name = ? and b.name = ? order by r.closing_session, r.revision",
+    return many(c, ranked("where o.name = ? and b.name = ?") + " order by closing_session, revision",
         RUN, organisation, book);
   }
 
-  /** Newest session first, then by ID, so pages stay stable while runs are added. */
+  private static String ranked(String where) {
+    return "select t.*, " + ATTENTION + " as attention from (" + RUNS + where + ") t";
+  }
+
+  /** Newest session first, then by ID. Urgent runs come before that if the filter asks for them. */
   public static List<HistoryEntry> runs(Connection c, UUID bookId, RunFilter f) throws SQLException {
-    return many(c, RUNS + """
-        where r.book_id = ?
-          and (?::text is null or j.state = ?) and (?::text is null or s.data_state = ?)
-          and (?::text is null or s.risk_state = ?)
-          and (?::date is null or r.closing_session < ? or r.closing_session = ? and r.id > ?::uuid)
-        order by r.closing_session desc, r.id limit ?""", RUN,
-        bookId, f.job(), f.job(), f.data(), f.data(), f.risk(), f.risk(),
-        f.beforeSession(), f.beforeSession(), f.beforeSession(), f.afterId(), f.limit());
+    Cursor after = f.after() == null ? new Cursor(-1, null, null) : f.after();
+    return many(c, "select * from (" + ranked("where r.book_id = ?") + """
+        ) q cross join lateral (select case when ? then attention else 0 end as place) p
+        where (?::text is null or job_state = ?) and (?::text is null or data_state = ?)
+          and (?::text is null or risk_state = ?) and (?::text is null or submitted_by = ?)
+          and (?::date is null or closing_session >= ?) and (?::date is null or closing_session <= ?)
+          and (not ? or superseded_by is null)
+          and (?::date is null or place > ?
+            or place = ? and (closing_session < ? or closing_session = ? and id > ?::uuid))
+        order by place, closing_session desc, id limit ?""", RUN,
+        bookId, f.urgent(), f.job(), f.job(), f.data(), f.data(), f.risk(), f.risk(), f.submittedBy(),
+        f.submittedBy(), f.from(), f.from(), f.to(), f.to(), f.current(), after.session(), after.attention(),
+        after.attention(), after.session(), after.session(), after.runId(), f.limit());
   }
 
   public static Optional<HistoryEntry> run(Connection c, UUID bookId, UUID runId) throws SQLException {
-    return one(c, RUNS + "where r.book_id = ? and r.id = ?", RUN, bookId, runId);
+    return one(c, ranked("where r.book_id = ? and r.id = ?"), RUN, bookId, runId);
   }
 
   /** Every version of one pair of sessions, oldest first. */
   public static List<HistoryEntry> revisions(Connection c, UUID bookId, LocalDate opening, LocalDate closing)
       throws SQLException {
-    return many(c, RUNS + "where r.book_id = ? and r.opening_session = ? and r.closing_session = ? order by r.revision",
+    return many(c, ranked("where r.book_id = ? and r.opening_session = ? and r.closing_session = ?") + " order by revision",
         RUN, bookId, opening, closing);
   }
 

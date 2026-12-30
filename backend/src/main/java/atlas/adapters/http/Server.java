@@ -55,6 +55,9 @@ public final class Server implements AutoCloseable {
     settings.put("spring.jackson.deserialization.fail-on-unknown-properties", true);
     settings.put("spring.jackson.default-property-inclusion", "non_null");
     settings.put("spring.main.register-shutdown-hook", true);
+    settings.put("spring.web.resources.static-locations", "classpath:/atlas/web/");
+    settings.put("springdoc.default-produces-media-type", "application/json");
+    settings.put("springdoc.writer-with-order-by-keys", true);
     return new Server(new SpringApplicationBuilder(Application.class)
         .bannerMode(Banner.Mode.OFF)
         .properties(settings)
@@ -113,7 +116,8 @@ public final class Server implements AutoCloseable {
 
   @Configuration(proxyBeanMethods = false)
   @EnableAutoConfiguration
-  @Import({SecurityConfiguration.class, ApiController.class, ApiErrors.class, TraceFilter.class})
+  @Import({SecurityConfiguration.class, ApiController.class, ApiErrors.class, TraceFilter.class,
+      WebApp.class, OpenApi.class})
   static class Application {
     @Bean
     HikariDataSource pool(DatabaseSettings settings) {

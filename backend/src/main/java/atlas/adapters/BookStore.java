@@ -9,6 +9,8 @@ import atlas.adapters.RunStore.BookKey;
 import atlas.ingestion.SourceFile;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,7 +37,70 @@ public final class BookStore {
 
   public record StoredManifest(SourceFile manifest, Map<String, SourceFile> files) {}
 
+  /**
+   * Where a book stands, from its current runs. Attention counts the runs someone must act on.
+   */
+  public record BookStatus(LocalDate lastReadySession, LocalDate latestSession, int attention, int waitingImports,
+      int missingSessions) {}
+
+  /** An import with the latest run made from it, if any. */
+  public record ImportEntry(UUID manifestId, LocalDate openingSession, LocalDate closingSession,
+      OffsetDateTime knowledgeCutoff, String importedBy, OffsetDateTime receivedAt, UUID runId,
+      boolean runSuperseded) {}
+
+  // Every stored manifest passed the validator, so its dates are known to parse.
+  private static final String IMPORTS = """
+      select * from (
+        select m.id, m.book_id, m.imported_by, m.received_at,
+          (body ->> 'opening_session')::date as opening_session,
+          (body ->> 'closing_session')::date as closing_session,
+          (body ->> 'knowledge_cutoff')::timestamptz as knowledge_cutoff, latest.id as run_id,
+          exists (select 1 from run later where later.supersedes_id = latest.id) as run_superseded
+        from manifest m
+        join source_file f on f.organisation_id = m.organisation_id and f.sha256 = m.sha256
+        cross join lateral (select convert_from(f.content, 'UTF8')::jsonb as body) j
+        left join lateral (select r.id from run r where r.book_id = m.book_id and r.manifest_sha256 = m.sha256
+          order by r.revision desc limit 1) latest on true) i
+      """;
+
+  private static final Sql.RowMapper<ImportEntry> IMPORT = r -> new ImportEntry(uuid(r, "id"),
+      r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
+      r.getObject("knowledge_cutoff", OffsetDateTime.class), r.getString("imported_by"),
+      r.getObject("received_at", OffsetDateTime.class), uuid(r, "run_id"), r.getBoolean("run_superseded"));
+
   private BookStore() {}
+
+  public static Optional<ImportEntry> importOf(Connection c, UUID bookId, UUID manifestId) throws SQLException {
+    return one(c, IMPORTS + "where book_id = ? and id = ?", IMPORT, bookId, manifestId);
+  }
+
+  /** Imports nobody has calculated yet, oldest session first. */
+  public static List<ImportEntry> waiting(Connection c, UUID bookId) throws SQLException {
+    return many(c, IMPORTS + "where book_id = ? and run_id is null order by closing_session, received_at, id",
+        IMPORT, bookId);
+  }
+
+  /**
+   * Sessions that something opens from but nothing closes on. The book's first opening has no predecessor and
+   * is not missing. A session after the latest one cannot be noticed here.
+   */
+  public static List<LocalDate> missingSessions(Connection c, UUID bookId) throws SQLException {
+    return many(c, "with pairs as (select opening_session, closing_session from run where book_id = ? "
+        + "union select opening_session, closing_session from (" + IMPORTS + "where book_id = ?) w) "
+        + "select distinct opening_session from pairs where opening_session > (select min(opening_session) from pairs) "
+        + "and opening_session not in (select closing_session from pairs) order by opening_session",
+        r -> r.getObject("opening_session", LocalDate.class), bookId, bookId);
+  }
+
+  public static BookStatus status(Connection c, UUID bookId) throws SQLException {
+    int waiting = waiting(c, bookId).size();
+    int missing = missingSessions(c, bookId).size();
+    return one(c, "select max(closing_session) filter (where data_state = 'READY_FOR_REVIEW') as ready, "
+        + "max(closing_session) as latest, count(*) filter (where " + RunStore.ATTENTION + " < " + RunStore.WAITING
+        + ") as attention from (" + RunStore.RUNS + "where r.book_id = ? and later.id is null) t",
+        r -> new BookStatus(r.getObject("ready", LocalDate.class), r.getObject("latest", LocalDate.class),
+            r.getInt("attention"), waiting, missing), bookId).orElseThrow();
+  }
 
   /** Returns false if there is no such book. */
   public static boolean grant(Connection c, String organisation, String book, String subject, String role)

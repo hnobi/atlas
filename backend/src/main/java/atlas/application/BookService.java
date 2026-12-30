@@ -1,7 +1,9 @@
 package atlas.application;
 
 import atlas.adapters.BookStore;
+import atlas.adapters.BookStore.BookStatus;
 import atlas.adapters.BookStore.GrantedBook;
+import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.BookStore.Receipt;
 import atlas.adapters.BookStore.RequestKey;
 import atlas.adapters.BookStore.StoredManifest;
@@ -24,12 +26,13 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.UUID;
 
 /**
@@ -65,8 +68,56 @@ public final class BookService {
     return database.inTransaction(c -> BookStore.revoke(c, organisation, book, subject, role.name()));
   }
 
-  public List<GrantedBook> books(String actor) {
-    return database.inTransaction(c -> BookStore.books(c, actor));
+  /** The status is null if the person may not see unpublished runs. */
+  public record BookOverview(GrantedBook book, BookStatus status) {
+    /** Lower comes first: someone must act, then something is waiting, then the rest. */
+    private int place() {
+      if (status == null) {
+        return 2;
+      }
+      return status.attention() > 0 ? 0 : status.missingSessions() + status.waitingImports() > 0 ? 1 : 2;
+    }
+  }
+
+  /** Imports not calculated yet, and sessions with nothing imported. */
+  public record Waiting(List<LocalDate> missingSessions, List<ImportEntry> imports) {}
+
+  /** Books that need someone come first. */
+  public List<BookOverview> books(String actor) {
+    return database.inTransaction(c -> {
+      List<BookOverview> books = new ArrayList<>();
+      for (GrantedBook book : BookStore.books(c, actor)) {
+        books.add(new BookOverview(book, allows(book, Action.READ) ? BookStore.status(c, book.id()) : null));
+      }
+      books.sort(Comparator.comparingInt(BookOverview::place)); // Stable, so names stay in order.
+      return books;
+    });
+  }
+
+  public Waiting waiting(String actor, UUID bookId) {
+    return database.inTransaction(c -> {
+      GrantedBook book = find(c, actor, bookId);
+      return allows(book, Action.READ)
+          ? new Waiting(BookStore.missingSessions(c, bookId), BookStore.waiting(c, bookId))
+          : new Waiting(List.of(), List.of());
+    });
+  }
+
+  public ImportEntry importOf(String actor, UUID bookId, UUID manifestId) {
+    return database.inTransaction(c -> {
+      if (!allows(find(c, actor, bookId), Action.READ)) {
+        throw notFound();
+      }
+      return BookStore.importOf(c, bookId, manifestId).orElseThrow(BookService::notFound);
+    });
+  }
+
+  /** Checks a set exactly as an import would, and stores nothing. Row problems are part of the answer. */
+  public ValidationResult preview(String actor, UUID bookId, SourceFile manifest, Map<String, SourceFile> files) {
+    GrantedBook book = database.inTransaction(c -> authorise(c, actor, bookId, Action.IMPORT));
+    ValidationResult set = validate(manifest, files, new HashMap<>());
+    requireSameBook(book, set.manifest());
+    return set;
   }
 
   /** Stores a complete, valid set and returns its manifest ID. Nothing is stored if any row is refused. */
@@ -85,12 +136,7 @@ public final class BookService {
     }
 
     HashMap<String, SourceFile> used = new HashMap<>();
-    RunManifest set = validated(manifest, InputFiles.recording(InputFiles.of(files), used));
-    TreeSet<String> unused = new TreeSet<>(files.keySet());
-    unused.removeAll(used.keySet());
-    if (!unused.isEmpty()) {
-      throw rejected("UNEXPECTED_FILE", "The manifest does not name every uploaded file");
-    }
+    RunManifest set = accepted(validate(manifest, files, used));
     return once(request, payload, Action.IMPORT, (c, book, revision) -> {
       requireSameBook(book, set);
       return BookStore.storeManifest(c, book.key(), manifest, used, actor);
@@ -111,7 +157,7 @@ public final class BookService {
     }
     StoredManifest stored = start.manifest().orElseThrow(
         () -> rejected("UNKNOWN_MANIFEST", "This book has no import with this manifest ID"));
-    RunManifest set = validated(stored.manifest(), InputFiles.of(stored.files()));
+    RunManifest set = accepted(validate(stored.manifest(), stored.files(), new HashMap<>()));
     if (!set.openingSession().equals(wanted.openingDate()) || !set.closingSession().equals(wanted.closingDate())
         || !set.knowledgeCutoff().equals(wanted.knowledgeCutoff())) {
       throw rejected("MANIFEST_MISMATCH", "The dates or knowledge cutoff differ from the imported manifest");
@@ -196,13 +242,22 @@ public final class BookService {
     return receipt.map(Receipt::resultId);
   }
 
-  private static RunManifest validated(SourceFile manifest, InputFiles files) {
+  /** Refuses a set with a file the manifest does not mention. Used receives the files that it does. */
+  private static ValidationResult validate(
+      SourceFile manifest, Map<String, SourceFile> files, HashMap<String, SourceFile> used) {
     ValidationResult set;
     try {
-      set = BatchValidator.validate(manifest, files);
+      set = BatchValidator.validate(manifest, InputFiles.recording(InputFiles.of(files), used));
     } catch (InvalidInputException e) {
       throw rejected("INVALID_MANIFEST", e.getMessage());
     }
+    if (!used.keySet().containsAll(files.keySet())) {
+      throw rejected("UNEXPECTED_FILE", "The manifest does not name every uploaded file");
+    }
+    return set;
+  }
+
+  private static RunManifest accepted(ValidationResult set) {
     if (!set.accepted()) {
       throw new RefusedException(Kind.REJECTED, set.problems().getFirst().code().name(),
           set.problems().getFirst().message(), set.problems());

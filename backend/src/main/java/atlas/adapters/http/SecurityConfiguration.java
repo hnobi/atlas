@@ -3,6 +3,7 @@ package atlas.adapters.http;
 import atlas.adapters.http.Server.SignIn;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.CsrfConfigurer;
@@ -12,6 +13,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -35,8 +37,15 @@ class SecurityConfiguration {
   @Bean
   SecurityFilterChain security(HttpSecurity http, JsonMapper json) throws Exception {
     return http
-        .authorizeHttpRequests(a -> a.anyRequest().authenticated())
-        .oauth2Login(o -> o.defaultSuccessUrl("/v1/me", true))
+        // The app itself holds no data, so anyone may load it. Everything it shows comes from /v1.
+        .authorizeHttpRequests(a -> a
+            .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/books", "/books/**").permitAll()
+            .anyRequest().authenticated())
+        .headers(h -> h
+            .contentSecurityPolicy(p -> p.policyDirectives("default-src 'self'; object-src 'none'; "
+                + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"))
+            .referrerPolicy(r -> r.policy(ReferrerPolicy.SAME_ORIGIN)))
+        .oauth2Login(o -> o.defaultSuccessUrl("/", true))
         .csrf(CsrfConfigurer::spa)
         .logout(l -> l.logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)))
         .exceptionHandling(e -> e

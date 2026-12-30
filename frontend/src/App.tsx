@@ -1,0 +1,143 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate, useOutletContext, useParams } from 'react-router'
+import { api, ApiError, type Book } from './api/client'
+import { BooksPage } from './pages/BooksPage'
+import { ImportPage } from './pages/ImportPage'
+import { RunsPage } from './pages/RunsPage'
+import { endSession, keys, ME, Subject, useSubject } from './session'
+import { Failure, Loading, PageTitle } from './ui'
+
+export function App() {
+  const me = useQuery({
+    queryKey: ME,
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.me(signal)
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return null
+        throw e
+      }
+    },
+  })
+  if (me.data === null) return <SignIn />
+  if (me.data === undefined) {
+    return (
+      <main id="main">
+        {me.isError ? <Failure error={me.error} onRetry={() => void me.refetch()} /> : <Loading what="Atlas" />}
+      </main>
+    )
+  }
+  return (
+    // The key discards every page's state if someone else signed in from another tab.
+    <Subject key={me.data.subject} value={me.data.subject}>
+      <Routes>
+        <Route element={<Shell />}>
+          <Route index element={<Navigate to="/books" replace />} />
+          <Route path="books" element={<BooksPage />} />
+          <Route path="books/:bookId" element={<BookLayout />}>
+            <Route index element={<Navigate to="runs" replace />} />
+            <Route path="runs" element={<RunsPage />} />
+            <Route path="imports" element={<ImportPage />} />
+          </Route>
+          <Route path="*" element={<NotFound what="page" />} />
+        </Route>
+      </Routes>
+    </Subject>
+  )
+}
+
+function SignIn() {
+  return (
+    <main id="main" className="sign-in">
+      <PageTitle>Sign in</PageTitle>
+      <p>You are signed out, so nothing is shown here.</p>
+      {/* A plain link: signing in leaves this app and comes back. */}
+      <a className="button" href="/oauth2/authorization/atlas">
+        Sign in to Atlas
+      </a>
+    </main>
+  )
+}
+
+export function useBooks() {
+  const subject = useSubject()
+  return useQuery({ queryKey: keys.books(subject), queryFn: ({ signal }) => api.books(signal) })
+}
+
+function Shell() {
+  const subject = useSubject()
+  const client = useQueryClient()
+  const signOut = useMutation({ mutationFn: api.signOut, onSuccess: () => endSession(client) })
+  return (
+    <>
+      <a className="skip" href="#main">
+        Skip to content
+      </a>
+      <header>
+        <Link to="/books" className="brand">
+          Atlas
+        </Link>
+        <BookSelector />
+        <span className="who">Signed in as {subject}</span>
+        <button type="button" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+          Sign out
+        </button>
+      </header>
+      <main id="main">
+        {signOut.isError && <Failure error={signOut.error} />}
+        <Outlet />
+      </main>
+    </>
+  )
+}
+
+function BookSelector() {
+  const { bookId } = useParams()
+  const books = useBooks()
+  const navigate = useNavigate()
+  const items = books.data?.items ?? []
+  if (!bookId || !items.some((b) => b.id === bookId)) return null
+  return (
+    <label>
+      Book{' '}
+      <select value={bookId} onChange={(e) => void navigate(`/books/${e.target.value}/runs`)}>
+        {items.map((b) => (
+          <option key={b.id} value={b.id}>
+            {b.name} ({b.organisation})
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+function BookLayout() {
+  const { bookId } = useParams()
+  const books = useBooks()
+  if (books.isError) return <Failure error={books.error} onRetry={() => void books.refetch()} />
+  if (!books.data) return <Loading what="the book" />
+  const book = books.data.items.find((b) => b.id === bookId)
+  if (!book) return <NotFound what="book" />
+  return (
+    // The key discards selected files and messages when the book changes.
+    <div key={book.id}>
+      <nav aria-label={book.name}>
+        <NavLink to="runs">Review queue</NavLink>
+        {book.roles.includes('OPERATIONS') && <NavLink to="imports">Import</NavLink>}
+      </nav>
+      <Outlet context={book} />
+    </div>
+  )
+}
+
+export const useBook = () => useOutletContext<Book>()
+
+function NotFound({ what }: { what: string }) {
+  return (
+    <>
+      <PageTitle>Not found</PageTitle>
+      <p>There is no such {what}, or you do not have access to it.</p>
+      <Link to="/books">Choose a book</Link>
+    </>
+  )
+}

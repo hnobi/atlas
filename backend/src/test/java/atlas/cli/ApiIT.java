@@ -111,8 +111,8 @@ class ApiIT extends DatabaseTestBase {
           .header("Content-Type", "application/x-www-form-urlencoded")
           .POST(BodyPublishers.ofString("username=" + URLEncoder.encode(subject, StandardCharsets.UTF_8)))
           .build(), BodyHandlers.ofByteArray());
-      assertEquals(200, done.statusCode());
-      assertEquals(subject, JSON.readTree(done.body()).get("subject").asText());
+      assertEquals("/", done.uri().getPath(), "signing in leads to the app");
+      assertEquals(subject, get("/v1/me").json().get("subject").asText());
     }
 
     private HttpRequest.Builder request(String path) {
@@ -142,6 +142,14 @@ class ApiIT extends DatabaseTestBase {
     }
 
     Reply upload(String key, Path folder) throws IOException, InterruptedException {
+      return post("/manifests", key, folder);
+    }
+
+    Reply preview(Path folder) throws IOException, InterruptedException {
+      return post("/manifests/preview", key(), folder);
+    }
+
+    private Reply post(String path, String key, Path folder) throws IOException, InterruptedException {
       String boundary = "atlas-" + UUID.randomUUID();
       ByteArrayOutputStream body = new ByteArrayOutputStream();
       try (Stream<Path> files = Files.list(folder)) {
@@ -155,7 +163,7 @@ class ApiIT extends DatabaseTestBase {
         }
       }
       body.writeBytes(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
-      return send(mutation("/v1/books/" + bookId + "/manifests", key)
+      return send(mutation("/v1/books/" + bookId + path, key)
           .header("Content-Type", "multipart/form-data; boundary=" + boundary)
           .POST(BodyPublishers.ofByteArray(body.toByteArray())));
     }
@@ -459,9 +467,109 @@ class ApiIT extends DatabaseTestBase {
     assertFalse(last.has("nextCursor"));
     assertEquals(2, analyst.get(runs + "?data=READY_FOR_REVIEW").json().get("items").size());
     assertEquals(0, analyst.get(runs + "?data=BLOCKED").json().get("items").size());
-    for (String bad : List.of("limit=0", "limit=101", "limit=x", "cursor=x", "cursor=2025-01-03_x", "risk=x")) {
+    for (String bad : List.of("limit=0", "limit=101", "limit=x", "cursor=x", "cursor=0_2025-01-03_x", "risk=x", "from=x",
+        "order=x")) {
       assertEquals(400, analyst.get(runs + "?" + bad).status(), bad);
     }
+  }
+
+  /** The D1 queue. A blocked older session matters more than a clean newer one. */
+  @Test
+  void urgentRunsComeFirstWhenAskedFor() throws Exception {
+    String day2 = accepted(analyst.submit(key(), imported(nextDay)));
+    String day1 = accepted(analyst.submit(key(), imported(EXAMPLES.resolve("batches-valuation-break"))));
+    assertEquals("READY_FOR_REVIEW", finished(day2).get("data").asText());
+    assertEquals("BLOCKED", finished(day1).get("data").asText());
+    String runs = "/v1/books/" + bookId + "/runs?limit=1";
+    assertEquals(day2, analyst.get(runs).json().get("items").get(0).get("id").asText());
+
+    JsonNode first = analyst.get(runs + "&order=attention").json();
+    assertEquals(day1, first.get("items").get(0).get("id").asText());
+    JsonNode second = analyst.get(runs + "&order=attention&cursor=" + first.get("nextCursor").asText()).json();
+    assertEquals(day2, second.get("items").get(0).get("id").asText());
+    assertTrue(second.get("items").get(0).get("openingSuperseded").asBoolean());
+    assertFalse(second.has("nextCursor"));
+
+    accepted(analyst.submit(key(), imported(dir)));
+    JsonNode all = analyst.get("/v1/books/" + bookId + "/runs?order=attention").json().get("items");
+    assertEquals(day1, all.get(2).get("id").asText(), "a corrected blocked run needs nobody any more");
+    JsonNode current = analyst.get("/v1/books/" + bookId + "/runs?current=true").json().get("items");
+    assertEquals(2, current.size(), "the corrected run is left out");
+    assertEquals(1, analyst.get("/v1/books/" + bookId + "/runs?to=2025-01-03&current=true").json()
+        .get("items").size());
+    assertEquals(1, analyst.get("/v1/books/" + bookId + "/runs?from=2025-01-04").json().get("items").size());
+    assertEquals(0, analyst.get("/v1/books/" + bookId + "/runs?submittedBy=olga").json().get("items").size());
+  }
+
+  @Test
+  void booksThatNeedSomeoneComeFirst() throws Exception {
+    atlas("register", ORGANISATION, "A quiet book");
+    atlas("grant", ORGANISATION, "A quiet book", "ana", "ANALYST");
+    assertEquals("A quiet book", analyst.get("/v1/books").json().get("items").get(0).get("name").asText());
+    finished(accepted(analyst.submit(key(), imported(EXAMPLES.resolve("batches-valuation-break")))));
+    JsonNode first = analyst.get("/v1/books").json().get("items").get(0);
+    assertEquals(BOOK, first.get("name").asText());
+    assertEquals(1, first.get("status").get("attention").asInt());
+    assertEquals("2025-01-03", first.get("status").get("latestSession").asText());
+    assertFalse(first.get("status").has("lastReadySession"), "a blocked close is not a successful session");
+
+    grant("pia", "PORTFOLIO_MANAGER");
+    Session manager = new Session("pia");
+    assertFalse(manager.get("/v1/books").json().get("items").get(0).has("status"));
+    assertEquals(0, manager.get("/v1/books/" + bookId + "/waiting").json().get("imports").size());
+  }
+
+  @Test
+  void importsWaitUntilSomeoneCalculatesThem() throws Exception {
+    ObjectNode body = imported(dir);
+    String waiting = "/v1/books/" + bookId + "/waiting";
+    String manifest = "/v1/books/" + bookId + "/manifests/" + body.get("manifestId").asText();
+    JsonNode item = analyst.get(waiting).json().get("imports").get(0);
+    assertEquals(body.get("manifestId"), item.get("manifestId"));
+    assertEquals("2025-01-03", item.get("closingDate").asText());
+    assertEquals(body.get("knowledgeCutoff"), item.get("knowledgeCutoff"));
+    assertEquals("olga", item.get("importedBy").asText());
+    assertFalse(analyst.get(manifest).json().has("runId"));
+
+    String run = accepted(analyst.submit(key(), body));
+    assertEquals(0, analyst.get(waiting).json().get("imports").size());
+    assertEquals(run, analyst.get(manifest).json().get("runId").asText());
+    replace("prices-closing.csv", "243.36", "243.40");
+    accepted(analyst.submit(key(), imported(dir)));
+    assertTrue(analyst.get(manifest).json().get("runSuperseded").asBoolean());
+    assertEquals(404, new Session("sam").get(manifest).status());
+
+    // Nothing closes on 7 January, but this run opens from it.
+    assertEquals(0, analyst.get(waiting).json().get("missingSessions").size());
+    sql("insert into run (organisation_id, id, book_id, opening_session, closing_session, revision, input_digest, "
+        + "canonical_input, manifest_sha256, knowledge_cutoff, build_version, submitted_by) select organisation_id, "
+        + "gen_random_uuid(), book_id, '2025-01-07', '2025-01-08', 1, 'x', 'x', manifest_sha256, knowledge_cutoff, "
+        + "'x', 'x' from run where revision = 1");
+    assertEquals("[\"2025-01-07\"]", analyst.get(waiting).json().get("missingSessions").toString());
+  }
+
+  @Test
+  void aPreviewShowsEveryRowAndErrorAndStoresNothing() throws Exception {
+    JsonNode good = operations.preview(dir).json();
+    assertTrue(good.get("accepted").asBoolean(), good.toString());
+    assertEquals("America/New_York", good.get("timeZone").asText());
+    JsonNode bad = operations.preview(EXAMPLES.resolve("batches-rejected")).json();
+    assertFalse(bad.get("accepted").asBoolean());
+    assertEquals(2, bad.get("problems").size());
+    int rejected = 0;
+    for (JsonNode batch : bad.get("batches")) {
+      assertEquals(batch.get("rowsRead").asInt(),
+          batch.get("rowsAccepted").asInt() + batch.get("rowsRejected").asInt());
+      rejected += batch.get("rowsRejected").asInt();
+      for (JsonNode row : batch.get("rows")) {
+        assertEquals(batch.get("columns").size(), row.get("values").size());
+      }
+    }
+    assertEquals(2, rejected);
+    assertEquals(0, count("source_file"));
+    assertEquals(0, count("manifest"));
+    assertEquals(403, analyst.preview(dir).status());
+    assertEquals(404, new Session("sam").preview(dir).status());
   }
 
   @Test
@@ -483,18 +591,33 @@ class ApiIT extends DatabaseTestBase {
     api.get("paths").fieldNames().forEachRemaining(paths::add);
     String run = "/v1/books/{bookId}/runs/{runId}";
     assertEquals(new TreeSet<>(Set.of("/v1/me", "/v1/books", "/v1/books/{bookId}/manifests",
+        "/v1/books/{bookId}/manifests/preview", "/v1/books/{bookId}/manifests/{manifestId}",
+        "/v1/books/{bookId}/waiting",
         "/v1/books/{bookId}/runs", run, run + "/report", run + "/holdings", run + "/exceptions", run + "/drivers",
         run + "/inputs", run + "/history")), paths);
 
-    String id = accepted(analyst.submit(key(), imported(dir)));
+    // The browser's client is generated from this file, so a change to the API has to be made there on purpose.
+    Path approved = Path.of("..", "frontend", "api", "openapi.json");
+    Path actual = Path.of("target", "openapi.json");
+    JSON.writerWithDefaultPrettyPrinter().writeValue(actual.toFile(), api);
+    assertEquals(JSON.readTree(approved.toFile()), api, "Review and copy backend/" + actual + " to frontend/api");
+
+    ObjectNode body = imported(dir);
+    String id = accepted(analyst.submit(key(), body));
     finished(id);
+    JsonNode preview = api.get("components").get("schemas").get("PreviewView");
+    JsonNode error = api.get("components").get("schemas").get("ErrorView");
+    conforms(api, error, operations.upload(key(), EXAMPLES.resolve("batches-rejected")).json(), "error");
+    conforms(api, error, new Session().get("/v1/books").json(), "error");
+    conforms(api, preview, operations.preview(EXAMPLES.resolve("batches-rejected")).json(), "preview");
     for (String path : paths) {
       JsonNode get = api.get("paths").get(path).get("get");
       if (get == null || path.endsWith("/report")) {
         continue;
       }
       JsonNode schema = get.get("responses").get("200").get("content").elements().next().get("schema");
-      conforms(api, schema, analyst.get(path.replace("{bookId}", bookId).replace("{runId}", id)).json(), path);
+      conforms(api, schema, analyst.get(path.replace("{bookId}", bookId).replace("{runId}", id)
+          .replace("{manifestId}", body.get("manifestId").asText())).json(), path);
     }
   }
 
@@ -508,6 +631,7 @@ class ApiIT extends DatabaseTestBase {
     switch (schema.path("type").asText()) {
       case "object" -> {
         assertTrue(value.isObject(), at);
+        schema.path("required").forEach(f -> assertTrue(value.has(f.asText()), at + " lacks " + f.asText()));
         value.properties().forEach(f -> {
           assertTrue(schema.path("properties").has(f.getKey()), at + " has undocumented " + f.getKey());
           conforms(api, schema.get("properties").get(f.getKey()), f.getValue(), at + "." + f.getKey());

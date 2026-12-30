@@ -104,6 +104,11 @@
         <includes><include>atlas/build.properties</include></includes>
       </resource>
       <resource>
+        <!-- The browser app, if "npm run build" has been run. The build works without it. -->
+        <directory>../frontend/dist</directory>
+        <targetPath>atlas/web</targetPath>
+      </resource>
+      <resource>
         <directory>src/main/resources</directory>
         <excludes><exclude>atlas/build.properties</exclude></excludes>
       </resource>

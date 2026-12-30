@@ -6,6 +6,7 @@ import atlas.ingestion.Problem;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -24,15 +25,16 @@ import tools.jackson.databind.json.JsonMapper;
 @RestControllerAdvice
 final class ApiErrors {
   /** One reason a file set was refused. Rows count from 1 after the header. */
-  record ProblemView(String code, String file, Integer row, Integer line, String field, String message) {
+  record ProblemView(String code, @Nullable String file, @Nullable Integer row, @Nullable Integer line,
+      @Nullable String field, String message) {
     static ProblemView of(Problem p) {
       return new ProblemView(p.code().name(), p.file(), p.row(), p.line(), p.column(), p.message());
     }
   }
 
   /** The file, row and field are those of the first problem. The list has them all. */
-  record ErrorView(String code, String file, Integer row, String field, String message, String traceId,
-      List<ProblemView> problems) {}
+  record ErrorView(String code, @Nullable String file, @Nullable Integer row, @Nullable String field, String message,
+      String traceId, @Nullable List<ProblemView> problems) {}
 
   private static final Logger LOG = LoggerFactory.getLogger(ApiErrors.class);
 

@@ -1,0 +1,1461 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "Atlas",
+    "version" : "v1"
+  },
+  "servers" : [ {
+    "url" : "/"
+  } ],
+  "paths" : {
+    "/v1/books" : {
+      "get" : {
+        "operationId" : "books",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PageViewBookView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/manifests" : {
+      "post" : {
+        "operationId" : "importSet",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "multipart/form-data" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "files" : {
+                    "type" : "array",
+                    "items" : {
+                      "type" : "string",
+                      "format" : "binary"
+                    }
+                  },
+                  "manifest" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  }
+                },
+                "required" : [ "files", "manifest" ]
+              }
+            }
+          }
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ManifestView"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/manifests/preview" : {
+      "post" : {
+        "operationId" : "preview",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "multipart/form-data" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "files" : {
+                    "type" : "array",
+                    "items" : {
+                      "type" : "string",
+                      "format" : "binary"
+                    }
+                  },
+                  "manifest" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  }
+                },
+                "required" : [ "files", "manifest" ]
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PreviewView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/manifests/{manifestId}" : {
+      "get" : {
+        "operationId" : "importOf",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "manifestId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ImportView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs" : {
+      "get" : {
+        "operationId" : "runs",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "query",
+          "name" : "job",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "data",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "risk",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "query",
+          "name" : "submittedBy",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "current",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean",
+            "default" : false
+          }
+        }, {
+          "in" : "query",
+          "name" : "order",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "default" : "newest"
+          }
+        }, {
+          "in" : "query",
+          "name" : "cursor",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 50
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PageViewRunRow"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      },
+      "post" : {
+        "operationId" : "submit",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RunBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "202" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunAcceptedView"
+                }
+              }
+            },
+            "description" : "Accepted"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}" : {
+      "get" : {
+        "operationId" : "run",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/drivers" : {
+      "get" : {
+        "operationId" : "drivers",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DriversView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/exceptions" : {
+      "get" : {
+        "operationId" : "exceptions",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PageViewExceptionView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/history" : {
+      "get" : {
+        "operationId" : "history",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PageViewRunRow"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/holdings" : {
+      "get" : {
+        "operationId" : "holdings",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PageViewHoldingView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/inputs" : {
+      "get" : {
+        "operationId" : "inputs",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/InputsView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/report" : {
+      "get" : {
+        "operationId" : "report",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/waiting" : {
+      "get" : {
+        "operationId" : "waiting",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WaitingView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/me" : {
+      "get" : {
+        "operationId" : "me",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MeView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "BookView" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "organisation" : {
+            "type" : "string"
+          },
+          "revision" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "uniqueItems" : true
+          },
+          "status" : {
+            "$ref" : "#/components/schemas/StatusView"
+          }
+        },
+        "required" : [ "currency", "id", "name", "organisation", "revision", "roles" ]
+      },
+      "DriversView" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "execution" : {
+            "type" : "string"
+          },
+          "fees" : {
+            "type" : "string"
+          },
+          "income" : {
+            "type" : "string"
+          },
+          "market" : {
+            "type" : "string"
+          },
+          "residual" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "currency", "execution", "fees", "income", "market", "residual" ]
+      },
+      "ErrorView" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "field" : {
+            "type" : "string"
+          },
+          "file" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "problems" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ProblemView"
+            }
+          },
+          "row" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "traceId" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "code", "message", "traceId" ]
+      },
+      "ExceptionView" : {
+        "type" : "object",
+        "properties" : {
+          "actualPct" : {
+            "type" : "string"
+          },
+          "amountGbp" : {
+            "type" : "string"
+          },
+          "atlasGbp" : {
+            "type" : "string"
+          },
+          "differenceGbp" : {
+            "type" : "string"
+          },
+          "expected" : {
+            "type" : "string"
+          },
+          "externalGbp" : {
+            "type" : "string"
+          },
+          "id" : {
+            "type" : "string"
+          },
+          "instrumentId" : {
+            "type" : "string"
+          },
+          "item" : {
+            "type" : "string"
+          },
+          "kind" : {
+            "type" : "string"
+          },
+          "limit" : {
+            "type" : "string"
+          },
+          "measure" : {
+            "type" : "string"
+          },
+          "opening" : {
+            "type" : "string"
+          },
+          "previousClose" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "reported" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "id", "kind" ]
+      },
+      "HoldingView" : {
+        "type" : "object",
+        "properties" : {
+          "instrumentId" : {
+            "type" : "string"
+          },
+          "localDriversGbp" : {
+            "type" : "string"
+          },
+          "units" : {
+            "type" : "string"
+          },
+          "weightPct" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "instrumentId", "localDriversGbp", "units", "weightPct" ]
+      },
+      "ImportView" : {
+        "type" : "object",
+        "properties" : {
+          "closingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "importedBy" : {
+            "type" : "string"
+          },
+          "knowledgeCutoff" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "manifestId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "openingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "receivedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "runId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "runSuperseded" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "closingDate", "importedBy", "knowledgeCutoff", "manifestId", "openingDate", "receivedAt", "runSuperseded" ]
+      },
+      "InputsView" : {
+        "type" : "object",
+        "properties" : {
+          "buildVersion" : {
+            "type" : "string"
+          },
+          "files" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/NamedDigest"
+            }
+          },
+          "manifestSha256" : {
+            "type" : "string"
+          },
+          "openedFrom" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "buildVersion", "files", "manifestSha256" ]
+      },
+      "ManifestView" : {
+        "type" : "object",
+        "properties" : {
+          "manifestId" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "manifestId" ]
+      },
+      "MeView" : {
+        "type" : "object",
+        "properties" : {
+          "subject" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "subject" ]
+      },
+      "NamedDigest" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "sha256" : {
+            "type" : "string"
+          }
+        }
+      },
+      "PageViewBookView" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/BookView"
+            }
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "items" ]
+      },
+      "PageViewExceptionView" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExceptionView"
+            }
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "items" ]
+      },
+      "PageViewHoldingView" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HoldingView"
+            }
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "items" ]
+      },
+      "PageViewRunRow" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RunRow"
+            }
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "items" ]
+      },
+      "PreviewBatch" : {
+        "type" : "object",
+        "properties" : {
+          "basis" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "columns" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "file" : {
+            "type" : "string"
+          },
+          "mappingVersion" : {
+            "type" : "string"
+          },
+          "producingSystem" : {
+            "type" : "string"
+          },
+          "role" : {
+            "type" : "string"
+          },
+          "rows" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PreviewRow"
+            }
+          },
+          "rowsAccepted" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "rowsDeclared" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "rowsRead" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "rowsRejected" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "basis", "columns", "file", "mappingVersion", "producingSystem", "role", "rows", "rowsDeclared", "session" ]
+      },
+      "PreviewRow" : {
+        "type" : "object",
+        "properties" : {
+          "errorColumns" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "line" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "row" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "values" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "errorColumns", "line", "row", "values" ]
+      },
+      "PreviewView" : {
+        "type" : "object",
+        "properties" : {
+          "accepted" : {
+            "type" : "boolean"
+          },
+          "batches" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PreviewBatch"
+            }
+          },
+          "book" : {
+            "type" : "string"
+          },
+          "closingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "excludedEvents" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "knowledgeCutoff" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "openingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "organisation" : {
+            "type" : "string"
+          },
+          "problems" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ProblemView"
+            }
+          },
+          "profile" : {
+            "type" : "string"
+          },
+          "timeZone" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "accepted", "batches", "book", "closingDate", "excludedEvents", "knowledgeCutoff", "openingDate", "organisation", "problems", "profile", "timeZone" ]
+      },
+      "ProblemView" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "field" : {
+            "type" : "string"
+          },
+          "file" : {
+            "type" : "string"
+          },
+          "line" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "row" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "code", "message" ]
+      },
+      "RunAcceptedView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "statusUrl" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "id", "statusUrl" ]
+      },
+      "RunBody" : {
+        "type" : "object",
+        "properties" : {
+          "bookRevision" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "closingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "knowledgeCutoff" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "manifestId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "openingDate" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "bookRevision", "closingDate", "knowledgeCutoff", "manifestId", "openingDate" ]
+      },
+      "RunRow" : {
+        "type" : "object",
+        "properties" : {
+          "closingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "data" : {
+            "type" : "string",
+            "enum" : [ "INVALID", "BLOCKED", "READY_FOR_REVIEW" ]
+          },
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "job" : {
+            "type" : "string",
+            "enum" : [ "QUEUED", "RUNNING", "SUCCEEDED", "FAILED" ]
+          },
+          "knowledgeCutoff" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "manifestId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "openingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "openingSuperseded" : {
+            "type" : "boolean"
+          },
+          "recordedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "revision" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "risk" : {
+            "type" : "string",
+            "enum" : [ "UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH" ]
+          },
+          "submittedBy" : {
+            "type" : "string"
+          },
+          "supersededBy" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "supersedes" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "revision", "submittedBy" ]
+      },
+      "RunView" : {
+        "type" : "object",
+        "properties" : {
+          "closingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "closingValue" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "string"
+          },
+          "exceptions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExceptionView"
+            }
+          },
+          "externalValuation" : {
+            "type" : "string"
+          },
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "job" : {
+            "type" : "string"
+          },
+          "knowledgeCutoff" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "netFlow" : {
+            "type" : "string"
+          },
+          "openingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "openingSuperseded" : {
+            "type" : "boolean"
+          },
+          "openingValue" : {
+            "type" : "string"
+          },
+          "pnl" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "recordedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "review" : {
+            "type" : "string"
+          },
+          "revision" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "risk" : {
+            "type" : "string"
+          },
+          "submittedBy" : {
+            "type" : "string"
+          },
+          "supersededBy" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "supersedes" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "submittedBy" ]
+      },
+      "StatusView" : {
+        "type" : "object",
+        "properties" : {
+          "attention" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lastReadySession" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "latestSession" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "missingSessions" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "waitingImports" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "attention", "missingSessions", "waitingImports" ]
+      },
+      "WaitingView" : {
+        "type" : "object",
+        "properties" : {
+          "imports" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ImportView"
+            }
+          },
+          "missingSessions" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "format" : "date"
+            }
+          }
+        },
+        "required" : [ "imports", "missingSessions" ]
+      }
+    }
+  }
+}

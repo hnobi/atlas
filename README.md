@@ -129,12 +129,12 @@ atlas grant "Example organisation" "Training mandate" ana ANALYST
 atlas serve                                           # Ctrl-C stops it
 ```
 
-In a browser, open <http://localhost:8080/oauth2/authorization/atlas>, sign in as `ana`, then open `/v1/books`. To import and calculate from a second terminal, in the repository folder:
+To use it in a browser, see the next section. To import and calculate from a second terminal instead, in the repository folder:
 
 ```sh
 API=http://localhost:8080; JARS=$(mktemp -d)
 as() { WHO=$1; shift; curl -s -b $JARS/$WHO -c $JARS/$WHO -H "X-XSRF-TOKEN: $(awk '$6=="XSRF-TOKEN"{print $7}' $JARS/$WHO 2>/dev/null)" "$@"; }
-login() { as $1 -L -d username=$1 "$(as $1 -L -o /dev/null -w '%{url_effective}' $API/oauth2/authorization/atlas)"; echo; }
+login() { as $1 -L -o /dev/null -d username=$1 "$(as $1 -L -o /dev/null -w '%{url_effective}' $API/oauth2/authorization/atlas)"; as $1 $API/v1/me; echo; }
 field() { python3 -c "import json,sys; print(eval('json.load(sys.stdin)'+sys.argv[1]))" "$1"; }
 login olga; login ana
 BOOK=$(as ana $API/v1/books | field "['items'][0]['id']")
@@ -154,6 +154,26 @@ rm -r $JARS; docker stop atlas-db atlas-login
 | `PORTFOLIO_MANAGER` | See the book, and published runs once publishing exists |
 
 `atlas revoke` takes a role away from the next request on. The subject is the `sub` claim that `/v1/me` shows after sign-in. The generated API description is at `/v3/api-docs`.
+
+## Browser app (ticket D1)
+
+Choosing a book, importing files and the review queue. It needs Node 22.22 or later. The jar includes the app only if it is built first:
+
+```sh
+(cd frontend && npm ci && npm run build)
+(cd backend && ./mvnw clean package)
+```
+
+Start the server as in the section above and open <http://localhost:8080>. Sign in as `olga` to import a set, for example every file in `example/batches-valuation-break`, then as `ana` in a private window to calculate it. The development sign-in server accepts any name.
+
+For work on the app, `npm run dev` in `frontend` serves it on <http://localhost:5173> with live changes, using the server on port 8080.
+
+```sh
+(cd frontend && npm test)                             # component tests
+(cd frontend && npm run e2e)                          # the packaged jar in Chrome, needs Docker and Chrome
+```
+
+The client is generated from `frontend/api/openapi.json`. `./mvnw verify` fails if the server no longer matches it. After reviewing a change, copy `backend/target/openapi.json` over it.
 
 ## Claude Code
 
