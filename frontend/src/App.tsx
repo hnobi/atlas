@@ -12,7 +12,7 @@ import { RiskPage } from './pages/RiskPage'
 import { RunLayout } from './pages/RunLayout'
 import { RunPage } from './pages/RunPage'
 import { RunsPage } from './pages/RunsPage'
-import { endSession, keys, ME, Subject, useSubject } from './session'
+import { endSession, keys, ME, WATCH_MS, Subject, useSubject } from './session'
 import { Failure, Loading, PageTitle } from './ui'
 
 export function App() {
@@ -78,7 +78,7 @@ function SignIn() {
 
 export function useBooks() {
   const subject = useSubject()
-  return useQuery({ queryKey: keys.books(subject), queryFn: ({ signal }) => api.books(signal) })
+  return useQuery({ queryKey: keys.books(subject), queryFn: ({ signal }) => api.books(signal), refetchInterval: WATCH_MS })
 }
 
 function Shell() {

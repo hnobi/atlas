@@ -210,6 +210,37 @@ atlas grant "Example organisation" "Training mandate" mo PORTFOLIO_MANAGER
 
 Nobody can approve a run that they calculated or submitted, even with both roles. A run is published once, and the report keeps showing the breach. After a correction the original report stays as it was and is marked superseded.
 
+## Schedule, alerts and recovery (ticket E1)
+
+A schedule says when each session's files are due and which folder they arrive in. While `atlas serve` runs, it checks every 30 seconds: complete sets are imported and calculated, and anything that needs a person becomes an incident on the book's page. Without the server, `atlas check` does one check. This simulates late data, then restores a backup and replays it. Build the jar as above, and use fabricated data only.
+
+```sh
+export ATLAS_DB_URL=jdbc:postgresql://127.0.0.1:55432/atlas ATLAS_DB_USER=atlas ATLAS_DB_PASSWORD=$(openssl rand -hex 16) ATLAS_DB_CONTAINER=atlas-db
+docker run -d --rm --name atlas-db -e POSTGRES_USER=atlas -e POSTGRES_PASSWORD=$ATLAS_DB_PASSWORD -p 127.0.0.1:55432:5432 postgres:17-alpine
+sleep 5
+atlas() { "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar "$@"; }
+WORK=$(mktemp -d); mkdir $WORK/inbox
+atlas migrate
+atlas register "Example organisation" "Training mandate"
+atlas schedule "Example organisation" "Training mandate" example/batches/calendar.json 2025-01-03 PT6H $WORK/inbox
+cp -Rp example/batches-next-day $WORK/inbox/monday; touch -t 202501070000 $WORK/inbox/monday $WORK/inbox/monday/*
+atlas check                                           # exit 1: Friday is late, and Monday waits for it
+cp -Rp example/batches $WORK/inbox/friday; touch -t 202501070000 $WORK/inbox/friday $WORK/inbox/friday/*
+atlas check; atlas work; atlas check                  # both calculated, in order
+atlas history "Example organisation" "Training mandate"
+infra/backup.sh $WORK/atlas.dump
+infra/restore.sh $WORK/atlas.dump atlas_restored      # a second database, every run recalculated
+docker stop atlas-db; rm -r $WORK
+```
+
+The example calendar ended in January 2025, so later sessions in it and the end of the calendar stay open as incidents.
+
+- **Inbox:** one folder per set, with its `manifest.json`. A folder is read once nothing in it has changed for a minute. Atlas changes nothing in it. `atlas validate FOLDER/manifest.json` shows why a set was refused.
+- **Deadline:** counted from the exchange's close. `PT6H` is six hours. Run `atlas schedule` again to change anything, or `atlas unschedule` to stop.
+- **Alerts:** always written to the log. Set `ATLAS_ALERT_URL` to also send each one as JSON to a web address you control. It contains IDs, the kind and the session, and no names or figures. An alert that is not accepted is sent again.
+- **Health:** `atlas status` prints the queue, latency and incident figures. It exits 1 if someone has to look, including when the schedule itself has not run for five minutes.
+- **Recovery:** `atlas verify` recomputes every digest and recalculates every run. Before resuming on a restored database, stop the server, check `latest_import` and `latest_run` for what was lost since the backup, then point `ATLAS_DB_URL` at it. A backup holds everything Atlas does and is not encrypted, so keep it somewhere protected.
+
 ## Claude Code
 
 Open Claude Code in the extracted atlas folder and paste the first instruction.

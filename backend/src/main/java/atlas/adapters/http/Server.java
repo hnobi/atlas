@@ -4,11 +4,14 @@ import static atlas.domain.InvalidInputException.require;
 
 import atlas.adapters.Database;
 import atlas.application.BookService;
+import atlas.adapters.Alerts;
 import atlas.application.ReviewService;
 import atlas.application.RunService;
+import atlas.application.ScheduleService;
 import atlas.domain.InvalidInputException;
 import com.zaxxer.hikari.HikariDataSource;
 import java.net.URI;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -22,7 +25,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.event.ContextClosedEvent;
 
-/** The HTTP server, with one calculation worker beside it. Listens on this machine only. */
+/** The HTTP server, with one calculation worker and the schedule beside it. Listens on this machine only. */
 public final class Server implements AutoCloseable {
   /** Settings of the identity provider. */
   record SignIn(String issuer, String clientId, String clientSecret, boolean local) {}
@@ -44,6 +47,7 @@ public final class Server implements AutoCloseable {
   public static Server start(Map<String, String> environment) {
     SignIn signIn = signIn(environment);
     Database database = Database.from(environment);
+    Alerts alerts = Alerts.from(environment);
     Map<String, Object> settings = new HashMap<>();
     settings.put("server.address", "127.0.0.1");
     settings.put("server.port", port(environment.getOrDefault("ATLAS_PORT", "8080")));
@@ -64,6 +68,7 @@ public final class Server implements AutoCloseable {
         .properties(settings)
         .initializers(c -> {
           c.getBeanFactory().registerSingleton("signIn", signIn);
+          c.getBeanFactory().registerSingleton("alerts", alerts);
           c.getBeanFactory().registerSingleton("databaseSettings", new DatabaseSettings(database));
         })
         .run());
@@ -143,6 +148,11 @@ public final class Server implements AutoCloseable {
     @Bean(initMethod = "start", destroyMethod = "stop")
     Worker worker(Database database) {
       return new Worker(new RunService(database));
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    ScheduleLoop schedule(Database database, Alerts alerts) {
+      return new ScheduleLoop(new ScheduleService(database, Clock.systemUTC()), alerts);
     }
   }
 }

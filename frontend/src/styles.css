@@ -66,6 +66,7 @@ tr.selected > * { background: #eaf3f6; } tr.total > * { border-top-color: #78909
 .notes { padding-left: 20px; } .notes li { margin-bottom: 10px; } .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 .stale table { color: var(--quiet); text-decoration: line-through; } .error { color: #8f1d14; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 24px; }
+.incidents { padding: 0; list-style: none; }
 fieldset { margin: 0 0 16px; padding: 4px 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; } legend { font-weight: 600; }
 .field textarea { font-weight: 400; }
 .decision { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0; } .decision ul { margin: 0; padding-left: 18px; }

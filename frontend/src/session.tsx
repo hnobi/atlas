@@ -23,6 +23,9 @@ export function createQueryClient(): QueryClient {
   return client
 }
 
+/** The schedule changes things while nobody clicks, so the open lists look again this often. */
+export const WATCH_MS = 60_000
+
 export const ME = ['me']
 
 export function endSession(client: QueryClient) {

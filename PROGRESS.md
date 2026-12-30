@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: D3, complete and awaiting review.** In two separate sessions, an analyst submits a run with a limit breach and a reviewer approves and publishes it. A review based on an old revision is refused. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2, C1, C2, D1 and D2 are merged, with no separate review recorded. There has been no pilot.
+**Current stage: E1, complete and awaiting review.** Late files open an incident and hold back later sessions until they arrive, and a backup is restored to a second database where every run is recalculated. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2, C1, C2, D1, D2 and D3 are merged, with no separate review recorded. There has been no pilot.
 
 Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -23,6 +23,8 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | D2 test strength | Fourteen deliberate faults each made a suite fail: stale assignment accepted, scenario open to readers, unreproducible figures explained, fee left out of the cash trace, holdings sorted as text, comment on a missing exception, wrong source line, policy change not compared, one cache for all runs, stale result not marked, blocked not marked provisional, percent sent as given, header lost while sorting, amounts passed through a number. One-off, not saved | |
 | D3 | 147 unit tests, 56 on PostgreSQL (11 of them in `ReviewIT`), 32 component tests and 7 browser tests passed. In Chrome against the packaged jar, with four people signed in separately: a breach is acknowledged with a comment, a correction arrives first and the approval is refused, then the new revision is approved and published using the keyboard. The portfolio manager's download has the digest shown to the reviewer, and has the same bytes after a later correction. Two reviewers racing leave one decision, and two publishers leave one report. A database failure in the middle of publishing leaves nothing behind, and the same request then succeeds once. The report was read as an A4 PDF and at 390 px. The Python cross-check still agrees. A D2 database with a stored run was upgraded and the run recalculated to the same bytes | Review |
 | D3 test strength | Fifteen deliberate faults each made a suite fail: submitter may approve, calculator may approve, stale version accepted, breaches not acknowledged, superseded run approved, corrected opening ignored, blocked run submitted, waiting correction ignored, portfolio manager opens runs, comment becomes markup, download not recorded, acknowledgement kept after a change, retry with a new key, reason not shown, portfolio manager sent to the queue. One-off, not saved | |
+| E1 | 147 unit tests, 66 on PostgreSQL (10 of them in `ScheduleIT`), 33 component tests and 8 browser tests passed. On a controlled clock: nothing is reported one second before the deadline and one incident is opened at it, Monday's set waits for Friday's, and both are calculated in order once Friday's arrives. Alerts are repeated until the receiver accepts them and contain no names. `infra/backup.sh` and `infra/restore.sh` were run by the tests: a run stored after the backup is absent from the copy, both restored runs recalculate to the stored figures, submitting the known manifest returns the original run, and an altered report is found by `atlas verify`. The README commands were run as written. In Chrome, an incident disappears without a reload once it is dealt with. The Python cross-check still agrees. A D3 database with a stored run was upgraded and verified | Review |
+| E1 test strength | Fourteen deliberate faults each made a suite fail: deadline ignored, later session not held back, half-copied set taken, refused set not reported, missing inbox not reported, set for another book taken, unusual folder name repeated, undelivered alert forgotten, ending calendar not reported, resolved incident left open, damaged run not noticed, backup checksum not compared, backup readable by others, late session shown twice. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
 
@@ -153,7 +155,32 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Access record | Whole reports only: the published page and JSON, and the stored report from the API. Opening a run on screen is not recorded |
 | List of reports | `GET /v1/books/{id}/publications` and the page `/books/{id}/published`, which the contract does not name. A portfolio manager needs a way to find reports |
 
+## E1 choices where the contract is silent
+
+| Topic | Choice |
+|---|---|
+| Incidents | Worked out again on every check from the inbox, the calendar and the database. A missed or repeated check does no harm, and an incident closes only when its cause is gone. Nobody can close one by hand |
+| Deadline | A length of time after the exchange's close, so early closes and daylight saving are handled |
+| Gaps | A scheduled set is imported at once but not calculated until the session it opens from has been |
+| Who | Scheduled sets are imported and calculated by "scheduled import", which is not a person. An analyst still submits the run and a reviewer approves it |
+| Sets imported by hand | Never calculated by the schedule |
+| Corrections in the inbox | Calculated as a new revision. Of two sets for one session, the later knowledge cutoff comes last |
+| End of the calendar | Reported 14 days ahead, because after it nothing would ever be late |
+| Breaches | Not an incident. They belong to the review |
+| Restoring | Always to a new database. Nothing overwrites or switches the current one |
+
 ## Remaining gaps
+
+E1:
+
+- Nothing runs the backups. How often, where they are kept, how they are encrypted and how long for have to be agreed with whoever owns the data. So do the deadline, the recovery objectives and who is called.
+- Changes made after the last backup are lost. Sets still in the inbox are imported again, but manual imports, comments, reviews and publications are not.
+- Alerts have only been sent to a test receiver on this machine.
+- The contract also asks for counts of rejected rows, unexplained residual and failed publications. Refused sets are counted as incidents, but manual refusals and failed publications are only answered to the person or logged.
+- Past incidents are kept but can only be read in the database.
+- Every manifest in the inbox is read on each check, and a refused set is validated each time. Not measured with a large inbox. `atlas verify` recalculates every run, also not measured.
+- If the server stops, nobody is told unless something outside runs `atlas status`.
+- The contract's single command that starts everything with Compose is not built.
 
 D3:
 
@@ -176,7 +203,7 @@ D2:
 
 D1:
 
-- A session that is late today is not noticed, only gaps before a later one. That needs the scheduler in E1.
+- A book without a schedule notices only gaps before a later session, not a session that is late today.
 - The queue filters by who submitted a run and not by who owns its exceptions.
 - Only the canonical columns can be imported, so there is no mapping step on the page. It depends on B2.
 - Signing in again returns to the book list and not to the page that was open.

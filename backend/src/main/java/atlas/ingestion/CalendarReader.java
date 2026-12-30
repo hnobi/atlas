@@ -19,10 +19,10 @@ import java.util.Map;
 import java.util.Set;
 
 /** Reads a supplied calendar file. Atlas has no built-in holidays, so it cannot assume the wrong ones. */
-final class CalendarReader {
+public final class CalendarReader {
   private CalendarReader() {}
 
-  static TradingCalendar read(byte[] content) {
+  public static TradingCalendar read(byte[] content) {
     JsonNode root = StrictJson.parse(content);
     requireOnly(root, Set.of("calendar_id", "version", "source", "zone", "fx_fixing_zone", "sessions", "closures"),
         "calendar");

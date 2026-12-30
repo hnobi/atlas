@@ -31,7 +31,7 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
   static final String BOOK = "Training mandate";
 
   @SuppressWarnings("resource")
-  private static final PostgreSQLContainer POSTGRES =
+  static final PostgreSQLContainer POSTGRES =
       new PostgreSQLContainer(DockerImageName.parse(IMAGE).asCompatibleSubstituteFor("postgres"));
 
   @TempDir Path nextDay;

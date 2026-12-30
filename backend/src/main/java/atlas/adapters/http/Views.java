@@ -14,6 +14,7 @@ import atlas.adapters.http.ApiErrors.ProblemView;
 import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
+import atlas.adapters.ScheduleStore.Incident;
 import atlas.application.ReviewService.Review;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
@@ -51,7 +52,7 @@ final class Views {
 
   /** Attention counts current runs that failed, are blocked or invalid, or opened from a corrected close. */
   record StatusView(@Nullable LocalDate lastReadySession, @Nullable LocalDate latestSession, int attention,
-      int waitingImports, int missingSessions) {}
+      int waitingImports, int missingSessions, int alerts) {}
 
   /** The status is left out for someone who may only see published reports. */
   record BookView(UUID id, String organisation, String name, String currency, long revision, Set<String> roles,
@@ -61,7 +62,7 @@ final class Views {
       BookStatus s = o.status();
       return new BookView(b.id(), b.organisation(), b.name(), "GBP", b.revision(), b.roles(), s == null ? null
           : new StatusView(s.lastReadySession(), s.latestSession(), s.attention(), s.waitingImports(),
-              s.missingSessions()));
+              s.missingSessions(), s.alerts()));
     }
   }
 
@@ -77,7 +78,17 @@ final class Views {
     }
   }
 
-  record WaitingView(List<LocalDate> missingSessions, List<ImportView> imports) {}
+  /** The subject names the session, inbox folder, run or calendar it is about. */
+  record IncidentView(UUID id, @Schema(allowableValues = {"MISSING_INPUT", "REFUSED_INPUT", "INBOX_UNAVAILABLE",
+      "CALENDAR_ENDING", "CALCULATION_LATE", "CALCULATION_FAILED", "RUN_BLOCKED", "RUN_INVALID"}) String kind,
+      String subject, @Nullable LocalDate session, @Nullable UUID runId, Instant openedAt) {
+    static IncidentView of(Incident i) {
+      return new IncidentView(i.id(), i.kind().name(), i.subject(), i.session(), i.runId(),
+          i.openedAt().toInstant());
+    }
+  }
+
+  record WaitingView(List<LocalDate> missingSessions, List<ImportView> imports, List<IncidentView> incidents) {}
 
   /** Values are in the order of the batch's columns. */
   record PreviewRow(int row, int line, List<String> values, List<String> errorColumns) {}

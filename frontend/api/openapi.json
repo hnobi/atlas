@@ -2240,6 +2240,35 @@
         },
         "required" : [ "closingDate", "importedBy", "knowledgeCutoff", "manifestId", "openingDate", "receivedAt", "runSuperseded" ]
       },
+      "IncidentView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "kind" : {
+            "type" : "string",
+            "enum" : [ "MISSING_INPUT", "REFUSED_INPUT", "INBOX_UNAVAILABLE", "CALENDAR_ENDING", "CALCULATION_LATE", "CALCULATION_FAILED", "RUN_BLOCKED", "RUN_INVALID" ]
+          },
+          "openedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "runId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "subject" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "id", "kind", "openedAt", "subject" ]
+      },
       "InputsView" : {
         "type" : "object",
         "properties" : {
@@ -3191,6 +3220,10 @@
       "StatusView" : {
         "type" : "object",
         "properties" : {
+          "alerts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
           "attention" : {
             "type" : "integer",
             "format" : "int32"
@@ -3212,7 +3245,7 @@
             "format" : "int32"
           }
         },
-        "required" : [ "attention", "missingSessions", "waitingImports" ]
+        "required" : [ "alerts", "attention", "missingSessions", "waitingImports" ]
       },
       "UnitStep" : {
         "type" : "object",
@@ -3256,6 +3289,12 @@
               "$ref" : "#/components/schemas/ImportView"
             }
           },
+          "incidents" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/IncidentView"
+            }
+          },
           "missingSessions" : {
             "type" : "array",
             "items" : {
@@ -3264,7 +3303,7 @@
             }
           }
         },
-        "required" : [ "imports", "missingSessions" ]
+        "required" : [ "imports", "incidents", "missingSessions" ]
       }
     }
   }

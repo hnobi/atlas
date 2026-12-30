@@ -1,0 +1,263 @@
+package atlas.application;
+
+import static atlas.domain.InvalidInputException.require;
+
+import atlas.adapters.Alerts;
+import atlas.adapters.BookStore;
+import atlas.adapters.BookStore.ImportEntry;
+import atlas.adapters.BookStore.StoredManifest;
+import atlas.adapters.Database;
+import atlas.adapters.RunStore;
+import atlas.adapters.RunStore.BookKey;
+import atlas.adapters.ScheduleStore;
+import atlas.adapters.ScheduleStore.Condition;
+import atlas.adapters.ScheduleStore.Health;
+import atlas.adapters.ScheduleStore.Incident;
+import atlas.adapters.ScheduleStore.Kind;
+import atlas.adapters.ScheduleStore.Schedule;
+import atlas.adapters.ScheduleStore.Stored;
+import atlas.domain.InvalidInputException;
+import atlas.domain.TradingCalendar;
+import atlas.ingestion.BatchValidator;
+import atlas.ingestion.CalendarReader;
+import atlas.ingestion.InputFiles;
+import atlas.ingestion.RunManifest;
+import atlas.ingestion.SourceFile;
+import atlas.ingestion.ValidationResult;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Takes in what arrives, and notices what does not. Each check works everything out again from the inbox, the
+ * calendar and the database, so a missed or repeated check does no harm.
+ */
+public final class ScheduleService {
+  /** Not a person, so nobody's second-person check is affected. */
+  static final String ACTOR = "scheduled import";
+  private static final Duration SETTLED = Duration.ofMinutes(1);
+  private static final Duration CALCULATION_LIMIT = Duration.ofMinutes(15);
+  private static final Duration CALENDAR_NOTICE = Duration.ofDays(14);
+
+  /** A set in the inbox that can be stored. */
+  private record Arrival(String folder, SourceFile manifest, HashMap<String, SourceFile> files, RunManifest set) {}
+
+  private record Inbox(List<Arrival> arrivals, List<Condition> wrong) {}
+
+  public record Verified(Stored stored, int runs, List<UUID> unreproducible) {
+    public boolean sound() {
+      return stored.damaged() == 0 && unreproducible.isEmpty();
+    }
+  }
+
+  private final Database database;
+  private final RunService runs;
+  private final Clock clock;
+
+  public ScheduleService(Database database, Clock clock) {
+    this.database = database;
+    this.runs = new RunService(database);
+    this.clock = clock;
+  }
+
+  public void set(String organisation, String name, SourceFile calendarFile, LocalDate firstSession,
+      Duration deadline, Path inbox) {
+    TradingCalendar calendar = CalendarReader.read(calendarFile.content());
+    require(calendar.closes().containsKey(firstSession), "The first session is not in the calendar");
+    require(deadline.toMinutes() >= 1 && deadline.compareTo(Duration.ofDays(7)) <= 0,
+        "The deadline must be from one minute to seven days after the close");
+    require(Files.isDirectory(inbox), "The inbox is not a folder");
+    database.inTransaction(c -> {
+      ScheduleStore.set(c, book(c, organisation, name), calendarFile, firstSession, (int) deadline.toMinutes(),
+          inbox.toAbsolutePath().normalize().toString());
+      return null;
+    });
+  }
+
+  public void stop(String organisation, String name) {
+    database.inTransaction(c -> {
+      ScheduleStore.stop(c, book(c, organisation, name), clock.instant());
+      return null;
+    });
+  }
+
+  private static BookKey book(Connection c, String organisation, String name) throws SQLException {
+    return RunStore.lockBook(c, organisation, name).orElseThrow(
+        () -> new InvalidInputException("This organisation and book are not registered"));
+  }
+
+  /** Checks every scheduled book once. A fault in one book does not stop the others. */
+  public void check() {
+    RuntimeException first = null;
+    for (Schedule s : database.inTransaction(ScheduleStore::active)) {
+      try {
+        check(s);
+      } catch (RuntimeException e) {
+        first = first == null ? e : first;
+      }
+    }
+    if (first != null) {
+      throw first;
+    }
+  }
+
+  /** Sends what has not been announced yet. Stops at the first failure, and the next check tries again. */
+  public void announce(Alerts alerts) {
+    for (Incident i : database.inTransaction(ScheduleStore::unannounced)) {
+      if (!i.openAlerted() && !announce(alerts, i, false) || i.resolvedAt() != null && !announce(alerts, i, true)) {
+        return;
+      }
+    }
+  }
+
+  private boolean announce(Alerts alerts, Incident i, boolean resolution) {
+    if (!alerts.send(i, resolution)) {
+      return false;
+    }
+    return database.inTransaction(c -> {
+      ScheduleStore.announced(c, i.id(), resolution);
+      return true;
+    });
+  }
+
+  private void check(Schedule s) {
+    Instant now = clock.instant();
+    TradingCalendar calendar = CalendarReader.read(s.calendar());
+    Inbox inbox = read(s, now);
+    for (Arrival a : inbox.arrivals()) {
+      database.inTransaction(c -> {
+        BookStore.lock(c, s.book().bookId());
+        return BookStore.storeManifest(c, s.book(), a.manifest(), a.files(), ACTOR, null);
+      });
+    }
+    calculate(s);
+    database.inTransaction(c -> {
+      BookStore.lock(c, s.book().bookId());
+      List<Condition> wrong = new ArrayList<>(inbox.wrong());
+      List<LocalDate> arrived = ScheduleStore.arrived(c, s.book().bookId());
+      for (LocalDate session : calendar.closes().keySet()) {
+        Instant due = calendar.closeOf(session).plus(Duration.ofMinutes(s.deadlineMinutes()));
+        if (!session.isBefore(s.firstSession()) && !now.isBefore(due) && !arrived.contains(session)) {
+          wrong.add(new Condition(Kind.MISSING_INPUT, session.toString(), session, null));
+        }
+      }
+      LocalDate last = calendar.closes().keySet().stream().max(Comparator.naturalOrder()).orElseThrow();
+      if (now.plus(CALENDAR_NOTICE).isAfter(last.atStartOfDay(ZoneOffset.UTC).toInstant())) {
+        // After its last session nothing would be expected, so nothing would ever be missing.
+        wrong.add(new Condition(Kind.CALENDAR_ENDING, calendar.id() + " " + calendar.version(), last, null));
+      }
+      wrong.addAll(ScheduleStore.runConditions(c, s.book().bookId(), now.minus(CALCULATION_LIMIT)));
+      ScheduleStore.reconcile(c, s.book(), wrong, now);
+      ScheduleStore.checked(c, s.book(), now);
+      return null;
+    });
+  }
+
+  /** Each folder of the inbox holds one set. Nothing in it is changed. */
+  private Inbox read(Schedule s, Instant now) {
+    List<Arrival> arrivals = new ArrayList<>();
+    List<Condition> wrong = new ArrayList<>();
+    try (DirectoryStream<Path> folders = Files.newDirectoryStream(Path.of(s.inbox()))) {
+      for (Path folder : folders) {
+        if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS) || !settled(folder, now)) {
+          continue; // Still being copied, perhaps. If it never settles, the deadline passes.
+        }
+        try {
+          Arrival a = arrival(s, folder);
+          if (a != null) {
+            arrivals.add(a);
+          }
+        } catch (InvalidInputException e) {
+          wrong.add(new Condition(Kind.REFUSED_INPUT, label(folder), null, null));
+        }
+      }
+    } catch (IOException | DirectoryIteratorException | UncheckedIOException e) {
+      wrong.add(new Condition(Kind.INBOX_UNAVAILABLE, "inbox", null, null));
+    }
+    // A later cutoff corrects an earlier one, so it has to be calculated after it.
+    arrivals.sort(Comparator.comparing((Arrival a) -> a.set().closingSession())
+        .thenComparing(a -> a.set().knowledgeCutoff()).thenComparing(Arrival::folder));
+    return new Inbox(arrivals, wrong);
+  }
+
+  private static boolean settled(Path folder, Instant now) throws IOException {
+    Instant limit = now.minus(SETTLED);
+    try (DirectoryStream<Path> files = Files.newDirectoryStream(folder)) {
+      for (Path f : files) {
+        if (Files.getLastModifiedTime(f, LinkOption.NOFOLLOW_LINKS).toInstant().isAfter(limit)) {
+          return false;
+        }
+      }
+    }
+    return !Files.getLastModifiedTime(folder).toInstant().isAfter(limit);
+  }
+
+  /** Null if this set is stored already. */
+  private Arrival arrival(Schedule s, Path folder) {
+    SourceFile manifest = InputFiles.in(folder).open("manifest.json");
+    if (database.inTransaction(c -> BookStore.hasManifest(c, s.book().bookId(), manifest.sha256()))) {
+      return null;
+    }
+    HashMap<String, SourceFile> files = new HashMap<>();
+    ValidationResult set = BatchValidator.validate(manifest, InputFiles.recording(InputFiles.in(folder), files));
+    require(set.accepted(), "The set has errors");
+    require(set.manifest().organisation().equals(s.organisation()) && set.manifest().book().equals(s.name()),
+        "The set is for another book");
+    return new Arrival(label(folder), manifest, files, set.manifest());
+  }
+
+  /** The name comes from whoever delivers files, so only a plain one is repeated. */
+  private static String label(Path folder) {
+    String name = folder.getFileName().toString();
+    return name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,99}") ? name
+        : "folder with an unusual name, " + SourceFile.of(name.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+            .sha256().substring(0, 8);
+  }
+
+  /** Queues what the schedule imported. A set waits while the session it opens from is missing. */
+  private void calculate(Schedule s) {
+    for (ImportEntry i : database.inTransaction(c -> BookStore.waiting(c, s.book().bookId()))) {
+      if (!i.importedBy().equals(ACTOR)) {
+        continue; // Someone imported it by hand, and an analyst decides when to calculate it.
+      }
+      StoredManifest stored = database.inTransaction(
+          c -> BookStore.manifest(c, s.book().bookId(), i.manifestId())).orElseThrow();
+      RunManifest set = BatchValidator.validate(stored.manifest(), InputFiles.of(stored.files())).manifest();
+      database.inTransaction(c -> {
+        BookStore.lock(c, s.book().bookId());
+        boolean first = !set.closingSession().isAfter(s.firstSession());
+        if (first || RunStore.latestClosing(c, s.book(), set.openingSession()).isPresent()) {
+          RunService.accept(c, s.book(), set, stored.manifest(), stored.files(), ACTOR, () -> { });
+        }
+        return null;
+      });
+    }
+  }
+
+  public Health health() {
+    return database.inTransaction(c -> ScheduleStore.health(c, clock.instant()));
+  }
+
+  /** Proves that a database, such as a restored one, is whole: every digest, and every run calculated again. */
+  public Verified verify() {
+    Stored stored = database.inTransaction(ScheduleStore::stored);
+    List<UUID> finished = database.inTransaction(ScheduleStore::finishedRuns);
+    return new Verified(stored, finished.size(), runs.unreproducible(finished));
+  }
+}

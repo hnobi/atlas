@@ -1,39 +1,43 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { createServer, type AddressInfo } from 'node:net'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Readable } from 'node:stream'
 
 const JAR = '../backend/target/atlas.jar'
 const JAVA = process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : 'java'
 const ORGANISATION = 'Example organisation'
 const BOOK = 'Training mandate'
 
-/** Starts everything on free ports with a new, empty database, and returns how to stop it. */
+/** Starts everything on ports that are free with a new, empty database, and returns how to stop it. */
 export default async function start() {
   const id = `atlas-e2e-${process.pid}`
-  const [db, login, web] = await Promise.all([freePort(), freePort(), freePort()])
   const password = randomBytes(16).toString('hex')
   const env = {
     ...process.env,
-    ATLAS_DB_URL: `jdbc:postgresql://127.0.0.1:${db}/atlas`,
+    ATLAS_DB_URL: '',
     ATLAS_DB_USER: 'atlas',
     ATLAS_DB_PASSWORD: password,
-    ATLAS_OIDC_ISSUER: `http://localhost:${login}/atlas`,
+    ATLAS_OIDC_ISSUER: '',
     ATLAS_OIDC_CLIENT_ID: 'atlas',
     ATLAS_OIDC_CLIENT_SECRET: 'development',
-    ATLAS_PORT: String(web),
+    ATLAS_PORT: '0',
   }
   const docker = (...args: string[]) => execFileSync('docker', args, { stdio: ['ignore', 'ignore', 'inherit'], env })
   const atlas = (...args: string[]) =>
-    execFileSync(JAVA, ['-jar', JAR, ...args], { env, stdio: ['ignore', 'ignore', 'ignore'] })
+    execFileSync(JAVA, ['-jar', JAR, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] }) // What it said is part of the error if it fails.
   const stops: (() => void)[] = []
   const stop = () => stops.reverse().forEach((s) => s())
   try {
     docker('run', '-d', '--rm', '--name', `${id}-db`, '-e', 'POSTGRES_USER=atlas', '-e',
-      `POSTGRES_PASSWORD=${password}`, '-p', `127.0.0.1:${db}:5432`, 'postgres:17-alpine')
+      `POSTGRES_PASSWORD=${password}`, '-p', '127.0.0.1::5432', 'postgres:17-alpine')
     stops.push(() => docker('stop', `${id}-db`))
+    env.ATLAS_DB_URL = `jdbc:postgresql://127.0.0.1:${await published(`${id}-db`, 5432)}/atlas`
     docker('run', '-d', '--rm', '--name', `${id}-login`, '-e', 'JSON_CONFIG={"interactiveLogin":true}', '-p',
-      `127.0.0.1:${login}:8080`, 'ghcr.io/navikt/mock-oauth2-server:8.1.1')
+      '127.0.0.1::8080', 'ghcr.io/navikt/mock-oauth2-server:8.1.1')
     stops.push(() => docker('stop', `${id}-login`))
+    env.ATLAS_OIDC_ISSUER = `http://localhost:${await published(`${id}-login`, 8080)}/atlas`
     await until(() => atlas('migrate'))
     await until(() => ok(`${env.ATLAS_OIDC_ISSUER}/.well-known/openid-configuration`))
 
@@ -53,9 +57,22 @@ export default async function start() {
       atlas('grant', ORGANISATION, 'Approval book', who, role)
     }
 
-    const server = spawn(JAVA, ['-jar', JAR, 'serve'], { env, stdio: ['ignore', 'ignore', 'inherit'] })
+    // Its files are years late, and one set in its inbox is broken.
+    const inbox = mkdtempSync(join(tmpdir(), 'atlas-inbox-'))
+    stops.push(() => rmSync(inbox, { recursive: true }))
+    atlas('register', ORGANISATION, 'Scheduled book')
+    atlas('grant', ORGANISATION, 'Scheduled book', 'sam', 'ANALYST')
+    mkdirSync(join(inbox, 'broken'))
+    writeFileSync(join(inbox, 'broken', 'manifest.json'), '{}')
+    const past = new Date(Date.now() - 600_000)
+    utimesSync(join(inbox, 'broken', 'manifest.json'), past, past)
+    utimesSync(join(inbox, 'broken'), past, past)
+    atlas('schedule', ORGANISATION, 'Scheduled book', '../example/batches/calendar.json', '2025-01-08', 'PT6H', inbox)
+    process.env.ATLAS_INBOX = inbox
+
+    const server = spawn(JAVA, ['-jar', JAR, 'serve'], { env, stdio: ['ignore', 'pipe', 'inherit'] })
     stops.push(() => server.kill())
-    process.env.ATLAS_URL = `http://localhost:${web}`
+    process.env.ATLAS_URL = await listening(server.stdout)
     await until(() => ok(`${process.env.ATLAS_URL}/`))
   } catch (e) {
     stop()
@@ -64,13 +81,27 @@ export default async function start() {
   return stop
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const probe = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = probe.address() as AddressInfo
-      probe.close(() => resolve(port))
-    })
+/** The port Docker chose. Choosing one here first would let another program take it in between. */
+async function published(container: string, port: number): Promise<string> {
+  let chosen = ''
+  await until(() => {
+    // Empty for a moment after the container starts.
+    const answer = execFileSync('docker', ['port', container, String(port)], { encoding: 'utf8' })
+    chosen = /:(\d+)\s*$/.exec(answer)?.[1] ?? ''
+    if (!chosen) throw new Error(`Docker has not published port ${port} of ${container}`)
   })
+  return chosen
+}
+
+/** The address the server prints once it has a port. */
+async function listening(output: Readable): Promise<string> {
+  let text = ''
+  for await (const chunk of output) {
+    text += String(chunk)
+    const url = /"url" : "([^"]+)"/.exec(text)?.[1]
+    if (url) return url
+  }
+  throw new Error('The server stopped before it was listening')
 }
 
 async function ok(url: string) {

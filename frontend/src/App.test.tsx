@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const status = { attention: 0, waitingImports: 0, missingSessions: 0 }
+const status = { attention: 0, waitingImports: 0, missingSessions: 0, alerts: 0 }
 const book = (id: string, roles = ['ANALYST']) => ({
   id, name: `Book ${id}`, organisation: 'Org', currency: 'GBP', revision: 3, roles, status,
 })
@@ -69,8 +69,8 @@ test('an answer for the previous book that arrives late is not shown', async () 
   let answerA = (_: Response) => {}
   serve({
     'GET /v1/books': { items: [book('a'), book('b')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [] },
-    'GET /v1/books/b/waiting': { missingSessions: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [] },
+    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], imports: [] },
     'GET /v1/books/a/runs': () => new Promise<Response>((resolve) => (answerA = resolve)),
     'GET /v1/books/b/runs': { items: [run('person of b')] },
   })
@@ -87,8 +87,8 @@ test('an answer for the previous book that arrives late is not shown', async () 
 test('the previous book is not shown while the next one loads', async () => {
   serve({
     'GET /v1/books': { items: [book('a'), book('b')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [] },
-    'GET /v1/books/b/waiting': { missingSessions: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [] },
+    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('person of a')] },
     'GET /v1/books/b/runs': () => new Promise<Response>(() => {}),
   })
@@ -102,7 +102,7 @@ test('the previous book is not shown while the next one loads', async () => {
 test('changing a filter never leaves the old rows under the new filter', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -116,7 +116,7 @@ test('changing a filter never leaves the old rows under the new filter', async (
 test('when the session ends, everything private disappears', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -131,7 +131,7 @@ test('when the session ends, everything private disappears', async () => {
 test('after silence, trying again repeats the same request with the same key', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [] },
     'GET /v1/books/a/runs': { items: [] },
     'POST /v1/books/a/runs': () => Promise.reject(new TypeError('network')),
   })
@@ -150,7 +150,7 @@ test('after silence, trying again repeats the same request with the same key', a
 test('a stale book is explained and nothing is retried by itself', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: ['2025-01-07'], imports: [waitingImport] },
+    'GET /v1/books/a/waiting': { missingSessions: ['2025-01-07'], incidents: [], imports: [waitingImport] },
     'GET /v1/books/a/runs': { items: [] },
     'POST /v1/books/a/runs': async () => json({ code: 'BOOK_REVISION_STALE', message: 'x', traceId: 't' }, 409),
   })
@@ -164,7 +164,7 @@ test('a stale book is explained and nothing is retried by itself', async () => {
 test('only the right role is offered an action', async () => {
   serve({
     'GET /v1/books': { items: [book('a', ['REVIEWER'])] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -478,4 +478,25 @@ test('a portfolio manager is taken to the published reports and asks for nothing
   await screen.findByText('Nothing has been published for this book yet.')
   expect(screen.queryByText('Review queue')).toBeNull()
   expect(server.requests.map((r) => new URL(r.url).pathname)).toEqual(['/v1/me', '/v1/books', '/v1/books/a/publications'])
+})
+
+test('a late session is shown once, as an incident, and other alerts say what to do', async () => {
+  const incident = (id: string, kind: string, changes = {}) => ({ id, kind, subject: id, openedAt: '2025-01-04T03:00:00Z', ...changes })
+  serve({
+    ...books, 'GET /v1/books/a/runs': { items: [] },
+    'GET /v1/books/a/waiting': {
+      missingSessions: ['2025-01-03'], imports: [],
+      incidents: [
+        incident('monday', 'REFUSED_INPUT'),
+        incident('2025-01-03', 'MISSING_INPUT', { session: '2025-01-03' }),
+        incident('r9', 'RUN_BLOCKED', { session: '2025-01-02', runId: 'r9' }),
+      ],
+    },
+  })
+  open('/books/a/runs')
+  await screen.findByText('The files for the session closing 2025-01-03 are late.')
+  expect(screen.queryByText(/Nothing has been imported for/)).toBeNull()
+  expect(screen.queryByText(/no session is missing/)).toBeNull()
+  expect(screen.getByText(/inbox folder “monday” was refused/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: /2025-01-02 is blocked/ }).getAttribute('href')).toBe('/books/a/runs/r9')
 })

@@ -170,6 +170,12 @@ public final class RunService {
     return new Recheck(digest(stored.report()), digest(calculate(inputs(runId)).result().report()));
   }
 
+  /** Runs whose stored inputs no longer give the stored figures. The build version may differ. */
+  public List<UUID> unreproducible(List<UUID> finished) {
+    return finished.stream()
+        .filter(id -> !sameFigures(calculate(inputs(id)).result().report(), result(id).report())).toList();
+  }
+
   public RunStore.Result result(UUID runId) {
     return database.inTransaction(c -> RunStore.result(c, runId))
         .orElseThrow(() -> new InvalidInputException("There is no result for this run"));

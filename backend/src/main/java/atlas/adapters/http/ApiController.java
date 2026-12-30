@@ -23,6 +23,7 @@ import atlas.adapters.http.Views.RunAcceptedView;
 import atlas.adapters.http.Views.RunRow;
 import atlas.adapters.http.Views.RunView;
 import atlas.adapters.http.Views.ScenarioView;
+import atlas.adapters.http.Views.IncidentView;
 import atlas.adapters.http.Views.WaitingView;
 import atlas.application.BookService;
 import atlas.application.BookService.RunDetail;
@@ -112,7 +113,8 @@ class ApiController {
   @GetMapping("/books/{bookId}/waiting")
   WaitingView waiting(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId) {
     BookService.Waiting waiting = books.waiting(user.getSubject(), bookId);
-    return new WaitingView(waiting.missingSessions(), waiting.imports().stream().map(ImportView::of).toList());
+    return new WaitingView(waiting.missingSessions(), waiting.imports().stream().map(ImportView::of).toList(),
+        waiting.incidents().stream().map(IncidentView::of).toList());
   }
 
   @PostMapping(path = "/books/{bookId}/manifests", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

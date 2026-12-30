@@ -6,12 +6,15 @@ import static atlas.adapters.Sql.one;
 import static atlas.adapters.Sql.uuid;
 
 import atlas.adapters.RunStore.BookKey;
+import atlas.adapters.ScheduleStore.Incident;
+import atlas.adapters.ScheduleStore.Kind;
 import atlas.ingestion.SourceFile;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +44,7 @@ public final class BookStore {
    * Where a book stands, from its current runs. Attention counts the runs someone must act on.
    */
   public record BookStatus(LocalDate lastReadySession, LocalDate latestSession, int attention, int waitingImports,
-      int missingSessions) {}
+      int missingSessions, int alerts) {}
 
   /** An import with the latest run made from it, if any. */
   public record ImportEntry(UUID manifestId, LocalDate openingSession, LocalDate closingSession,
@@ -83,7 +86,7 @@ public final class BookStore {
 
   /**
    * Sessions that something opens from but nothing closes on. The book's first opening has no predecessor and
-   * is not missing. A session after the latest one cannot be noticed here.
+   * is not missing. A late session after the latest one is noticed by the schedule, not here.
    */
   public static List<LocalDate> missingSessions(Connection c, UUID bookId) throws SQLException {
     return many(c, "with pairs as (select opening_session, closing_session from run where book_id = ? "
@@ -95,12 +98,15 @@ public final class BookStore {
 
   public static BookStatus status(Connection c, UUID bookId) throws SQLException {
     int waiting = waiting(c, bookId).size();
-    int missing = missingSessions(c, bookId).size();
+    List<Incident> incidents = ScheduleStore.open(c, bookId);
+    Set<LocalDate> missing = new HashSet<>(missingSessions(c, bookId));
+    incidents.stream().filter(i -> i.kind() == Kind.MISSING_INPUT).forEach(i -> missing.add(i.session()));
+    int alerts = (int) incidents.stream().filter(i -> i.kind().alone()).count();
     return one(c, "select max(closing_session) filter (where data_state = 'READY_FOR_REVIEW') as ready, "
         + "max(closing_session) as latest, count(*) filter (where " + RunStore.ATTENTION + " < " + RunStore.WAITING
         + ") as attention from (" + RunStore.RUNS + "where r.book_id = ? and later.id is null) t",
         r -> new BookStatus(r.getObject("ready", LocalDate.class), r.getObject("latest", LocalDate.class),
-            r.getInt("attention"), waiting, missing), bookId).orElseThrow();
+            r.getInt("attention"), waiting, missing.size(), alerts), bookId).orElseThrow();
   }
 
   /** Returns false if there is no such book. */
@@ -184,6 +190,10 @@ public final class BookStore {
           book.organisationId(), id, file.getKey(), file.getValue().sha256());
     }
     return id;
+  }
+
+  public static boolean hasManifest(Connection c, UUID bookId, String sha256) throws SQLException {
+    return one(c, "select 1 from manifest where book_id = ? and sha256 = ?", r -> true, bookId, sha256).isPresent();
   }
 
   public static Optional<StoredManifest> manifest(Connection c, UUID bookId, UUID manifestId) throws SQLException {

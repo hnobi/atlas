@@ -58,6 +58,7 @@ export function todo(book: Book): { text: string; tone: Tone }[] {
   if (!s) return [{ text: 'Published reports only', tone: 'plain' }]
   const items: { text: string; tone: Tone }[] = []
   if (s.attention > 0) items.push({ text: `${count(s.attention, 'run')} to resolve`, tone: 'bad' })
+  if (s.alerts > 0) items.push({ text: count(s.alerts, 'alert'), tone: 'bad' })
   if (s.missingSessions > 0) items.push({ text: `${count(s.missingSessions, 'session')} missing`, tone: 'bad' })
   if (s.waitingImports > 0) items.push({ text: `${count(s.waitingImports, 'import')} to calculate`, tone: 'warn' })
   if (items.length > 0) return items

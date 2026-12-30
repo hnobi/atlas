@@ -1,0 +1,341 @@
+package atlas.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import atlas.adapters.Alerts;
+import atlas.adapters.Database;
+import atlas.application.ScheduleService;
+import atlas.domain.InvalidInputException;
+import atlas.ingestion.SourceFile;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** E1. Late data, alerts, and a database restored with the real scripts. */
+class ScheduleIT extends DatabaseTestBase {
+  /** The session of 3 January closes at 21:00 UTC, and its files are due six hours later. */
+  private static final Instant DUE = Instant.parse("2025-01-04T03:00:00Z");
+  private static final Instant NEXT_DUE = Instant.parse("2025-01-07T03:00:00Z");
+
+  @TempDir Path inbox;
+  @TempDir Path outside;
+
+  @BeforeEach
+  void schedule() {
+    at(DUE).set(ORGANISATION, BOOK, SourceFile.read(EXAMPLES.resolve("batches/calendar.json")),
+        LocalDate.parse("2025-01-03"), Duration.ofHours(6), inbox);
+  }
+
+  private ScheduleService at(Instant now) {
+    return new ScheduleService(Database.from(environment), Clock.fixed(now, ZoneOffset.UTC));
+  }
+
+  /** Copies a set into the inbox as if it had arrived at that time. */
+  private Path deliver(Path set, String folder, Instant when) throws Exception {
+    Path target = Files.createDirectory(inbox.resolve(folder));
+    try (Stream<Path> files = Files.list(set)) {
+      for (Path f : files.toList()) {
+        Files.setLastModifiedTime(Files.copy(f, target.resolve(f.getFileName())), FileTime.from(when));
+      }
+    }
+    Files.setLastModifiedTime(target, FileTime.from(when));
+    return target;
+  }
+
+  /** Open incidents except the one about the example calendar, which ends within two weeks of every test. */
+  private List<String> open() throws SQLException {
+    return rows("select kind || ' ' || case when run_id is null then subject else session::text end from incident "
+        + "where resolved_at is null and kind <> 'CALENDAR_ENDING' order by 1");
+  }
+
+  private List<String> rows(String query) throws SQLException {
+    List<String> rows = new ArrayList<>();
+    try (Connection c = Database.from(environment).open(); Statement s = c.createStatement();
+        ResultSet r = s.executeQuery(query)) {
+      while (r.next()) {
+        rows.add(r.getString(1));
+      }
+    }
+    return rows;
+  }
+
+  /** The E1 demonstration, part one. */
+  @Test
+  void lateFilesOpenAnIncidentAndHoldBackLaterSessionsUntilTheyArrive() throws Exception {
+    at(DUE.minusSeconds(1)).check();
+    assertEquals(List.of(), open());
+    at(DUE).check();
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(List.of("MISSING_INPUT 2025-01-03"), open());
+
+    // Monday's files are on time, but Monday opens from Friday.
+    deliver(nextDay, "monday", NEXT_DUE.minusSeconds(3600));
+    at(NEXT_DUE).check();
+    assertEquals(List.of("MISSING_INPUT 2025-01-03"), open());
+    assertEquals(1, count("manifest"));
+    assertEquals(0, count("run"));
+
+    Instant late = NEXT_DUE.plusSeconds(7200);
+    deliver(dir, "friday-late", late);
+    at(late.plusSeconds(59)).check();
+    assertEquals(1, count("manifest"), "still being copied, perhaps");
+    at(late.plusSeconds(60)).check();
+    at(late.plusSeconds(90)).check();
+    assertEquals(List.of(), open());
+    assertEquals(2, count("run"));
+    assertEquals(0, atlas("work").exit());
+    JsonNode runs = atlas("history", ORGANISATION, BOOK).json().get("runs");
+    assertEquals(runs.get(0).get("run_id"), runs.get(1).get("opened_from"));
+    assertEquals("scheduled import", runs.get(1).get("submitted_by").asText());
+    assertEquals("READY_FOR_REVIEW", runs.get(1).get("data_state").asText());
+    assertEquals(List.of("2025-01-07 05:01:00"),
+        rows("select resolved_at at time zone 'UTC' from incident where kind = 'MISSING_INPUT'"));
+  }
+
+  @Test
+  void aFileThatNeverArrivesDoesNotHideTheOneAfterIt() throws Exception {
+    at(NEXT_DUE).check();
+    assertEquals(List.of("MISSING_INPUT 2025-01-03", "MISSING_INPUT 2025-01-06"), open());
+  }
+
+  @Test
+  void refusedSetsAndBrokenRunsNeedSomeoneUntilTheyAreCorrected() throws Exception {
+    editBatch("activity.csv", b -> b.put("row_count", 99));
+    Path refused = deliver(dir, "first try", DUE.minusSeconds(600));
+    Files.createDirectory(inbox.resolve("empty"));
+    Files.setLastModifiedTime(inbox.resolve("empty"), FileTime.from(DUE.minusSeconds(600)));
+    at(DUE.minusSeconds(60)).check();
+    assertEquals(2, open().size());
+    assertEquals("REFUSED_INPUT empty", open().getFirst());
+    assertFalse(open().get(1).contains("first try"), "an unusual name is not repeated");
+    assertEquals(0, count("manifest"));
+
+    Files.move(refused, outside.resolve("gone"));
+    Files.delete(inbox.resolve("empty"));
+    copyAgain();
+    replace("control-cash.csv", "8579.00", "8578.00");
+    deliver(dir, "second", DUE.minusSeconds(600));
+    at(DUE).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE).check();
+    assertEquals(List.of("RUN_BLOCKED 2025-01-03"), open());
+
+    copyAgain();
+    deliver(dir, "third", DUE);
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(0, atlas("work").exit());
+    at(DUE.plusSeconds(60)).check();
+    assertEquals(List.of(), open());
+    assertEquals(3, count("incident where kind <> 'CALENDAR_ENDING'"));
+  }
+
+  @Test
+  void aSetForAnotherBookIsRefusedAndAMissingInboxIsNoticed() throws Exception {
+    assertEquals(0, atlas("register", ORGANISATION, "Other").exit());
+    at(DUE).set(ORGANISATION, "Other", SourceFile.read(EXAMPLES.resolve("batches/calendar.json")),
+        LocalDate.parse("2025-01-10"), Duration.ofHours(6), inbox);
+    deliver(dir, "friday", DUE.minusSeconds(600));
+    at(DUE).check();
+    assertEquals(List.of("REFUSED_INPUT friday"), open());
+    assertEquals(1, count("manifest"));
+
+    Files.move(inbox, outside.resolve("moved"));
+    at(DUE).check();
+    assertEquals(List.of("INBOX_UNAVAILABLE inbox", "INBOX_UNAVAILABLE inbox"), open());
+    Files.move(outside.resolve("moved"), inbox);
+  }
+
+  /** Someone has to notice when the calendar runs out, because after that nothing is ever late. */
+  @Test
+  void aCalendarThatIsAboutToEndIsReported() throws Exception {
+    String ending = "select subject from incident where kind = 'CALENDAR_ENDING' and resolved_at is null";
+    at(Instant.parse("2024-12-26T00:00:00Z")).check();
+    assertEquals(List.of(), rows(ending));
+    at(Instant.parse("2024-12-28T00:00:00Z")).check();
+    assertEquals(List.of("XNYS example-1"), rows(ending));
+  }
+
+  @Test
+  void aCalculationThatNobodyStartsIsReported() throws Exception {
+    submit(dir);
+    Instant now = Instant.now();
+    at(now.plusSeconds(14 * 60)).check();
+    assertTrue(open().stream().noneMatch(i -> i.startsWith("CALCULATION_LATE")));
+    at(now.plusSeconds(16 * 60)).check();
+    assertTrue(open().contains("CALCULATION_LATE 2025-01-03"));
+    assertEquals(0, atlas("work").exit());
+    at(now.plusSeconds(16 * 60)).check();
+    assertTrue(open().stream().noneMatch(i -> i.startsWith("CALCULATION_LATE")));
+  }
+
+  @Test
+  void alertsAreSentAgainUntilTheyAreDeliveredAndSayNothingPrivate() throws Exception {
+    List<JsonNode> received = Collections.synchronizedList(new ArrayList<>());
+    AtomicInteger answer = new AtomicInteger(500);
+    HttpServer receiver = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    receiver.createContext("/", exchange -> {
+      received.add(JSON.readTree(exchange.getRequestBody().readAllBytes()));
+      exchange.sendResponseHeaders(answer.get(), -1);
+      exchange.close();
+    });
+    receiver.start();
+    try {
+      Alerts alerts = Alerts.from(
+          Map.of("ATLAS_ALERT_URL", "http://127.0.0.1:" + receiver.getAddress().getPort() + "/secret"));
+      at(DUE).check();
+      at(DUE).announce(alerts);
+      assertEquals(1, received.size(), "one failure is enough to stop for now");
+      assertEquals(1, atlas("status").exit());
+      assertEquals(2, atlas("status").json().get("unsent_alerts").asInt());
+
+      answer.set(204);
+      deliver(dir, "friday", DUE);
+      at(DUE.plusSeconds(60)).check();
+      received.clear();
+      at(DUE).announce(alerts);
+      at(DUE).announce(alerts);
+      List<String> told = received.stream().filter(r -> r.get("kind").asText().equals("MISSING_INPUT"))
+          .map(r -> r.get("state").asText() + " " + r.get("session").asText() + " " + r.get("at").asText()).toList();
+      assertEquals(List.of("OPENED 2025-01-03 2025-01-04T03:00:00Z", "RESOLVED 2025-01-03 2025-01-04T03:01:00Z"),
+          told);
+      assertEquals(3, received.size());
+      assertFalse(received.toString().contains(BOOK) || received.toString().contains(ORGANISATION));
+      assertEquals(0, atlas("status").json().get("unsent_alerts").asInt());
+    } finally {
+      receiver.stop(0);
+    }
+    for (String bad : List.of("http://example.com/", "ftp://localhost/", "https:", "a b")) {
+      assertThrows(InvalidInputException.class, () -> Alerts.from(Map.of("ATLAS_ALERT_URL", bad)), bad);
+    }
+  }
+
+  @Test
+  void statusSaysWhenTheScheduleItselfHasStopped() throws Exception {
+    at(Instant.now()).check();
+    assertFalse(atlas("status").json().get("schedule_stalled").asBoolean());
+    at(Instant.now().minusSeconds(301)).check();
+    assertTrue(atlas("status").json().get("schedule_stalled").asBoolean());
+    assertEquals(0, atlas("unschedule", ORGANISATION, BOOK).exit());
+    assertEquals(List.of(), open());
+    assertEquals(1, atlas("status").exit(), "the end of the incidents has not been announced");
+    assertEquals(0, atlas("check").exit());
+    assertEquals(0, atlas("status").exit());
+    assertEquals("HEALTHY", atlas("status").json().get("status").asText());
+  }
+
+  @Test
+  void scheduleSettingsAreCheckedAndIncidentsAreKept() throws Exception {
+    String calendar = EXAMPLES.resolve("batches/calendar.json").toString();
+    String folder = inbox.toString();
+    assertEquals(0, atlas("schedule", ORGANISATION, BOOK, calendar, "2025-01-06", "PT2H", folder).exit());
+    for (List<String> bad : List.of(List.of("2025-01-09", "PT2H", folder), List.of("2025-01-06", "PT0S", folder),
+        List.of("2025-01-06", "P8D", folder), List.of("2025-01-06", "2h", folder),
+        List.of("2025-01-06", "PT2H", folder + "/none"))) {
+      assertEquals(2, atlas("schedule", ORGANISATION, BOOK, calendar, bad.get(0), bad.get(1), bad.get(2)).exit(),
+          bad.toString());
+    }
+    at(NEXT_DUE).check();
+    assertEquals(List.of("MISSING_INPUT 2025-01-06"), open());
+    assertThrows(SQLException.class, () -> sql("delete from incident"));
+    assertThrows(SQLException.class, () -> sql("update incident set session = '2025-01-07'"
+        + ", subject = 'x'"));
+    assertThrows(SQLException.class, () -> sql("update schedule set deadline_minutes = 9"));
+  }
+
+  private int script(String name, String... args) throws Exception {
+    List<String> command = new ArrayList<>(List.of("../infra/" + name));
+    command.addAll(List.of(args));
+    ProcessBuilder b = new ProcessBuilder(command).redirectErrorStream(true)
+        .redirectOutput(outside.resolve("output").toFile());
+    b.environment().putAll(environment);
+    b.environment().put("ATLAS_DB_CONTAINER", POSTGRES.getContainerId());
+    b.environment().put("ATLAS_JAR", "target/atlas.jar");
+    b.environment().put("JAVA_HOME", System.getProperty("java.home"));
+    return b.start().waitFor();
+  }
+
+  /** The E1 demonstration, part two. */
+  @Test
+  void aBackupIsRestoredBesideTheOriginalAndItsRunsAreReplayed() throws Exception {
+    String first = submit(dir);
+    submit(nextDay);
+    assertEquals(0, atlas("work").exit());
+    String report = atlas("show", first).text();
+    String url = environment.get("ATLAS_DB_URL");
+    String original = url.substring(url.lastIndexOf('/') + 1).replaceAll("\\?.*", "");
+    String backup = outside.resolve("atlas.dump").toString();
+    assertEquals(0, script("backup.sh", backup, original), () -> read("output"));
+    assertEquals("rw-------",
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(Path.of(backup))));
+    assertEquals(2, script("backup.sh", backup, original), "an existing backup is never replaced");
+
+    replace("prices-closing.csv", "243.36", "243.40");
+    submit(dir); // After the backup, so the restored copy must not have it.
+    String copy = original + "_restored";
+    assertEquals(0, script("restore.sh", backup, copy), () -> read("output"));
+    assertTrue(read("output").contains("\"status\" : \"SOUND\""), read("output"));
+    assertTrue(read("output").contains("\"runs_recalculated\" : 2"), read("output"));
+    assertTrue(script("restore.sh", backup, copy) != 0, "an existing database is never overwritten");
+    assertEquals(2, script("restore.sh", backup, "x; drop"));
+
+    assertEquals(3, count("run"));
+    Map<String, String> before = environment;
+    environment = new HashMap<>(before);
+    environment.put("ATLAS_DB_URL", url.replace(original, copy));
+    assertEquals(2, count("run"));
+    assertEquals(report, atlas("show", first).text());
+    copyAgain();
+    JsonNode replayed = submitted(dir);
+    assertEquals(first, replayed.get("run_id").asText());
+    assertFalse(replayed.get("created").asBoolean());
+    assertThrows(SQLException.class, () -> sql("delete from run_result"), "the protection is restored too");
+
+    sql("alter table run_result disable trigger user");
+    sql("update run_result set report = replace(report, '28485.16', '28485.17') where run_id = '" + first + "'");
+    Outcome damaged = atlas("verify");
+    assertEquals(1, damaged.exit());
+    assertEquals(first, damaged.json().get("runs_that_differ").get(0).asText());
+
+    environment = before;
+    Files.write(Path.of(backup), new byte[] {0}, StandardOpenOption.APPEND);
+    assertEquals(1, script("restore.sh", backup, copy + "2"));
+    assertTrue(read("output").contains("does not match its checksum"));
+  }
+
+  private String read(String file) {
+    try {
+      return Files.readString(outside.resolve(file));
+    } catch (IOException e) {
+      throw new AssertionError(e);
+    }
+  }
+}

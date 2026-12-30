@@ -1,10 +1,10 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { api, ApiError, type Import, type Run, type RunFilter } from '../api/client'
+import { api, ApiError, type Import, type Incident, type Run, type RunFilter } from '../api/client'
 import { useBook } from '../App'
 import { pollDelay, reviewState, riskState, runState, utc } from '../format'
-import { keys, useSubject } from '../session'
+import { keys, useSubject, WATCH_MS } from '../session'
 import { Badge, Failure, Loading, PageTitle, TableBox } from '../ui'
 
 const STATUSES: Record<string, { label: string; filter: Partial<RunFilter> }> = {
@@ -50,13 +50,14 @@ export function RunsPage() {
   const waiting = useQuery({
     queryKey: [...scope, 'waiting'],
     queryFn: ({ signal }) => api.waiting(book.id, signal),
+    refetchInterval: WATCH_MS,
   })
   const runs = useInfiniteQuery({
     queryKey: [...scope, 'runs', filter],
     queryFn: ({ pageParam, signal }) => api.runs(book.id, filter, pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor,
-    refetchInterval: (q) => pollDelay(q.state.data?.pages.flatMap((p) => p.items) ?? [], Date.now()),
+    refetchInterval: (q) => pollDelay(q.state.data?.pages.flatMap((p) => p.items) ?? [], Date.now()) || WATCH_MS,
   })
   const rows = runs.data?.pages.flatMap((p) => p.items) ?? []
 
@@ -96,6 +97,9 @@ export function RunsPage() {
     before.current = pending
   })
 
+  // A late session is an incident already, so it is not listed a second time.
+  const overdue = waiting.data?.incidents.filter((i) => i.kind === 'MISSING_INPUT').map((i) => i.session) ?? []
+  const gaps = waiting.data?.missingSessions.filter((s) => !overdue.includes(s)) ?? []
   const canRun = book.roles.includes('ANALYST')
   const stale = calculate.error instanceof ApiError && calculate.error.code === 'BOOK_REVISION_STALE'
   return (
@@ -120,6 +124,8 @@ export function RunsPage() {
         )
       )}
 
+      {waiting.data && waiting.data.incidents.length > 0 && <Incidents incidents={waiting.data.incidents} />}
+
       <section aria-labelledby="waiting">
         <h2 id="waiting">Not calculated yet</h2>
         {waiting.isError ? (
@@ -128,7 +134,7 @@ export function RunsPage() {
           <Loading what="waiting imports" />
         ) : (
           <>
-            {waiting.data.missingSessions.map((s) => (
+            {gaps.map((s) => (
               <p key={s} className="missing">
                 <Badge text="Missing" tone="bad" /> Nothing has been imported for the session closing {s}, but a later
                 one opens from it.
@@ -138,8 +144,12 @@ export function RunsPage() {
               <Waiting imports={waiting.data.imports} canRun={canRun} busy={calculate.isPending}
                 onCalculate={calculate.mutate} />
             )}
-            {waiting.data.missingSessions.length + waiting.data.imports.length === 0 && (
-              <p>No imports are waiting, and no session is missing between those imported.</p>
+            {gaps.length + waiting.data.imports.length === 0 && (
+              <p>
+                {overdue.length > 0
+                  ? 'No imports are waiting.'
+                  : 'No imports are waiting, and no session is missing between those imported.'}
+              </p>
             )}
           </>
         )}
@@ -190,6 +200,48 @@ export function RunsPage() {
         )}
       </section>
     </>
+  )
+}
+
+const INCIDENTS: Record<Incident['kind'], (i: Incident) => { title: string; next: string }> = {
+  MISSING_INPUT: (i) => ({
+    title: `The files for the session closing ${i.session} are late`,
+    next: 'Get them from the source. Later sessions wait for them.',
+  }),
+  REFUSED_INPUT: (i) => ({
+    title: `The set in the inbox folder “${i.subject}” was refused`,
+    next: 'Import it by hand to see each error, then replace or remove the folder.',
+  }),
+  INBOX_UNAVAILABLE: () => ({ title: 'The inbox cannot be read', next: 'Nothing is imported until it can.' }),
+  CALENDAR_ENDING: (i) => ({
+    title: `The calendar ends on ${i.session}`,
+    next: 'Supply a longer one. After that date Atlas cannot tell that a session is missing.',
+  }),
+  CALCULATION_LATE: (i) => ({
+    title: `The session closing ${i.session} has waited over 15 minutes to be calculated`,
+    next: 'Check that the server is running.',
+  }),
+  CALCULATION_FAILED: (i) => ({ title: `Calculating the session closing ${i.session} failed`, next: 'Check the server log.' }),
+  RUN_BLOCKED: (i) => ({ title: `The session closing ${i.session} is blocked`, next: 'Resolve its exceptions.' }),
+  RUN_INVALID: (i) => ({ title: `The inputs of the session closing ${i.session} are invalid`, next: 'Correct the source files.' }),
+}
+
+function Incidents({ incidents }: { incidents: Incident[] }) {
+  return (
+    <section aria-labelledby="incidents">
+      <h2 id="incidents">Open incidents</h2>
+      <ul className="incidents">
+        {incidents.map((i) => {
+          const { title, next } = INCIDENTS[i.kind](i)
+          return (
+            <li key={i.id} className="notice bad">
+              <strong>{i.runId ? <Link to={i.runId}>{title}</Link> : title}.</strong> {next}{' '}
+              <span className="quiet">Since {utc(i.openedAt)}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 

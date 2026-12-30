@@ -14,6 +14,8 @@ import atlas.adapters.InvestigationStore.Scenario;
 import atlas.adapters.ReviewStore;
 import atlas.adapters.ReviewStore.Access;
 import atlas.adapters.RunStore;
+import atlas.adapters.ScheduleStore;
+import atlas.adapters.ScheduleStore.Incident;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
 import atlas.adapters.RunStore.Result;
@@ -91,12 +93,12 @@ public final class BookService {
       if (status == null) {
         return 2;
       }
-      return status.attention() > 0 ? 0 : status.missingSessions() + status.waitingImports() > 0 ? 1 : 2;
+      return status.attention() + status.alerts() > 0 ? 0 : status.missingSessions() + status.waitingImports() > 0 ? 1 : 2;
     }
   }
 
-  /** Imports not calculated yet, and sessions with nothing imported. */
-  public record Waiting(List<LocalDate> missingSessions, List<ImportEntry> imports) {}
+  /** Imports not calculated yet, sessions with nothing imported, and what the schedule found wrong. */
+  public record Waiting(List<LocalDate> missingSessions, List<ImportEntry> imports, List<Incident> incidents) {}
 
   /** Books that need someone come first. */
   public List<BookOverview> books(String actor) {
@@ -114,8 +116,9 @@ public final class BookService {
     return database.inTransaction(c -> {
       GrantedBook book = find(c, actor, bookId);
       return allows(book, Action.READ)
-          ? new Waiting(BookStore.missingSessions(c, bookId), BookStore.waiting(c, bookId))
-          : new Waiting(List.of(), List.of());
+          ? new Waiting(BookStore.missingSessions(c, bookId), BookStore.waiting(c, bookId),
+              ScheduleStore.open(c, bookId))
+          : new Waiting(List.of(), List.of(), List.of());
     });
   }
 
