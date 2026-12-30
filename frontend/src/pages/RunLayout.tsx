@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router'
 import { api, type Book, type RunDetail } from '../api/client'
 import { useBook } from '../App'
-import { pollDelay, riskState, runState, toPercent, utc } from '../format'
+import { pollDelay, reviewState, riskState, runState, toPercent, utc } from '../format'
 import { keys, useSubject } from '../session'
 import { Badge, Fact, Failure, Loading, PageTitle } from '../ui'
 
@@ -52,6 +52,7 @@ function Run({ runId }: { runId: string }) {
             <NavLink to="holdings">Holdings</NavLink>
             <NavLink to="breaks">Exceptions ({run.data.exceptions.length})</NavLink>
             <NavLink to="risk">Risk</NavLink>
+            <NavLink to="review">Review</NavLink>
           </nav>
           <div className={run.data.data === 'BLOCKED' ? 'provisional' : undefined}>
             <Outlet context={{ book, run: run.data, scope } satisfies RunContext} />
@@ -84,8 +85,11 @@ function Identity({ book, run, scope }: RunContext) {
       <Fact name="Risk">
         <Badge {...riskState(run)} />
       </Fact>
+      <Fact name="Review">
+        <Badge {...reviewState(run)} />
+      </Fact>
       <Fact name="Revision">
-        {run.revision}, submitted by {run.submittedBy}{' '}
+        {run.revision}, calculated by {run.submittedBy}{' '}
         <Link to={`/books/${book.id}/history?session=${run.id}`}>Compare</Link>
       </Fact>
       <Fact name="Run ID">
@@ -122,7 +126,10 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
       {breaches.map((e) => (
         <p key={e.id} className="notice warn">
           <strong>Limit breach.</strong> {e.instrumentId} is {e.actualPct}% of the book against a limit of{' '}
-          {toPercent(e.limit ?? '')}%. A reviewer must acknowledge it.{' '}
+          {toPercent(e.limit ?? '')}%.{' '}
+          {run.review === 'APPROVED' || run.review === 'PUBLISHED'
+            ? 'A reviewer acknowledged it, which does not waive it.'
+            : 'A reviewer must acknowledge it.'}{' '}
           <Link to="risk">See the exact excess</Link>
         </p>
       ))}

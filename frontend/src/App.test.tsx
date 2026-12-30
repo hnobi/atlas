@@ -382,3 +382,100 @@ test('closing the drawer returns to the list, and sorting keeps the keyboard whe
   const asked = new URL(server.requests.at(-1)!.url).searchParams
   expect([asked.get('sort'), asked.get('descending')]).toEqual(['units', 'true'])
 })
+
+const breach = { id: 'x1', kind: 'WEIGHT', instrumentId: 'AAPL', actualPct: '75.73', limit: '0.75' }
+const option = (action: string, allowed = true, message = '') =>
+  ({ action, allowed, reasons: allowed ? [] : [{ code: 'NO', message }] })
+const underReview = (version: string, changes = {}) => ({
+  review: 'SUBMITTED', version: `"${version}"`, decisions: [option('APPROVE'), option('REJECT')],
+  events: [{ id: 'e1', action: 'SUBMIT', actor: 'ana', acknowledgedBreachIds: [], decidedAt: '2025-01-05T09:00:00Z' }],
+  ...changes,
+})
+const breaching = (review: string) => detail('r1', { risk: 'BREACH', review, exceptions: [breach] })
+const approve = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Approve' })
+
+test('approval needs each breach acknowledged and a comment, and a stale one must be confirmed again', async () => {
+  const post = 'POST /v1/books/a/runs/r1/reviews'
+  const server = serve({
+    ...books, [at('r1')]: breaching('SUBMITTED'), [at('r1/bridge')]: bridge, [at('r1/reviews')]: underReview('v1'),
+    [post]: () => {
+      server.all[at('r1/reviews')] = underReview('v2')
+      return Promise.resolve(json({ code: 'REVIEW_CHANGED', message: 'Changed', traceId: 't', problems: [] }, 412))
+    },
+  })
+  open('/books/a/runs/r1/review')
+  const box = await screen.findByLabelText<HTMLInputElement>(/AAPL is 75.73%/)
+  expect(approve().disabled).toBe(true)
+  await userEvent.click(box)
+  expect(approve().disabled).toBe(true)
+  await userEvent.type(screen.getByLabelText('Comment'), 'Escalated')
+  await userEvent.click(approve())
+  await waitFor(() => expect(box.checked).toBe(false))
+  expect(screen.getByRole('alert').textContent).toContain('Your decision was not recorded.')
+  expect(approve().disabled).toBe(true)
+
+  server.all[post] = () => {
+    server.all[at('r1/reviews')] = underReview('v3', {
+      review: 'APPROVED', decisions: [option('PUBLISH')],
+      events: [{ ...underReview('').events[0], id: 'e2', action: 'APPROVE', acknowledgedBreachIds: ['x1'] }],
+    })
+    return Promise.resolve(json({ id: 'e2' }, 201))
+  }
+  await userEvent.click(box)
+  await userEvent.click(approve())
+  await screen.findByText('Approved. It can be published now.')
+  expect(screen.queryByRole('alert')).toBeNull()
+  const sent = server.requests.filter((r) => r.method === 'POST')
+  expect(sent.map((r) => r.headers.get('If-Match'))).toEqual(['"v1"', '"v2"'])
+  expect(await sent[1]!.json()).toEqual({ action: 'APPROVE', acknowledgedBreachIds: ['x1'], comment: 'Escalated' })
+})
+
+test('publishing after silence repeats the same request, and nothing is called published before the receipt', async () => {
+  const server = serve({
+    ...books, [at('r1')]: breaching('APPROVED'), [at('r1/bridge')]: bridge,
+    [at('r1/reviews')]: underReview('v1', { review: 'APPROVED', decisions: [option('PUBLISH')] }),
+    'POST /v1/books/a/runs/r1/publications': () => Promise.reject(new TypeError('offline')),
+  })
+  open('/books/a/runs/r1/review')
+  await userEvent.click(await screen.findByRole('button', { name: 'Publish the report' }))
+  await screen.findByText(/never recorded twice/)
+  expect(screen.queryByText('Published report')).toBeNull()
+  const publication = {
+    id: 'p1', runId: 'r1', openingDate: '2025-01-02', closingDate: '2025-01-03', revision: 1, risk: 'BREACH',
+    jsonSha256: 'j', htmlSha256: 'h', approvedBy: 'rita', publishedBy: 'rita', publishedAt: '2025-01-05T10:00:00Z',
+    superseded: false,
+  }
+  server.all['POST /v1/books/a/runs/r1/publications'] = () => {
+    server.all[at('r1/reviews')] = underReview('v2', { review: 'PUBLISHED', decisions: [], publication })
+    return Promise.resolve(json(publication, 201))
+  }
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await screen.findByText('Published report')
+  expect(screen.getByText('p1')).toBeTruthy()
+  const sent = server.requests.filter((r) => r.method === 'POST').map((r) => r.headers.get('Idempotency-Key'))
+  expect(sent).toHaveLength(2)
+  expect(sent[0]).toBe(sent[1])
+})
+
+test('a disabled decision says why', async () => {
+  serve({
+    ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge,
+    [at('r1/reviews')]: underReview('v1', {
+      review: 'DRAFT', decisions: [option('SUBMIT', false, 'A discrepancy is unresolved')], events: [],
+    }),
+  })
+  open('/books/a/runs/r1/review')
+  const submit = await screen.findByRole<HTMLButtonElement>('button', { name: 'Submit for review' })
+  expect(submit.disabled).toBe(true)
+  expect(document.getElementById(submit.getAttribute('aria-describedby')!)!.textContent).toBe('A discrepancy is unresolved')
+})
+
+test('a portfolio manager is taken to the published reports and asks for nothing else', async () => {
+  const server = serve({
+    'GET /v1/books': { items: [book('a', ['PORTFOLIO_MANAGER'])] }, 'GET /v1/books/a/publications': { items: [] },
+  })
+  open('/books/a/runs/r1')
+  await screen.findByText('Nothing has been published for this book yet.')
+  expect(screen.queryByText('Review queue')).toBeNull()
+  expect(server.requests.map((r) => new URL(r.url).pathname)).toEqual(['/v1/me', '/v1/books', '/v1/books/a/publications'])
+})

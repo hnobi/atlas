@@ -36,7 +36,7 @@ public final class RunStore {
   public record HistoryEntry(UUID runId, LocalDate openingSession, LocalDate closingSession, int revision,
       OffsetDateTime recordedAt, UUID supersedes, UUID supersededBy, UUID previousRunId, boolean openingSuperseded,
       String jobState, String dataState, String riskState, String manifestSha256, OffsetDateTime knowledgeCutoff,
-      String buildVersion, String submittedBy, UUID manifestId, int attention) {}
+      String buildVersion, String submittedBy, UUID manifestId, String reviewState, int attention) {}
 
   /** The last run already seen. */
   public record Cursor(int attention, LocalDate session, UUID runId) {}
@@ -45,7 +45,7 @@ public final class RunStore {
    * Which runs to list. Null means any. Current leaves out superseded runs, and urgent puts those that need
    * someone first.
    */
-  public record RunFilter(String job, String data, String risk, LocalDate from, LocalDate to, String submittedBy,
+  public record RunFilter(String job, String data, String risk, String review, LocalDate from, LocalDate to, String submittedBy,
       boolean current, boolean urgent, Cursor after, int limit) {}
 
   public record NamedDigest(String name, String sha256) {}
@@ -186,6 +186,9 @@ public final class RunStore {
   // The opening is superseded if the run it came from was corrected, or did not exist yet and now does.
   static final String RUNS = """
       select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state, m.id as manifest_id,
+        case when pub.id is not null then 'PUBLISHED' when decision.action = 'SUBMIT' then 'SUBMITTED'
+          when decision.action = 'REJECT' then 'REJECTED' when decision.action = 'APPROVE' then 'APPROVED'
+          else 'DRAFT' end as review_state,
         exists (select 1 from run p where p.book_id = r.book_id and p.closing_session = r.opening_session
           and p.id is distinct from r.previous_run_id
           and not exists (select 1 from run q where q.supersedes_id = p.id)) as opening_superseded
@@ -196,6 +199,9 @@ public final class RunStore {
       left join run later on later.supersedes_id = r.id
       left join run_result s on s.run_id = r.id
       left join manifest m on m.book_id = r.book_id and m.sha256 = r.manifest_sha256
+      left join publication pub on pub.run_id = r.id
+      left join lateral (select e.action from review_event e where e.run_id = r.id
+        order by e.position desc limit 1) decision on true
       """;
 
   /**
@@ -214,7 +220,8 @@ public final class RunStore {
       uuid(r, "superseded_by"), uuid(r, "previous_run_id"), r.getBoolean("opening_superseded"),
       r.getString("job_state"), r.getString("data_state"), r.getString("risk_state"),
       r.getString("manifest_sha256"), r.getObject("knowledge_cutoff", OffsetDateTime.class),
-      r.getString("build_version"), r.getString("submitted_by"), uuid(r, "manifest_id"), r.getInt("attention"));
+      r.getString("build_version"), r.getString("submitted_by"), uuid(r, "manifest_id"), r.getString("review_state"),
+      r.getInt("attention"));
 
   public static List<HistoryEntry> history(Connection c, String organisation, String book) throws SQLException {
     return many(c, ranked("where o.name = ? and b.name = ?") + " order by closing_session, revision",
@@ -231,13 +238,13 @@ public final class RunStore {
     return many(c, "select * from (" + ranked("where r.book_id = ?") + """
         ) q cross join lateral (select case when ? then attention else 0 end as place) p
         where (?::text is null or job_state = ?) and (?::text is null or data_state = ?)
-          and (?::text is null or risk_state = ?) and (?::text is null or submitted_by = ?)
+          and (?::text is null or risk_state = ?) and (?::text is null or review_state = ?) and (?::text is null or submitted_by = ?)
           and (?::date is null or closing_session >= ?) and (?::date is null or closing_session <= ?)
           and (not ? or superseded_by is null)
           and (?::date is null or place > ?
             or place = ? and (closing_session < ? or closing_session = ? and id > ?::uuid))
         order by place, closing_session desc, id limit ?""", RUN,
-        bookId, f.urgent(), f.job(), f.job(), f.data(), f.data(), f.risk(), f.risk(), f.submittedBy(),
+        bookId, f.urgent(), f.job(), f.job(), f.data(), f.data(), f.risk(), f.risk(), f.review(), f.review(), f.submittedBy(),
         f.submittedBy(), f.from(), f.from(), f.to(), f.to(), f.current(), after.session(), after.attention(),
         after.attention(), after.session(), after.session(), after.runId(), f.limit());
   }

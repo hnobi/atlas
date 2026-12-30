@@ -102,15 +102,16 @@ export function HistoryPage() {
   )
 }
 
+const first = (run: Run) => (run.review === 'PUBLISHED' ? 'As originally published' : 'As calculated first')
+
 function Comparison({ changes: c }: { changes: Changes }) {
   const older = c.before.revision < c.after.revision
   return (
     <>
       <div className="pair">
-        <Side title={older ? 'As calculated first' : 'As calculated later'} run={c.before} by={c.beforeImport} />
-        <Side title={older ? 'Recalculated with corrected inputs' : 'As calculated first'} run={c.after} by={c.afterImport} />
+        <Side title={older ? first(c.before) : 'As calculated later'} run={c.before} by={c.beforeImport} />
+        <Side title={older ? 'Recalculated with corrected inputs' : first(c.after)} run={c.after} by={c.afterImport} />
       </div>
-      <p className="quiet">Neither has been published. Atlas cannot publish yet.</p>
 
       <section aria-labelledby="inputs">
         <h2 id="inputs">Changed source rows</h2>

@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate, useOutletContext, useParams } from 'react-router'
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useMatch, useNavigate, useOutletContext, useParams } from 'react-router'
 import { api, ApiError, type Book } from './api/client'
 import { BooksPage } from './pages/BooksPage'
 import { BreaksPage } from './pages/BreaksPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { HoldingsPage } from './pages/HoldingsPage'
 import { ImportPage } from './pages/ImportPage'
+import { PublishedPage } from './pages/PublishedPage'
+import { ReviewPage } from './pages/ReviewPage'
 import { RiskPage } from './pages/RiskPage'
 import { RunLayout } from './pages/RunLayout'
 import { RunPage } from './pages/RunPage'
@@ -42,12 +44,14 @@ export function App() {
           <Route path="books" element={<BooksPage />} />
           <Route path="books/:bookId" element={<BookLayout />}>
             <Route index element={<Navigate to="runs" replace />} />
+            <Route path="published" element={<PublishedPage />} />
             <Route path="runs" element={<RunsPage />} />
             <Route path="runs/:runId" element={<RunLayout />}>
               <Route index element={<RunPage />} />
               <Route path="holdings" element={<HoldingsPage />} />
               <Route path="breaks" element={<BreaksPage />} />
               <Route path="risk" element={<RiskPage />} />
+              <Route path="review" element={<ReviewPage />} />
             </Route>
             <Route path="history" element={<HistoryPage />} />
             <Route path="imports" element={<ImportPage />} />
@@ -126,19 +130,27 @@ function BookSelector() {
 
 function BookLayout() {
   const { bookId } = useParams()
+  const onPublished = useMatch('/books/:bookId/published')
   const books = useBooks()
   if (books.isError) return <Failure error={books.error} onRetry={() => void books.refetch()} />
   if (!books.data) return <Loading what="the book" />
   const book = books.data.items.find((b) => b.id === bookId)
   if (!book) return <NotFound what="book" />
+  const publishedOnly = book.roles.every((r) => r === 'PORTFOLIO_MANAGER')
+  if (publishedOnly && !onPublished) return <Navigate to={`/books/${book.id}/published`} replace />
   return (
     // The key discards selected files and messages when the book changes.
     <div key={book.id}>
       <nav aria-label={book.name}>
-        <NavLink to="runs" end>
-          Review queue
-        </NavLink>
-        <NavLink to="history">Compare revisions</NavLink>
+        {!publishedOnly && (
+          <>
+            <NavLink to="runs" end>
+              Review queue
+            </NavLink>
+            <NavLink to="history">Compare revisions</NavLink>
+          </>
+        )}
+        <NavLink to="published">Published reports</NavLink>
         {book.roles.includes('OPERATIONS') && <NavLink to="imports">Import</NavLink>}
       </nav>
       <Outlet context={book} />

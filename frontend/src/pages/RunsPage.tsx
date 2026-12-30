@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { api, ApiError, type Import, type Run, type RunFilter } from '../api/client'
 import { useBook } from '../App'
-import { pollDelay, riskState, runState, utc } from '../format'
+import { pollDelay, reviewState, riskState, runState, utc } from '../format'
 import { keys, useSubject } from '../session'
 import { Badge, Failure, Loading, PageTitle, TableBox } from '../ui'
 
@@ -12,6 +12,9 @@ const STATUSES: Record<string, { label: string; filter: Partial<RunFilter> }> = 
   invalid: { label: 'Invalid inputs', filter: { data: 'INVALID' } },
   failed: { label: 'Calculation failed', filter: { job: 'FAILED' } },
   ready: { label: 'Ready for review', filter: { data: 'READY_FOR_REVIEW' } },
+  submitted: { label: 'Waiting for a reviewer', filter: { review: 'SUBMITTED' } },
+  rejected: { label: 'Rejected', filter: { review: 'REJECTED' } },
+  approved: { label: 'Approved, not published', filter: { review: 'APPROVED' } },
   queued: { label: 'Waiting to calculate', filter: { job: 'QUEUED' } },
   running: { label: 'Calculating', filter: { job: 'RUNNING' } },
 }
@@ -163,9 +166,10 @@ export function RunsPage() {
                     <th scope="col">Opened from</th>
                     <th scope="col">Data</th>
                     <th scope="col">Risk</th>
+                    <th scope="col">Review</th>
                     <th scope="col">Revision</th>
-                    <th scope="col">Submitted by</th>
-                    <th scope="col">Submitted</th>
+                    <th scope="col">Calculated by</th>
+                    <th scope="col">Requested</th>
                     {canRun && <th scope="col">Action</th>}
                   </tr>
                 </thead>
@@ -256,6 +260,7 @@ function RunLine({ run, canRun, busy, onCalculate }: CalculateProps & { run: Run
       <td>
         <Badge {...riskState(run)} />
       </td>
+      <td>{run.data === 'READY_FOR_REVIEW' ? <Badge {...reviewState(run)} /> : '–'}</td>
       <td className="number">{run.revision}</td>
       <td>{run.submittedBy}</td>
       <td>{utc(run.recordedAt)}</td>
@@ -321,7 +326,7 @@ function Filters() {
         <input type="date" value={params.get('to') ?? ''} onChange={(e) => set('to', e.target.value)} />
       </label>
       <label>
-        Submitted by
+        Calculated by
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onBlur={() => set('by', typed.trim())} />
       </label>
       <label className="check">

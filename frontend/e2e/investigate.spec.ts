@@ -1,69 +1,17 @@
-import { expect, test, type Page } from '@playwright/test'
-import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
-import { accessible, noSidewaysScroll, shot, signIn } from './people'
+import { expect, test } from '@playwright/test'
+import { bothSizes, calculate, exampleFor, importSet } from './book'
+import { accessible, shot, signIn } from './people'
 
-/** The example set for the book of these tests, with some text replaced and the checksums made right again. */
-function set(changes: Record<string, [string, string]> = {}) {
-  const folder = '../example/batches'
-  const files = new Map(readdirSync(folder).map((f) => [f, readFileSync(`${folder}/${f}`, 'utf8')]))
-  const all: [string, [string, string]][] = [
-    ['policy.json', ['"Training mandate"', '"Investigation book"']],
-    ['manifest.json', ['"Training mandate"', '"Investigation book"']],
-    ...Object.entries(changes),
-  ]
-  for (const [file, [from, to]] of all) {
-    const old = files.get(file)!
-    const text = old.replaceAll(from, to)
-    expect(text, file).not.toBe(old)
-    files.set(file, text)
-    files.set('manifest.json', files.get('manifest.json')!.replace(digest(old), digest(text)))
-  }
-  return [...files].map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) }))
-}
-const digest = (text: string) => createHash('sha256').update(text).digest('hex')
-
-async function importSet(olga: Page, files: ReturnType<typeof set>, reason = '') {
-  await olga.goto('/books')
-  await olga.getByRole('link', { name: 'Investigation book' }).click()
-  await olga.getByRole('link', { name: 'Import' }).click()
-  await olga.getByLabel('Files, including manifest.json').setInputFiles(files)
-  await olga.getByRole('button', { name: /^Check/ }).click()
-  await olga.getByLabel(/row counts above match/).check()
-  await olga.getByLabel(/^Reason/).fill(reason)
-  await olga.getByRole('button', { name: 'Import', exact: true }).click()
-  await expect(olga.getByRole('heading', { name: 'Imported' })).toBeVisible()
-}
-
-/** Calculates what is waiting and opens the current run. */
-async function calculate(ana: Page, state: string) {
-  await ana.goto('/books')
-  await ana.getByRole('link', { name: 'Investigation book' }).click()
-  await ana.getByRole('button', { name: /^Calculate/ }).click()
-  const row = ana.getByRole('region', { name: 'Runs', exact: true }).getByRole('row').nth(1)
-  await expect(row).toContainText(state)
-  await row.getByRole('link').click()
-  await expect(ana.getByRole('heading', { name: 'Value and P&L' })).toBeFocused()
-}
-
-async function bothSizes(page: Page, name: string) {
-  await accessible(page)
-  await noSidewaysScroll(page)
-  await shot(page, `${name}-1440`)
-  await page.setViewportSize({ width: 390, height: 844 })
-  await noSidewaysScroll(page)
-  await accessible(page)
-  await shot(page, `${name}-390`)
-  await page.setViewportSize({ width: 1440, height: 900 })
-}
+const BOOK = 'Investigation book'
+const set = (changes?: Record<string, [string, string]>) => exampleFor(BOOK, changes)
 
 /** The D2 demonstration. */
 test('a cash discrepancy is traced, a shock is tested and two revisions are compared', async ({ browser }) => {
   test.setTimeout(90_000)
   const olga = await signIn(browser, 'olga')
   const ana = await signIn(browser, 'ana')
-  await importSet(olga, set({ 'control-cash.csv': ['8579.00', '8578.00'] }))
-  await calculate(ana, 'Blocked')
+  await importSet(olga, BOOK, set({ 'control-cash.csv': ['8579.00', '8578.00'] }))
+  await calculate(ana, BOOK, 'Blocked')
   await expect(ana.getByText('Provisional figures.')).toBeVisible()
   await expect(ana.getByText('Limit breach.')).toBeVisible()
   await bothSizes(ana, 'run-provisional')
@@ -104,8 +52,8 @@ test('a cash discrepancy is traced, a shock is tested and two revisions are comp
   await bothSizes(ana, 'breaks')
 
   // The source is corrected, never the figures.
-  await importSet(olga, set(), 'The custodian sent a corrected statement')
-  await calculate(ana, 'Ready for review')
+  await importSet(olga, BOOK, set(), 'The custodian sent a corrected statement')
+  await calculate(ana, BOOK, 'Ready for review', 2)
   await expect(ana.getByText('Limit breach.')).toBeVisible()
   await expect(ana.getByText('Provisional figures.')).toHaveCount(0)
   await bothSizes(ana, 'run-breach')
@@ -163,8 +111,8 @@ test('a clear run and a run without figures look different, and a reviewer canno
   test.setTimeout(60_000)
   const olga = await signIn(browser, 'olga')
   const ana = await signIn(browser, 'ana')
-  await importSet(olga, set({ 'policy.json': ['"0.75"', '"0.80"'] }))
-  await calculate(ana, 'Within limit')
+  await importSet(olga, BOOK, set({ 'policy.json': ['"0.75"', '"0.80"'] }))
+  await calculate(ana, BOOK, 'Within limit', 3)
   await bothSizes(ana, 'run-clear')
   await ana.getByRole('link', { name: /^Exceptions/ }).click()
   await expect(ana.getByText('Units and cash agree with the statement')).toBeVisible()
@@ -174,8 +122,8 @@ test('a clear run and a run without figures look different, and a reviewer canno
   await expect(rita.getByText('Trying shocks needs the Analyst role.')).toBeVisible()
   await expect(rita.getByRole('button', { name: 'Calculate' })).toHaveCount(0)
 
-  await importSet(olga, set({ 'activity.csv': [',10,242,1,', ',-101,242,1,'] }))
-  await calculate(ana, 'Invalid inputs')
+  await importSet(olga, BOOK, set({ 'activity.csv': [',10,242,1,', ',-101,242,1,'] }))
+  await calculate(ana, BOOK, 'Invalid inputs', 4)
   await expect(ana.getByText(/sells more than is held/)).toBeVisible()
   await expect(ana.getByText('£')).toHaveCount(0)
   await bothSizes(ana, 'run-unavailable')

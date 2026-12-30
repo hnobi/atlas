@@ -15,7 +15,7 @@ const run = (changes: Partial<Run>): Run => ({
   openingSuperseded: false,
   recordedAt: '2025-01-04T09:00:00Z',
   submittedBy: 'ana',
-  ...changes,
+  review: 'DRAFT', ...changes,
 })
 
 test('a breach stays visible when the data is ready, and blocked data is never called ready', () => {

@@ -72,6 +72,7 @@ class ApiController {
   private static final int MAX_PAGE = 100;
   private static final Set<String> JOB = Set.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED");
   private static final Set<String> DATA = Set.of("INVALID", "BLOCKED", "READY_FOR_REVIEW");
+  private static final Set<String> REVIEW = Set.of("DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED");
   private static final Set<String> RISK = Set.of("UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH");
 
   private final BookService books;
@@ -149,14 +150,16 @@ class ApiController {
   @GetMapping("/books/{bookId}/runs")
   PageView<RunRow> runs(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
       @RequestParam(required = false) String job, @RequestParam(required = false) String data,
-      @RequestParam(required = false) String risk, @RequestParam(required = false) LocalDate from,
+      @RequestParam(required = false) String risk, @RequestParam(required = false) String review,
+      @RequestParam(required = false) LocalDate from,
       @RequestParam(required = false) LocalDate to, @RequestParam(required = false) String submittedBy,
       @RequestParam(defaultValue = "false") boolean current, @RequestParam(defaultValue = "newest") String order,
       @RequestParam(required = false) String cursor,
       @RequestParam(defaultValue = "50") int limit) {
     require(limit >= 1 && limit <= MAX_PAGE, "limit must be from 1 to " + MAX_PAGE);
     require((job == null || JOB.contains(job)) && (data == null || DATA.contains(data))
-        && (risk == null || RISK.contains(risk)), "Unknown job, data or risk state");
+        && (risk == null || RISK.contains(risk)) && (review == null || REVIEW.contains(review)),
+        "Unknown job, data, risk or review state");
     require(order.equals("newest") || order.equals("attention"), "order must be newest or attention");
     boolean urgent = order.equals("attention");
     Cursor after = null;
@@ -171,7 +174,7 @@ class ApiController {
     // One more than asked for shows whether another page exists.
     List<HistoryEntry> found = books.runs(
         user.getSubject(), bookId,
-        new RunFilter(job, data, risk, from, to, submittedBy, current, urgent, after, limit + 1));
+        new RunFilter(job, data, risk, review, from, to, submittedBy, current, urgent, after, limit + 1));
     List<HistoryEntry> page = found.subList(0, Math.min(limit, found.size()));
     HistoryEntry last = page.isEmpty() ? null : page.getLast();
     String next = found.size() > limit
@@ -187,7 +190,7 @@ class ApiController {
   /** The stored report, byte for byte. */
   @GetMapping(path = "/books/{bookId}/runs/{runId}/report", produces = MediaType.APPLICATION_JSON_VALUE)
   byte[] report(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
-    return books.report(user.getSubject(), bookId, runId).getBytes(StandardCharsets.UTF_8);
+    return books.export(user.getSubject(), bookId, runId).getBytes(StandardCharsets.UTF_8);
   }
 
   /** Sorted, then by instrument ID. The figures never change, so the cursor is a position. */
@@ -344,7 +347,7 @@ class ApiController {
     return new PageView<>(items, null);
   }
 
-  private static String checked(String key) {
+  static String checked(String key) {
     require(key.matches("[\\x21-\\x7e]{1,200}"), "Idempotency-Key must be 1 to 200 visible ASCII characters");
     return key;
   }

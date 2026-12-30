@@ -45,6 +45,21 @@ export function riskState(run: Pick<Run, 'risk'>): { text: string; tone: Tone } 
   }
 }
 
+export function reviewState(run: Pick<Run, 'review'>): { text: string; tone: Tone } {
+  switch (run.review) {
+    case 'SUBMITTED':
+      return { text: 'Waiting for a reviewer', tone: 'warn' }
+    case 'REJECTED':
+      return { text: 'Rejected', tone: 'bad' }
+    case 'APPROVED':
+      return { text: 'Approved, not published', tone: 'plain' }
+    case 'PUBLISHED':
+      return { text: 'Published', tone: 'good' }
+    default:
+      return { text: 'Not submitted', tone: 'plain' }
+  }
+}
+
 export function words(code: string): string {
   const text = code.replaceAll('_', ' ').toLowerCase()
   return (text.charAt(0).toUpperCase() + text.slice(1)).replace(/\bfx\b/gi, 'FX')

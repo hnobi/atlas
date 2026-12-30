@@ -7,22 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import atlas.adapters.http.Server;
 import atlas.adapters.http.Sessions;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.math.BigDecimal;
-import java.net.CookieManager;
-import java.net.HttpCookie;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
-import java.net.http.HttpResponse;
-import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,219 +25,10 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.stream.Stream;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.utility.DockerImageName;
 
-/** C2. The HTTP contract over real connections, with real sign-in through a development identity provider. */
-class ApiIT extends DatabaseTestBase {
-  @SuppressWarnings("resource")
-  private static final GenericContainer<?> IDENTITY = new GenericContainer<>(DockerImageName.parse(
-      "ghcr.io/navikt/mock-oauth2-server:8.1.1"
-          + "@sha256:36b58904552c07891e57abd710b8e8423c227b89510744107f10369dcebdaee5"))
-      .withEnv("JSON_CONFIG", "{\"interactiveLogin\":true}")
-      .withExposedPorts(8080)
-      .waitingFor(Wait.forHttp("/atlas/.well-known/openid-configuration"));
-
-  static {
-    IDENTITY.start();
-  }
-
-  private Server server;
-  private String bookId;
-  private Session operations;
-  private Session analyst;
-
-  @BeforeEach
-  void startServer() throws Exception {
-    Map<String, String> settings = new HashMap<>(environment);
-    settings.put("ATLAS_PORT", "0");
-    settings.put("ATLAS_OIDC_ISSUER",
-        "http://" + IDENTITY.getHost() + ":" + IDENTITY.getMappedPort(8080) + "/atlas");
-    settings.put("ATLAS_OIDC_CLIENT_ID", "atlas");
-    settings.put("ATLAS_OIDC_CLIENT_SECRET", "development only");
-    grant("olga", "OPERATIONS");
-    grant("ana", "ANALYST");
-    server = Server.start(settings);
-    operations = new Session("olga");
-    analyst = new Session("ana");
-    bookId = analyst.get("/v1/books").json().get("items").get(0).get("id").asText();
-  }
-
-  @AfterEach
-  void stopServer() {
-    if (server != null) {
-      server.close();
-    }
-  }
-
-  private void grant(String subject, String role) throws IOException {
-    assertEquals(0, atlas("grant", ORGANISATION, BOOK, subject, role).exit());
-  }
-
-  private record Reply(int status, JsonNode json, byte[] body, HttpResponse<byte[]> raw) {
-    String code() {
-      return json.get("code").asText();
-    }
-  }
-
-  /** One person's browser: its own cookies, signed in through the provider's login page. */
-  private final class Session {
-    private final CookieManager cookies = new CookieManager();
-    private final HttpClient http = HttpClient.newBuilder().cookieHandler(cookies)
-        .followRedirects(HttpClient.Redirect.NORMAL).build();
-
-    Session() {}
-
-    Session(String subject) throws Exception {
-      HttpResponse<byte[]> login = http.send(request("/oauth2/authorization/atlas").build(), BodyHandlers.ofByteArray());
-      assertTrue(login.uri().toString().contains("/atlas/authorize"), login.uri().toString());
-      HttpResponse<byte[]> done = http.send(HttpRequest.newBuilder(login.uri())
-          .header("Content-Type", "application/x-www-form-urlencoded")
-          .POST(BodyPublishers.ofString("username=" + URLEncoder.encode(subject, StandardCharsets.UTF_8)))
-          .build(), BodyHandlers.ofByteArray());
-      assertEquals("/", done.uri().getPath(), "signing in leads to the app");
-      assertEquals(subject, get("/v1/me").json().get("subject").asText());
-    }
-
-    private HttpRequest.Builder request(String path) {
-      return HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + path));
-    }
-
-    private Reply send(HttpRequest.Builder request) throws IOException, InterruptedException {
-      HttpResponse<byte[]> r = http.send(request.build(), BodyHandlers.ofByteArray());
-      boolean isJson = r.headers().firstValue("Content-Type").orElse("").contains("json");
-      return new Reply(r.statusCode(), isJson ? JSON.readTree(r.body()) : null, r.body(), r);
-    }
-
-    Reply get(String path) throws IOException, InterruptedException {
-      return send(request(path));
-    }
-
-    private HttpRequest.Builder mutation(String path, String key) {
-      HttpRequest.Builder r = request(path);
-      cookies.getCookieStore().getCookies().stream().filter(c -> c.getName().equals("XSRF-TOKEN"))
-          .map(HttpCookie::getValue).findFirst().ifPresent(token -> r.header("X-XSRF-TOKEN", token));
-      return key == null ? r : r.header("Idempotency-Key", key);
-    }
-
-    Reply send(String path, String key, String version, Map<String, String> body) throws Exception {
-      HttpRequest.Builder r = mutation(path, key).header("Content-Type", "application/json");
-      if (version != null) {
-        r.header("If-Match", version);
-      }
-      return send(r.POST(BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
-    }
-
-    Reply submit(String key, ObjectNode body) throws IOException, InterruptedException {
-      return send(mutation("/v1/books/" + bookId + "/runs", key).header("Content-Type", "application/json")
-          .POST(BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
-    }
-
-    Reply upload(String key, Path folder) throws IOException, InterruptedException {
-      return post("/manifests", key, folder);
-    }
-
-    Reply preview(Path folder) throws IOException, InterruptedException {
-      return post("/manifests/preview", key(), folder);
-    }
-
-    private Reply post(String path, String key, Path folder) throws IOException, InterruptedException {
-      return post(path, key, folder, null);
-    }
-
-    Reply post(String path, String key, Path folder, String reason) throws IOException, InterruptedException {
-      String boundary = "atlas-" + UUID.randomUUID();
-      ByteArrayOutputStream body = new ByteArrayOutputStream();
-      try (Stream<Path> files = Files.list(folder)) {
-        for (Path file : files.sorted().toList()) {
-          String name = file.getFileName().toString();
-          body.writeBytes(("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
-              + (name.equals("manifest.json") ? "manifest" : "files") + "\"; filename=\"" + name
-              + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-          body.writeBytes(Files.readAllBytes(file));
-          body.writeBytes("\r\n".getBytes(StandardCharsets.UTF_8));
-        }
-      }
-      if (reason != null) {
-        body.writeBytes(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"reason\"\r\n\r\n" + reason
-            + "\r\n").getBytes(StandardCharsets.UTF_8));
-      }
-      body.writeBytes(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
-      return send(mutation("/v1/books/" + bookId + path, key)
-          .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-          .POST(BodyPublishers.ofByteArray(body.toByteArray())));
-    }
-  }
-
-  private static String key() {
-    return UUID.randomUUID().toString();
-  }
-
-  private long bookRevision() throws Exception {
-    return analyst.get("/v1/books").json().get("items").get(0).get("revision").asLong();
-  }
-
-  /** Imports a folder and returns the request that would run it. */
-  private ObjectNode imported(Path folder) throws Exception {
-    Reply r = operations.upload(key(), folder);
-    assertEquals(201, r.status(), () -> new String(r.body(), StandardCharsets.UTF_8));
-    JsonNode manifest = JSON.readTree(folder.resolve("manifest.json").toFile());
-    return JSON.createObjectNode()
-        .put("manifestId", r.json().get("manifestId").asText())
-        .put("openingDate", manifest.get("opening_session").asText())
-        .put("closingDate", manifest.get("closing_session").asText())
-        .put("knowledgeCutoff", manifest.get("knowledge_cutoff").asText())
-        .put("bookRevision", bookRevision());
-  }
-
-  private String accepted(Reply r) {
-    assertEquals(202, r.status(), () -> new String(r.body(), StandardCharsets.UTF_8));
-    return r.json().get("id").asText();
-  }
-
-  private JsonNode finished(String run) throws Exception {
-    for (int i = 0; i < 100; i++) {
-      JsonNode json = analyst.get(runPath(run)).json();
-      if (!Set.of("QUEUED", "RUNNING").contains(json.get("job").asText())) {
-        return json;
-      }
-      Thread.sleep(100);
-    }
-    throw new AssertionError("The run did not finish");
-  }
-
-  private String runPath(String run) {
-    return "/v1/books/" + bookId + "/runs/" + run;
-  }
-
-  private static <T> List<T> together(List<Callable<T>> work) throws Exception {
-    CountDownLatch start = new CountDownLatch(1);
-    try (ExecutorService pool = Executors.newFixedThreadPool(work.size())) {
-      List<Future<T>> futures = new ArrayList<>();
-      for (Callable<T> w : work) {
-        futures.add(pool.submit(() -> {
-          start.await();
-          return w.call();
-        }));
-      }
-      start.countDown();
-      List<T> results = new ArrayList<>();
-      for (Future<T> f : futures) {
-        results.add(f.get());
-      }
-      return results;
-    }
-  }
-
+/** C2 and D2. The HTTP contract. */
+class ApiIT extends ApiTestBase {
   @Test
   void aSetIsImportedCalculatedAndReadBack() throws Exception {
     Reply submitted = analyst.submit(key(), imported(dir));
@@ -614,7 +394,10 @@ class ApiIT extends DatabaseTestBase {
         "/v1/books/{bookId}/manifests/preview", "/v1/books/{bookId}/manifests/{manifestId}",
         "/v1/books/{bookId}/waiting",
         "/v1/books/{bookId}/runs", run, run + "/report", run + "/holdings", run + "/exceptions", run + "/drivers",
-        run + "/inputs", run + "/history", run + "/bridge", run + "/cash", run + "/risk", run + "/changes",
+        run + "/inputs", run + "/history", run + "/reviews", run + "/publications",
+        run + "/publications/{publicationId}", run + "/publications/{publicationId}/report.json",
+        run + "/publications/{publicationId}/report.html", "/v1/books/{bookId}/publications",
+        run + "/bridge", run + "/cash", run + "/risk", run + "/changes",
         run + "/instruments/{instrumentId}", run + "/scenarios", run + "/scenarios/{scenarioId}",
         run + "/exceptions/{exceptionId}", run + "/exceptions/{exceptionId}/comments",
         run + "/exceptions/{exceptionId}/assignments")), paths);
@@ -632,6 +415,7 @@ class ApiIT extends DatabaseTestBase {
         Map.of("equityShock", "0", "usdInGbpShock", "0")).json().get("id").asText();
     assertEquals(201, analyst.send(runPath(id) + "/exceptions/x1/comments", key(), null, Map.of("text", "Seen"))
         .status());
+    String publication = publish(id);
     JsonNode preview = api.get("components").get("schemas").get("PreviewView");
     JsonNode error = api.get("components").get("schemas").get("ErrorView");
     conforms(api, error, operations.upload(key(), EXAMPLES.resolve("batches-rejected")).json(), "error");
@@ -639,30 +423,17 @@ class ApiIT extends DatabaseTestBase {
     conforms(api, preview, operations.preview(EXAMPLES.resolve("batches-rejected")).json(), "preview");
     for (String path : paths) {
       JsonNode get = api.get("paths").get(path).get("get");
-      if (get == null || path.endsWith("/report")) {
+      if (get == null || path.contains("/report")) {
         continue;
       }
       JsonNode schema = get.get("responses").get("200").get("content").elements().next().get("schema");
       Reply reply = analyst.get(path.replace("{bookId}", bookId).replace("{runId}", id)
           .replace("{manifestId}", body.get("manifestId").asText()).replace("{instrumentId}", AAPL)
-          .replace("{exceptionId}", "x1").replace("{scenarioId}", scenario)
+          .replace("{exceptionId}", "x1").replace("{scenarioId}", scenario).replace("{publicationId}", publication)
           + (path.endsWith("/changes") ? "?since=" + id : ""));
       assertEquals(200, reply.status(), path);
       conforms(api, schema, reply.json(), path);
     }
-  }
-
-  private String calculated(Path folder) throws Exception {
-    String run = accepted(analyst.submit(key(), imported(folder)));
-    finished(run);
-    return run;
-  }
-
-  /** The line a source points at, so that a wrong file, row or line cannot pass. */
-  private String sourceLine(JsonNode source) throws IOException {
-    List<String> lines = Files.readAllLines(dir.resolve(source.get("file").asText()));
-    assertEquals(source.get("row").asInt() + 1, source.get("line").asInt());
-    return lines.get(source.get("line").asInt() - 1);
   }
 
   /** The D2 demonstration, part one: a dollar short, followed to the rows on both sides. */

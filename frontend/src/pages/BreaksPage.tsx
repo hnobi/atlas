@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { api, ApiError, type Exception, type Investigation } from '../api/client'
 import { describe, utc } from '../format'
+import { useRequestKey } from '../requestKey'
 import { Answer, Badge, Failure, PageTitle, TableBox } from '../ui'
 import { useRun } from './RunLayout'
 import { CashTrace, InstrumentTrace } from './Trace'
@@ -172,18 +173,6 @@ function People({ data }: { data: Investigation }) {
       {book.roles.includes('ANALYST') ? <Actions data={data} /> : <p>Commenting and assigning need the Analyst role.</p>}
     </>
   )
-}
-
-/** Keeps one key per distinct request, so repeating it after silence cannot add it twice. */
-function useRequestKey() {
-  const last = useRef({ request: '', key: '' })
-  return {
-    of: (request: string) => {
-      if (last.current.request !== request) last.current = { request, key: crypto.randomUUID() }
-      return last.current.key
-    },
-    done: () => (last.current = { request: '', key: '' }),
-  }
 }
 
 function Actions({ data }: { data: Investigation }) {

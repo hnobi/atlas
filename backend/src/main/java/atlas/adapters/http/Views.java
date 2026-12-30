@@ -7,12 +7,14 @@ import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.InvestigationStore.Scenario;
+import atlas.adapters.ReviewStore.Publication;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
 import atlas.adapters.http.ApiErrors.ProblemView;
 import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
+import atlas.application.ReviewService.Review;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
 import atlas.ingestion.Problem;
@@ -132,12 +134,13 @@ final class Views {
       @Schema(allowableValues = {"QUEUED", "RUNNING", "SUCCEEDED", "FAILED"}) String job,
       @Schema(allowableValues = {"INVALID", "BLOCKED", "READY_FOR_REVIEW"}) @Nullable String data,
       @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk,
+      @Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review,
       @Nullable UUID supersedes, @Nullable UUID supersededBy, boolean openingSuperseded, Instant recordedAt,
       String submittedBy) {
     static RunRow of(HistoryEntry r) {
       return new RunRow(r.runId(), r.manifestId(), r.openingSession(), r.closingSession(),
           r.knowledgeCutoff().toInstant(), r.revision(), r.jobState(), r.dataState(), r.riskState(),
-          r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.recordedAt().toInstant(),
+          r.reviewState(), r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.recordedAt().toInstant(),
           r.submittedBy());
     }
   }
@@ -153,7 +156,8 @@ final class Views {
   record RunView(UUID id, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff, int revision,
       @Schema(allowableValues = {"QUEUED", "RUNNING", "SUCCEEDED", "FAILED"}) String job,
       @Schema(allowableValues = {"INVALID", "BLOCKED", "READY_FOR_REVIEW"}) @Nullable String data,
-      @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk, String review, @Nullable UUID supersedes,
+      @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk,
+      @Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review, @Nullable UUID supersedes,
       @Nullable UUID supersededBy, boolean openingSuperseded, Instant recordedAt, String submittedBy,
       @Nullable UUID openedFrom, String currency, @Nullable String openingValue, @Nullable String netFlow,
       @Nullable String closingValue, @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
@@ -162,11 +166,45 @@ final class Views {
       HistoryEntry r = detail.run();
       JsonNode report = detail.result() == null ? JSON.createObjectNode() : read(detail.result().report());
       return new RunView(r.runId(), r.openingSession(), r.closingSession(), r.knowledgeCutoff().toInstant(),
-          r.revision(), r.jobState(), r.dataState(), r.riskState(), "DRAFT", r.supersedes(), r.supersededBy(),
+          r.revision(), r.jobState(), r.dataState(), r.riskState(), r.reviewState(), r.supersedes(), r.supersededBy(),
           r.openingSuperseded(), r.recordedAt().toInstant(), r.submittedBy(), r.previousRunId(),
           "GBP", text(report, "opening_gbp"),
           text(report, "flow_gbp"), text(report, "closing_gbp"), text(report, "pnl_gbp"),
           text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()));
+    }
+  }
+
+  record ReasonView(String code, String message) {}
+
+  /** Allowed if there are no reasons against it. */
+  record DecisionView(
+      @Schema(allowableValues = {"SUBMIT", "REJECT", "APPROVE", "PUBLISH"}) String action, boolean allowed,
+      List<ReasonView> reasons) {}
+
+  record ReviewEventView(UUID id, @Schema(allowableValues = {"SUBMIT", "REJECT", "APPROVE"}) String action,
+      String actor, @Nullable String comment, List<String> acknowledgedBreachIds, Instant decidedAt) {}
+
+  /** The replacement is a later revision's publication. Superseded without one means it is not published yet. */
+  record PublicationView(UUID id, UUID runId, LocalDate openingDate, LocalDate closingDate, int revision,
+      @Schema(allowableValues = {"CLEAR", "BREACH"}) String risk, String jsonSha256, String htmlSha256,
+      String approvedBy, String publishedBy, Instant publishedAt, boolean superseded, @Nullable UUID replacementId) {
+    static PublicationView of(Publication p) {
+      return new PublicationView(p.id(), p.runId(), p.openingSession(), p.closingSession(), p.revision(),
+          p.riskState(), p.jsonSha256(), p.htmlSha256(), p.approvedBy(), p.publishedBy(),
+          p.publishedAt().toInstant(), p.superseded(), p.replacement());
+    }
+  }
+
+  record ReviewView(@Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review,
+      String version, List<DecisionView> decisions, List<ReviewEventView> events,
+      @Nullable PublicationView publication) {
+    static ReviewView of(Review r) {
+      return new ReviewView(r.run().reviewState(), "\"" + r.version() + "\"",
+          r.options().stream().map(o -> new DecisionView(o.decision().name(), o.reasons().isEmpty(),
+              o.reasons().stream().map(x -> new ReasonView(x.code(), x.message())).toList())).toList(),
+          r.events().stream().map(e -> new ReviewEventView(e.id(), e.action(), e.actor(), e.comment(),
+              e.acknowledged(), e.decidedAt().toInstant())).toList(),
+          r.publication() == null ? null : PublicationView.of(r.publication()));
     }
   }
 

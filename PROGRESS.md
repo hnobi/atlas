@@ -1,6 +1,6 @@
 # Delivery log
 
-**Current stage: D2, complete and awaiting review.** In the browser, a cash discrepancy can be traced to its source rows, a shock tested and two revisions compared. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2, C1, C2 and D1 are merged, with no separate review recorded. There has been no pilot.
+**Current stage: D3, complete and awaiting review.** In two separate sessions, an analyst submits a run with a limit breach and a reviewer approves and publishes it. A review based on an old revision is refused. B2 stays open: the source mapping and the five-session replay are blocked until there is an authorised export, so the real-data gate is not passed. Stage A is reviewed. B1, B2, C1, C2, D1 and D2 are merged, with no separate review recorded. There has been no pilot.
 
 Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Python 3.15.3 on macOS. Commands are in README.md.
 
@@ -21,6 +21,8 @@ Evidence below was observed from 2026-12-28 to 2026-12-30 with JDK 21.0.4 and Py
 | D1 test strength | Seven deliberate faults. Six made a suite fail at once: retry with a new key, old rows under a new filter, private data kept after the session ends, blocked runs not first, preview without the role, API change not in the approved description. The seventh, one cache shared by all books, was not caught until a test was added. One-off, not saved | |
 | D2 | 147 unit tests, 45 on PostgreSQL (29 of them in `ApiIT`), 28 component tests and 6 browser tests passed. In Chrome against the packaged jar: a statement one dollar short is followed to `activity.csv` and `control-cash.csv`, assigned and commented on. Equity is shocked by −100% without changing the report. The corrected set makes revision 2, and the comparison shows the one changed cell, who imported it and why. Every driver shown is compared with the API's answer. Pages are checked with axe and for sideways scrolling at 1440 and 390 px, with screenshots of clear, breach, provisional and unavailable runs. The worked example's stress of £22,962.24 is unchanged, and the Python cross-check still agrees on 300 books, 259 CSV sets and 40 chains. A D1 database with a stored run was upgraded and read back | Review |
 | D2 test strength | Fourteen deliberate faults each made a suite fail: stale assignment accepted, scenario open to readers, unreproducible figures explained, fee left out of the cash trace, holdings sorted as text, comment on a missing exception, wrong source line, policy change not compared, one cache for all runs, stale result not marked, blocked not marked provisional, percent sent as given, header lost while sorting, amounts passed through a number. One-off, not saved | |
+| D3 | 147 unit tests, 56 on PostgreSQL (11 of them in `ReviewIT`), 32 component tests and 7 browser tests passed. In Chrome against the packaged jar, with four people signed in separately: a breach is acknowledged with a comment, a correction arrives first and the approval is refused, then the new revision is approved and published using the keyboard. The portfolio manager's download has the digest shown to the reviewer, and has the same bytes after a later correction. Two reviewers racing leave one decision, and two publishers leave one report. A database failure in the middle of publishing leaves nothing behind, and the same request then succeeds once. The report was read as an A4 PDF and at 390 px. The Python cross-check still agrees. A D2 database with a stored run was upgraded and the run recalculated to the same bytes | Review |
+| D3 test strength | Fifteen deliberate faults each made a suite fail: submitter may approve, calculator may approve, stale version accepted, breaches not acknowledged, superseded run approved, corrected opening ignored, blocked run submitted, waiting correction ignored, portfolio manager opens runs, comment becomes markup, download not recorded, acknowledgement kept after a change, retry with a new key, reason not shown, portfolio manager sent to the queue. One-off, not saved | |
 | B1 test strength | Six deliberate faults each made the suite fail: window including the opening close, settled cash accepted, independence, cutoff, splits or consecutive sessions ignored. One-off, not saved | |
 | Test strength | Four deliberate faults in throwaway copies each made the Java suite fail: flow at opening FX, limit treated as inclusive, breach hidden when blocked, cash given the equity shock. A one-off check: no script or output was saved | |
 
@@ -134,9 +136,33 @@ Each errs towards refusing the file. Confirm them against a real source in B2.
 | Assigning | Needs `If-Match` with the version seen, and fails with 412 if anyone added to the exception since. A comment does not need it |
 | Who can be assigned | Analysts and Operations on that book |
 | Reason for a correction | Asked for at import and optional. Sent in the form and not in the address, because addresses end up in logs |
-| Comparison titles | "As calculated first" and not "As originally published", because nothing can be published before D3 |
+| Comparison titles | "As calculated first", or "As originally published" once the earlier run has been published |
+
+## D3 choices where the contract is silent
+
+| Topic | Choice |
+|---|---|
+| Second person | Whoever calculated the run cannot approve it either, not only whoever submitted it. The approver may also publish |
+| What makes a review stale | Any change to the run or to its book, including another session being calculated. The page then clears the acknowledgements and keeps the comment |
+| Correction imported, not calculated | Submitting, approving and publishing wait until it is calculated |
+| Rejecting | Always possible for a submitted run, even one that has been superseded |
+| Withdrawing an approval | Not possible. A correction makes a new revision |
+| Review state | Worked out from the decisions and the publication, and stored nowhere else |
+| Artifacts | Both forms are stored in PostgreSQL in the same transaction as the publication. The contract's staging and cleanup steps are for object storage and are not needed here |
+| Published page | Made from the published JSON alone. It cannot say that it was replaced, because it never changes. The list of reports says so |
+| Access record | Whole reports only: the published page and JSON, and the stored report from the API. Opening a run on screen is not recorded |
+| List of reports | `GET /v1/books/{id}/publications` and the page `/books/{id}/published`, which the contract does not name. A portfolio manager needs a way to find reports |
 
 ## Remaining gaps
+
+D3:
+
+- If a correction turns out to be wrong, the original files cannot be made current again, so that version can never be approved. See the first point under D2. This needs a decision.
+- The access record can only be read in the database. There is no page or command for it, and no retention period.
+- Nobody is told that a run waits for review, or that a report they opened has been replaced.
+- In a busy book, each calculation makes open reviews stale. This is deliberate, but has not been tried with real users.
+- Printing was checked as a PDF made by Chrome, not on paper.
+- "Sessions" here means separate browser profiles on one machine, with the development sign-in.
 
 D2:
 
@@ -164,13 +190,12 @@ C2:
 - Sessions end after 30 idle minutes. The tests end them directly and do not wait.
 - The lease expiry after a kill is set by the test. Nobody waited the five minutes.
 - A job that fails for good can only be seen in the run list. There is no command to retry it.
-- Not built: reviews and publications (D3), and the record of who viewed a report. No rate limits.
+- No rate limits.
 
 C1:
 
 - The triggers stop ordinary changes. The table owner can still remove them, so a hosted setup needs a separate application role.
 - Going back to an earlier version of a file returns the old, superseded run instead of making it current again.
-- Not created yet: tables for reviews and publications, which D3 needs.
 
 B1 and B2:
 

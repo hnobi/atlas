@@ -11,6 +11,8 @@ import atlas.adapters.Database;
 import atlas.adapters.InvestigationStore;
 import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.InvestigationStore.Scenario;
+import atlas.adapters.ReviewStore;
+import atlas.adapters.ReviewStore.Access;
 import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
@@ -59,7 +61,7 @@ public final class BookService {
   /** The result is null until the run has been calculated. Owners are by exception ID. */
   public record RunDetail(HistoryEntry run, Result result, Map<String, String> owners) {}
 
-  private interface Store {
+  interface Store {
     UUID run(Connection c, GrantedBook book, long revision) throws SQLException;
   }
 
@@ -213,6 +215,16 @@ public final class BookService {
     return owners;
   }
 
+  /** The stored report for someone to keep. It is recorded who took it. */
+  public String export(String actor, UUID bookId, UUID runId) {
+    String report = report(actor, bookId, runId);
+    database.inTransaction(c -> {
+      ReviewStore.recordAccess(c, find(c, actor, bookId).organisationId(), runId, actor, Access.STORED_REPORT);
+      return null;
+    });
+    return report;
+  }
+
   /** The stored report, whatever its outcome. */
   public String report(String actor, UUID bookId, UUID runId) {
     Result result = run(actor, bookId, runId).result();
@@ -364,14 +376,14 @@ public final class BookService {
     });
   }
 
-  private static void requireProse(String text) {
+  static void requireProse(String text) {
     InvalidInputException.require(text != null && !text.isBlank() && text.length() <= 4000
         && text.chars().noneMatch(ch -> Character.isISOControl(ch) && ch != '\n' && ch != '\t')
         && StandardCharsets.UTF_8.newEncoder().canEncode(text), "Text must have 1 to 4000 ordinary characters");
   }
 
   /** Does the work and records its receipt in one transaction, or returns what the same request did before. */
-  private UUID once(RequestKey request, String payload, Action action, Store work) {
+  UUID once(RequestKey request, String payload, Action action, Store work) {
     return database.inTransaction(c -> {
       GrantedBook book = authorise(c, request.actor(), request.bookId(), action);
       long revision = BookStore.lock(c, request.bookId());
@@ -386,7 +398,7 @@ public final class BookService {
     });
   }
 
-  private static Optional<UUID> earlier(Connection c, RequestKey request, String payload) throws SQLException {
+  static Optional<UUID> earlier(Connection c, RequestKey request, String payload) throws SQLException {
     Optional<Receipt> receipt = BookStore.receipt(c, request);
     if (receipt.isPresent() && !receipt.get().payloadDigest().equals(payload)) {
       throw new RefusedException(Kind.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
@@ -424,18 +436,18 @@ public final class BookService {
     }
   }
 
-  private static RefusedException rejected(String code, String message) {
+  static RefusedException rejected(String code, String message) {
     return new RefusedException(Kind.REJECTED, code, message);
   }
 
-  private static HistoryEntry readable(Connection c, String actor, UUID bookId, UUID runId) throws SQLException {
+  static HistoryEntry readable(Connection c, String actor, UUID bookId, UUID runId) throws SQLException {
     if (!allows(find(c, actor, bookId), Action.READ)) {
       throw notFound();
     }
     return RunStore.run(c, bookId, runId).orElseThrow(BookService::notFound);
   }
 
-  private static GrantedBook authorise(Connection c, String actor, UUID bookId, Action action) throws SQLException {
+  static GrantedBook authorise(Connection c, String actor, UUID bookId, Action action) throws SQLException {
     GrantedBook book = find(c, actor, bookId);
     if (!allows(book, action)) {
       throw new RefusedException(Kind.FORBIDDEN, "ROLE_REQUIRED", "Your roles on this book do not allow this");
@@ -444,20 +456,20 @@ public final class BookService {
   }
 
   /** A book without a grant looks the same as one that does not exist. */
-  private static GrantedBook find(Connection c, String actor, UUID bookId) throws SQLException {
+  static GrantedBook find(Connection c, String actor, UUID bookId) throws SQLException {
     return BookStore.books(c, actor).stream().filter(b -> b.id().equals(bookId)).findFirst()
         .orElseThrow(BookService::notFound);
   }
 
-  private static boolean allows(GrantedBook book, Action action) {
+  static boolean allows(GrantedBook book, Action action) {
     return book.roles().stream().anyMatch(r -> BookRole.valueOf(r).allows(action));
   }
 
-  private static RefusedException notFound() {
+  static RefusedException notFound() {
     return new RefusedException(Kind.NOT_FOUND, "NOT_FOUND", "There is no such book or run");
   }
 
-  private static String digest(String text) {
+  static String digest(String text) {
     return SourceFile.of(text.getBytes(StandardCharsets.UTF_8)).sha256();
   }
 }

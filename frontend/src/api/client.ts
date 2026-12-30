@@ -25,6 +25,9 @@ export type Scenario = Schemas['ScenarioView']
 export type Changes = Schemas['ChangesView']
 export type Cell = Schemas['Cell']
 export type Figure = Schemas['Figure']
+export type Review = Schemas['ReviewView']
+export type Decision = Schemas['DecisionView']
+export type Publication = Schemas['PublicationView']
 type ErrorBody = Schemas['ErrorView']
 
 /** A refusal from the server. Status 0 means no answer arrived, so the outcome is unknown. */
@@ -107,6 +110,7 @@ export interface RunFilter {
   job?: Run['job']
   data?: Run['data']
   risk?: Run['risk']
+  review?: Run['review']
   from?: string
   to?: string
   submittedBy?: string
@@ -258,6 +262,35 @@ export const api = {
     answer(
       client.GET('/v1/books/{bookId}/runs/{runId}/changes', {
         params: { path: { bookId, runId: after }, query: { since: before } },
+        signal,
+      }),
+    ),
+
+  reviews: (bookId: string, runId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/runs/{runId}/reviews', { params: { path: { bookId, runId } }, signal })),
+
+  /** The version is that of the review the person was looking at. */
+  decide: (bookId: string, runId: string, key: string, version: string, body: Schemas['ReviewBody']) =>
+    answer(
+      client.POST('/v1/books/{bookId}/runs/{runId}/reviews', {
+        params: { path: { bookId, runId }, header: { 'Idempotency-Key': key, 'If-Match': version } },
+        body,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  publish: (bookId: string, runId: string, key: string, version: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/runs/{runId}/publications', {
+        params: { path: { bookId, runId }, header: { 'Idempotency-Key': key, 'If-Match': version } },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  publications: (bookId: string, cursor: string | undefined, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/publications', {
+        params: { path: { bookId }, query: { cursor: cursor === undefined ? undefined : Number(cursor) } },
         signal,
       }),
     ),

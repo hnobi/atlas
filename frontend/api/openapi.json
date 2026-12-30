@@ -218,6 +218,60 @@
         "tags" : [ "api-controller" ]
       }
     },
+    "/v1/books/{bookId}/publications" : {
+      "get" : {
+        "operationId" : "publications",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "query",
+          "name" : "cursor",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 50
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PageViewPublicationView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
     "/v1/books/{bookId}/runs" : {
       "get" : {
         "operationId" : "runs",
@@ -246,6 +300,13 @@
         }, {
           "in" : "query",
           "name" : "risk",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "review",
           "required" : false,
           "schema" : {
             "type" : "string"
@@ -1078,6 +1139,226 @@
         "tags" : [ "api-controller" ]
       }
     },
+    "/v1/books/{bookId}/runs/{runId}/publications" : {
+      "post" : {
+        "operationId" : "publish",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "If-Match",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PublicationView"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/publications/{publicationId}" : {
+      "get" : {
+        "operationId" : "publication",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "publicationId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PublicationView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/publications/{publicationId}/report.html" : {
+      "get" : {
+        "operationId" : "publishedPage",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "publicationId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "text/html;charset=UTF-8" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/publications/{publicationId}/report.json" : {
+      "get" : {
+        "operationId" : "publishedJson",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "publicationId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
     "/v1/books/{bookId}/runs/{runId}/report" : {
       "get" : {
         "operationId" : "report",
@@ -1122,6 +1403,118 @@
           }
         },
         "tags" : [ "api-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/runs/{runId}/reviews" : {
+      "get" : {
+        "operationId" : "review",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReviewView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      },
+      "post" : {
+        "operationId" : "decide",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "If-Match",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReviewBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/NoteAddedView"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "review-controller" ]
       }
     },
     "/v1/books/{bookId}/runs/{runId}/risk" : {
@@ -1602,6 +1995,25 @@
         },
         "required" : [ "text" ]
       },
+      "DecisionView" : {
+        "type" : "object",
+        "properties" : {
+          "action" : {
+            "type" : "string",
+            "enum" : [ "SUBMIT", "REJECT", "APPROVE", "PUBLISH" ]
+          },
+          "allowed" : {
+            "type" : "boolean"
+          },
+          "reasons" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ReasonView"
+            }
+          }
+        },
+        "required" : [ "action", "allowed", "reasons" ]
+      },
       "Driver" : {
         "type" : "object",
         "properties" : {
@@ -2073,6 +2485,21 @@
         },
         "required" : [ "items" ]
       },
+      "PageViewPublicationView" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PublicationView"
+            }
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "items" ]
+      },
       "PageViewRunRow" : {
         "type" : "object",
         "properties" : {
@@ -2245,6 +2672,59 @@
         },
         "required" : [ "code", "message" ]
       },
+      "PublicationView" : {
+        "type" : "object",
+        "properties" : {
+          "approvedBy" : {
+            "type" : "string"
+          },
+          "closingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "htmlSha256" : {
+            "type" : "string"
+          },
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "jsonSha256" : {
+            "type" : "string"
+          },
+          "openingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "publishedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "publishedBy" : {
+            "type" : "string"
+          },
+          "replacementId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "revision" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "risk" : {
+            "type" : "string",
+            "enum" : [ "CLEAR", "BREACH" ]
+          },
+          "runId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "superseded" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "approvedBy", "closingDate", "htmlSha256", "id", "jsonSha256", "openingDate", "publishedAt", "publishedBy", "revision", "risk", "runId", "superseded" ]
+      },
       "Quote" : {
         "type" : "object",
         "properties" : {
@@ -2293,6 +2773,95 @@
           }
         },
         "required" : [ "availableAt", "currency", "observedAt", "perEuro", "session", "source", "sourceId" ]
+      },
+      "ReasonView" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "code", "message" ]
+      },
+      "ReviewBody" : {
+        "type" : "object",
+        "properties" : {
+          "acknowledgedBreachIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "action" : {
+            "type" : "string",
+            "enum" : [ "SUBMIT", "REJECT", "APPROVE" ]
+          },
+          "comment" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "action" ]
+      },
+      "ReviewEventView" : {
+        "type" : "object",
+        "properties" : {
+          "acknowledgedBreachIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "action" : {
+            "type" : "string",
+            "enum" : [ "SUBMIT", "REJECT", "APPROVE" ]
+          },
+          "actor" : {
+            "type" : "string"
+          },
+          "comment" : {
+            "type" : "string"
+          },
+          "decidedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "acknowledgedBreachIds", "action", "actor", "decidedAt", "id" ]
+      },
+      "ReviewView" : {
+        "type" : "object",
+        "properties" : {
+          "decisions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DecisionView"
+            }
+          },
+          "events" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ReviewEventView"
+            }
+          },
+          "publication" : {
+            "$ref" : "#/components/schemas/PublicationView"
+          },
+          "review" : {
+            "type" : "string",
+            "enum" : [ "DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED" ]
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "decisions", "events", "review", "version" ]
       },
       "Risk" : {
         "type" : "object",
@@ -2407,6 +2976,10 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "review" : {
+            "type" : "string",
+            "enum" : [ "DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED" ]
+          },
           "revision" : {
             "type" : "integer",
             "format" : "int32"
@@ -2427,7 +3000,7 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "revision", "submittedBy" ]
+        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingSuperseded", "recordedAt", "review", "revision", "submittedBy" ]
       },
       "RunView" : {
         "type" : "object",
@@ -2495,7 +3068,8 @@
             "format" : "date-time"
           },
           "review" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED" ]
           },
           "revision" : {
             "type" : "integer",

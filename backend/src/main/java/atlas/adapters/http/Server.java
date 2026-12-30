@@ -4,6 +4,7 @@ import static atlas.domain.InvalidInputException.require;
 
 import atlas.adapters.Database;
 import atlas.application.BookService;
+import atlas.application.ReviewService;
 import atlas.application.RunService;
 import atlas.domain.InvalidInputException;
 import com.zaxxer.hikari.HikariDataSource;
@@ -116,7 +117,7 @@ public final class Server implements AutoCloseable {
 
   @Configuration(proxyBeanMethods = false)
   @EnableAutoConfiguration
-  @Import({SecurityConfiguration.class, ApiController.class, ApiErrors.class, TraceFilter.class,
+  @Import({SecurityConfiguration.class, ApiController.class, ReviewController.class, ApiErrors.class, TraceFilter.class,
       WebApp.class, OpenApi.class})
   static class Application {
     @Bean
@@ -132,6 +133,11 @@ public final class Server implements AutoCloseable {
     @Bean
     BookService bookService(Database database) {
       return new BookService(database);
+    }
+
+    @Bean
+    ReviewService reviewService(Database database) {
+      return new ReviewService(database);
     }
 
     @Bean(initMethod = "start", destroyMethod = "stop")

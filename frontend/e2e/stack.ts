@@ -48,6 +48,11 @@ export default async function start() {
     atlas('grant', ORGANISATION, 'Investigation book', 'ana', 'ANALYST')
     atlas('grant', ORGANISATION, 'Investigation book', 'rita', 'REVIEWER')
 
+    atlas('register', ORGANISATION, 'Approval book')
+    for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER'], ['mo', 'PORTFOLIO_MANAGER']] as const) {
+      atlas('grant', ORGANISATION, 'Approval book', who, role)
+    }
+
     const server = spawn(JAVA, ['-jar', JAR, 'serve'], { env, stdio: ['ignore', 'ignore', 'inherit'] })
     stops.push(() => server.kill())
     process.env.ATLAS_URL = `http://localhost:${web}`

@@ -150,8 +150,8 @@ rm -r $JARS; docker stop atlas-db atlas-login
 |---|---|
 | `OPERATIONS` | Import, read |
 | `ANALYST` | Run, read |
-| `REVIEWER` | Read. Approving comes with D3 |
-| `PORTFOLIO_MANAGER` | See the book, and published runs once publishing exists |
+| `REVIEWER` | Read, approve or reject a submitted run, and publish an approved one |
+| `PORTFOLIO_MANAGER` | See the book and its published reports, and nothing else |
 
 `atlas revoke` takes a role away from the next request on. The subject is the `sub` claim that `/v1/me` shows after sign-in. The generated API description is at `/v3/api-docs`.
 
@@ -192,6 +192,23 @@ The same discrepancy without a server exits 1:
 ```
 
 Comments, assignments and what-if scenarios need the `ANALYST` role, are stored beside the run and cannot be changed later. Explanations are recalculated from the stored files each time, and are refused if the figures differ from the stored report.
+
+## Approving and publishing (ticket D3)
+
+Build and start as above. If the database was made by an earlier version, run `atlas migrate` first. Publishing needs a second person, so give someone the reviewer role:
+
+```sh
+atlas grant "Example organisation" "Training mandate" rita REVIEWER
+atlas grant "Example organisation" "Training mandate" mo PORTFOLIO_MANAGER
+```
+
+1. As `olga`, import `example/batches`. As `ana`, calculate it, open the run, choose Review and submit it. Its limit breach does not prevent this.
+2. As `rita`, open the same page in another browser profile. Acknowledge the breach and write a comment, but do not approve yet.
+3. As `olga`, import a corrected set. When `rita` approves, the decision is refused, because the book has changed since she looked. Only the current revision can be approved.
+4. As `ana`, calculate the correction and submit it. As `rita`, approve and publish it.
+5. As `mo`, open the book. Only the published report is there, as a page to print and as JSON.
+
+Nobody can approve a run that they calculated or submitted, even with both roles. A run is published once, and the report keeps showing the breach. After a correction the original report stays as it was and is marked superseded.
 
 ## Claude Code
 
