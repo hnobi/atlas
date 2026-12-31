@@ -19,6 +19,7 @@ Terraform makes the service and its settings. After the first release it leaves 
 ## Consequences
 
 - Going back is one command and moves visitors only. A migration stays, so each release has to work with the database of the next one. A test holds this release to it.
+- The old server runs while the database is migrated. PostgreSQL refuses a prepared query once if a column was added, so the driver is set to ask again (`autosave=conservative`). Without it, people would see errors during such a release.
 - Whoever can change `main` can reach the data, because the pipeline can start any image with the rights of the owner.
 - The new server's worker calculates before anybody can reach it. It starts only after the recalculation has passed.
 - Everyone has to sign in again after a release, because sessions are in memory.

@@ -12,6 +12,7 @@ import java.util.Map;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.postgresql.ds.PGSimpleDataSource;
+import org.postgresql.jdbc.AutoSave;
 import org.postgresql.util.PSQLException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,6 +53,9 @@ public final class Database {
     source.setUrl(url);
     source.setUser(user);
     source.setPassword(password);
+    // A migration can add a column while an older server runs. PostgreSQL then refuses each query that this connection
+    // has prepared with the old columns, and the driver asks again. Nothing else is repeated.
+    source.setAutosave(AutoSave.CONSERVATIVE);
     return new Database(source, connections, Duration.ofSeconds(wait));
   }
 
