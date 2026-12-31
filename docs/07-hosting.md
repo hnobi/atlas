@@ -10,7 +10,7 @@ It is not for real records. Those have [conditions](spec/11-security.md#before-r
 |---|---|
 | Atlas | One Cloud Run service. It stops about 15 minutes after the last request, and there is never a second one |
 | Database | The smallest Cloud SQL with PostgreSQL 17, seven daily backups, protected against deletion. It has no public address, and connections are encrypted |
-| Jobs | `atlas-migrate`, `atlas-account`, `atlas-example`, and `atlas-command` for every other command |
+| Jobs | `atlas-migrate`, `atlas-account`, `atlas-example`, `atlas-check` for a new release, and `atlas-command` for every other command |
 | Secrets | Passwords made by Terraform and stored in Secret Manager only, not in its state |
 | Warnings by e-mail | An error in the log, more than 6 hours of running time in a day, and half, 80% and all of the budget |
 
@@ -96,17 +96,38 @@ gcloud run jobs execute atlas-command --region europe-west2 --wait \
 
 The roles are `OPERATIONS`, `ANALYST`, `REVIEWER` and `PORTFOLIO_MANAGER`. The person who approves must be a different one from the person who submitted. `revoke` takes the same words.
 
-## Update
+## Release a new version
 
-Repeat step 4. Then change the digest and run the jobs before the new server starts:
+```mermaid
+flowchart LR
+    B[Backup] --> M[Migrate] --> R[Recalculate<br/>stored runs] --> S[Start without<br/>visitors] --> T[Smoke test] --> V[Visitors]
+```
+
+If a step fails, visitors stay with the release they have. If the smoke test fails after they moved, they return to it.
+
+**By hand.** Build, scan and push the image as in step 4, then:
 
 ```sh
-gcloud sql backups create --instance atlas
-terraform -chdir=infra/cloud apply -target=google_cloud_run_v2_job.atlas
-gcloud run jobs execute atlas-migrate --region europe-west2 --wait
-terraform -chdir=infra/cloud apply
-checks/smoke.sh "$(terraform -chdir=infra/cloud output -raw address)"
+infra/deploy.sh "$IMAGE@sha256:…"
 ```
+
+**After every merge to `main`.** This is off until you turn it on:
+
+1. Look up the number of your repository: `curl -s https://api.github.com/repos/OWNER/atlas | jq .id`
+2. Add `github_repository = "THAT-NUMBER"` to `terraform.tfvars` and apply.
+3. On GitHub under *Settings, Secrets and variables, Actions, Variables*, add `GOOGLE_PROJECT` and `GOOGLE_PROVIDER`. The second is what `terraform -chdir=infra/cloud output -raw github_provider` prints. Neither is secret.
+
+To turn it off, delete `GOOGLE_PROVIDER`. **Whoever can change `main` can then reach the data**, so protect that branch first.
+
+A release signs everybody out. Its backup stays until you delete it, and costs a little. If you change a setting in Terraform, run `infra/deploy.sh` again with the same image, or nobody will see the change.
+
+## Go back
+
+```sh
+gcloud run services update-traffic atlas --region europe-west2 --to-tags previous=100
+```
+
+This moves visitors to the release before and leaves the database as it is. The next merge releases again, so correct `main` first.
 
 ## Remove it
 

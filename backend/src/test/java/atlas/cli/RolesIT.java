@@ -6,11 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import atlas.adapters.Database;
+import atlas.adapters.Rights;
 import atlas.adapters.http.Server;
 import atlas.domain.InvalidInputException;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -111,6 +113,26 @@ class RolesIT extends ApiTestBase {
 
     sql("drop schema public cascade; create schema public");
     assertEquals("This database has no tables yet. Run atlas migrate as its owner", refusal(hosted(environment)));
+  }
+
+  /** Going back to the release before moves visitors only. The database keeps what the next release added. */
+  @Test
+  void thisReleaseWorksWithTheDatabaseOfTheNextOne() throws Exception {
+    calculated(dir);
+    sql("alter table run add column added_later text; create table added_later (id int);"
+        + " grant select, insert on added_later to atlas_app;"
+        + " insert into flyway_schema_history (installed_rank, version, description, type, script, checksum,"
+        + " installed_by, execution_time, success) select max(installed_rank) + 1, '999', 'the next release', 'SQL',"
+        + " 'V999__the_next_release.sql', 1, 'atlas', 1, true from flyway_schema_history");
+
+    try (Connection c = Database.from(environment).open()) {
+      assertEquals(Rights.RESTRICTED, Rights.of(c)); // What a hosted server asks when it starts.
+    }
+    calculated(nextDay);
+    JsonNode verified = atlas("verify").json();
+    assertEquals("SOUND", verified.get("status").asText());
+    assertEquals(2, verified.get("runs_recalculated").asInt());
+    assertEquals(0, migrate().exit());
   }
 
   @Test

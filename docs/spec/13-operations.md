@@ -50,7 +50,7 @@ These are proposals for the first conversation with an owner. None is promised o
 | Worker died | Check attempts and lease | Wait five minutes. Look at the log only if the attempt repeats | One result |
 | Job failed three times | Read its trace | Fix, release, import again. There is no retry command yet | New run succeeds |
 | Database unreachable | Check Cloud SQL and connections | Atlas recovers by itself | `atlas status` is 0 |
-| Bad release | Move traffic back | Find out why the smoke test missed it | `atlas verify` SOUND |
+| Bad release | [Go back](../07-hosting.md#go-back) with one command | Find out why the smoke test missed it | `atlas verify` SOUND |
 | Failed migration | Stop. The old revision keeps serving | New migration, or restore the backup taken before it | Upgrade test covers it |
 | Suspected exposure | Revoke grants, end sessions, keep logs | Read the access record, tell the owner | Cause closed, access reviewed |
 | Secret leaked | Replace it | Check its use since | Old one refused |

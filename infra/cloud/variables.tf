@@ -25,12 +25,22 @@ variable "budget" {
 }
 
 variable "image" {
-  description = "Atlas in the registry of this project, by digest. Empty until it has been pushed the first time."
+  description = "The first release, by digest. Empty until it has been pushed. Later ones come from infra/deploy.sh."
   type        = string
   default     = null
   validation {
     condition     = var.image == null || can(regex("@sha256:[0-9a-f]{64}$", var.image))
     error_message = "Give the image by digest (…@sha256:…), so that what runs is what was scanned."
+  }
+}
+
+variable "github_repository" {
+  description = "Number of the GitHub repository whose main branch may deploy. Without it, only people can."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.github_repository == null || can(regex("^[0-9]+$", var.github_repository))
+    error_message = "Give the number of the repository and not its name, which somebody else could take later."
   }
 }
 
