@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # On main, the next one waits: a release may be on its way.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   backend:
@@ -109,3 +110,41 @@ jobs:
         with: { persist-credentials: false }
       - name: Check what would be created, without an account
         run: checks/check-cloud.sh
+      - name: Try good and broken releases on a pretended Google Cloud
+        run: python3 -m unittest -v test_deploy
+        working-directory: checks
+
+  deploy:
+    name: Deploy
+    needs: [backend, frontend, browser, api, image, cloud]
+    # Off until the repository has this variable. See docs/07-hosting.md.
+    if: github.ref == 'refs/heads/main' && vars.GOOGLE_PROVIDER != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # To prove to Google which repository this is. There is no key.
+    env:
+      IMAGE: europe-west2-docker.pkg.dev/${{ vars.GOOGLE_PROJECT }}/atlas/atlas:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      CLOUDSDK_CORE_PROJECT: ${{ vars.GOOGLE_PROJECT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - name: Build the image
+        run: docker build -f infra/Dockerfile -t "$IMAGE" .
+      - name: Scan it
+        run: checks/scan.sh "$IMAGE"
+      - name: Sign in to Google
+        run: |
+          gcloud iam workload-identity-pools create-cred-config "$PROVIDER" --output-file="$RUNNER_TEMP/google.json" \
+            --service-account="atlas-deploy@$CLOUDSDK_CORE_PROJECT.iam.gserviceaccount.com" \
+            --credential-source-url="$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://iam.googleapis.com/$PROVIDER" \
+            --credential-source-headers="Authorization=Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --credential-source-type=json --credential-source-field-name=value
+          gcloud auth login --cred-file="$RUNNER_TEMP/google.json" --quiet
+          gcloud auth configure-docker europe-west2-docker.pkg.dev --quiet
+        env: { PROVIDER: "${{ vars.GOOGLE_PROVIDER }}" }
+      - name: Push the image that was scanned, and release it by its digest
+        run: |
+          docker push --quiet "$IMAGE"
+          infra/deploy.sh "$(docker inspect --format '{{ range .RepoDigests }}{{ println . }}{{ end }}' "$IMAGE" | grep "^${IMAGE%:*}@")"

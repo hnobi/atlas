@@ -86,16 +86,19 @@ flowchart LR
     SC --> P[Push by digest]
     P --> BK[Backup]
     BK --> MG[Migrate job]
-    MG --> DT[Deploy without traffic]
+    MG --> RC[Recalculate stored runs]
+    RC --> DT[Deploy without traffic]
     DT --> SM[Smoke test on its own URL]
     SM --> SW[Move traffic]
     SW -->|failure| RB[Traffic to previous revision]
 ```
 
+Built and [off until it is turned on](../07-hosting.md#release-a-new-version). See decision [0020](../adr/0020-release-in-steps.md).
+
 - GitHub signs in through workload identity federation, limited by numeric repository ID and to `main`. No service account keys exist.
 - Four service accounts: deploy, runtime, migrate, and one for Terraform run by a person.
 - The operational environment uses the same digest, after approval in a GitHub environment.
-- The smoke test signs in as a test person, reads a known run and recalculates it.
+- The smoke test does not sign in, because the pipeline would need the password of a Google account. A job recalculates every stored run instead, before the new release starts.
 - A revision without traffic still runs its worker. That is safe through leases, and is one more reason why schemas must stay compatible with the previous release.
 - Rolling back moves traffic. It never reverses a migration.
 - Terraform holds projects, database, service, accounts, secrets' names (not values), alerts and budget.

@@ -16,11 +16,23 @@ mock_provider "google" {
 mock_provider "random" {}
 override_resource {
   target = google_service_account.atlas["server"]
-  values = { email = "server@example.com", member = "serviceAccount:server@example.com" }
+  values = { name = "projects/atlas-example/serviceAccounts/server@example.com", email = "server@example.com", member = "serviceAccount:server@example.com" }
 }
 override_resource {
   target = google_service_account.atlas["owner"]
-  values = { email = "owner@example.com", member = "serviceAccount:owner@example.com" }
+  values = { name = "projects/atlas-example/serviceAccounts/owner@example.com", email = "owner@example.com", member = "serviceAccount:owner@example.com" }
+}
+override_resource {
+  target = google_service_account.deploy
+  values = { name = "projects/atlas-example/serviceAccounts/deploy@example.com", member = "serviceAccount:deploy@example.com" }
+}
+override_resource {
+  target = google_iam_workload_identity_pool.github
+  values = { name = "projects/123456789/locations/global/workloadIdentityPools/github" }
+}
+override_resource {
+  target = google_project_iam_custom_role.backup
+  values = { name = "projects/atlas-example/roles/atlasBackup" }
 }
 
 variables {
@@ -44,6 +56,12 @@ run "an_image_needs_its_digest" {
     sign_in_client = "client"
   }
   expect_failures = [var.image]
+}
+
+run "a_repository_is_a_number" {
+  command = plan
+  variables { github_repository = "someone/atlas" }
+  expect_failures = [var.github_repository]
 }
 
 run "a_service_needs_a_sign_in_client" {
@@ -107,5 +125,42 @@ run "the_test_environment" {
   assert {
     condition     = one([for e in google_cloud_run_v2_service.atlas[0].template[0].containers[0].env : e.value if e.name == "ATLAS_ENVIRONMENT"]) == "test"
     error_message = "Development sign-in must be impossible here"
+  }
+}
+
+run "without_a_repository_nobody_but_people_deploy" {
+  command = plan
+  assert {
+    condition     = length(google_iam_workload_identity_pool.github) + length(google_service_account.deploy) + length(google_project_iam_member.deploy) == 0
+    error_message = "The pipeline must be off unless it is asked for"
+  }
+}
+
+run "the_pipeline" {
+  command = apply
+  variables {
+    image             = "atlas@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    sign_in_client    = "client"
+    github_repository = "42"
+  }
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.checks[0].attribute_condition == "assertion.repository_id == '42' && assertion.ref == 'refs/heads/main' && assertion.workflow_ref.endsWith('/.github/workflows/checks.yml@refs/heads/main')"
+    error_message = "Only the checks on main of this one repository may deploy"
+  }
+  assert {
+    condition     = endswith(google_service_account_iam_member.github[0].member, "/attribute.repository_id/42")
+    error_message = "Another repository could use the account"
+  }
+  assert {
+    condition     = toset([for m in google_project_iam_member.deploy : m.role]) == toset(["roles/run.developer", google_project_iam_custom_role.backup[0].name])
+    error_message = "The pipeline may do more in the project than it needs"
+  }
+  assert {
+    condition     = toset(google_project_iam_custom_role.backup[0].permissions) == toset(["cloudsql.backupRuns.create", "cloudsql.backupRuns.get", "cloudsql.instances.get"])
+    error_message = "The pipeline may only make backups"
+  }
+  assert {
+    condition     = !contains([for m in google_secret_manager_secret_iam_member.read : m.member], google_service_account.deploy[0].member)
+    error_message = "The pipeline must not read a secret itself"
   }
 }

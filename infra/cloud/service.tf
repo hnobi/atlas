@@ -38,6 +38,12 @@ locals {
       settings = merge(local.database, { ATLAS_DB_USER = "atlas_server" })
       secrets  = { ATLAS_DB_PASSWORD = "server" }
     }
+    # Recalculates every stored run with a new release, before that one starts.
+    check = {
+      runs_as  = "server", image = var.image, command = null, args = ["verify"]
+      settings = merge(local.database, { ATLAS_DB_USER = "atlas_server" })
+      secrets  = { ATLAS_DB_PASSWORD = "server" }
+    }
     # The fabricated example, without runs: people import the files themselves.
     example = {
       runs_as = "server", image = var.image, args = null
@@ -62,8 +68,8 @@ locals {
 data "google_project" "this" {}
 
 resource "google_project_service" "used" {
-  for_each = toset(["artifactregistry", "billingbudgets", "compute", "logging", "monitoring", "run", "secretmanager",
-  "servicenetworking", "sqladmin"])
+  for_each = toset(["artifactregistry", "billingbudgets", "compute", "iam", "iamcredentials", "logging", "monitoring",
+  "run", "secretmanager", "servicenetworking", "sqladmin", "sts"])
   service            = "${each.value}.googleapis.com"
   disable_on_destroy = false
 }
@@ -72,7 +78,7 @@ resource "google_artifact_registry_repository" "atlas" {
   repository_id = "atlas"
   format        = "DOCKER"
   location      = var.region
-  docker_config { immutable_tags = true }
+  # Tags may move, or old images could never be deleted. Nothing is deployed by its tag.
   vulnerability_scanning_config { enablement_config = "DISABLED" } # Costs per image, and checks/scan.sh does it.
   cleanup_policies {
     id     = "keep-recent"
@@ -169,6 +175,8 @@ resource "google_cloud_run_v2_service" "atlas" {
       }
     }
   }
+  # infra/deploy.sh decides which release runs and who sees it. A setting changed here needs it afterwards.
+  lifecycle { ignore_changes = [client, client_version, traffic, template[0].containers[0].image] }
   depends_on = [google_secret_manager_secret_iam_member.read, google_secret_manager_secret_version.database]
 }
 
@@ -231,6 +239,8 @@ resource "google_cloud_run_v2_job" "atlas" {
       }
     }
   }
+  # As above. This holds for the image of atlas-account too: to change that one, use -replace.
+  lifecycle { ignore_changes = [client, client_version, template[0].template[0].containers[0].image] }
   depends_on = [google_secret_manager_secret_iam_member.read, google_secret_manager_secret_version.database,
   google_sql_user.owner, google_sql_database.atlas]
 }
