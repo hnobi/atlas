@@ -1,5 +1,7 @@
 # Atlas
 
+[![Checks](https://github.com/hnobi/atlas/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/hnobi/atlas/actions/workflows/checks.yml)
+
 **End-of-day portfolio valuation, P&L explanation and reconciliation, where every figure can be traced to its source row and replayed.**
 
 Atlas rebuilds a portfolio's closing book from its opening positions and the day's activity, then compares it with an independently supplied statement. It explains what moved the value, checks concentration and stress, and lets a report out only after a second person approves that exact calculation.
@@ -8,7 +10,7 @@ Java 21 · Spring Boot · PostgreSQL 17 · React 19 and TypeScript · Docker
 
 > **Status:** a complete working build, tested on fabricated data. It has not been used with real client records, piloted or independently reviewed. See [Limitations](#limitations).
 
-![Value and P&L of a run, with a driver opened down to its source rows](docs/images/value-and-pnl.png)
+![A cash difference is traced to its rows, the source is corrected and the two revisions are compared](docs/images/demo.gif)
 
 ## The problem
 
@@ -45,6 +47,10 @@ docker compose -f infra/compose.yaml --profile sample down -v   # stops it and d
 ```
 
 ## What it looks like
+
+**What moved the value, down to the source rows.**
+
+![Value and P&L of a run, with a driver opened down to its source rows](docs/images/value-and-pnl.png)
 
 **A one-dollar difference, traced to the entries behind it.** Nothing can be edited here: a correction is a new set of files.
 
@@ -91,7 +97,7 @@ It is one deployable application with one database. The calculation is plain Jav
 | Leased jobs with fencing tokens in PostgreSQL | A killed worker leaves nothing half-written, and no message broker is needed for a daily workload |
 | No Kafka or Kubernetes | Nothing measured so far needs them |
 
-[More on the design](docs/04-engineering.md), including the data model, concurrency and access rules.
+The [decision records](docs/adr/README.md) give the reasons, the costs and the alternatives. [More on the design](docs/04-engineering.md), including the data model, concurrency and access rules.
 
 ## The calculation
 
@@ -108,7 +114,7 @@ It is one deployable application with one database. The calculation is plain Jav
 
 The [calculation contract](docs/01-product.md#4-worked-close-with-historical-observations) works this example through by hand. Its prices and exchange rates are [published historical values](Sources.md). The positions, trades and limits are invented.
 
-`close.py` is a second implementation in Python. Java and Python agree on 300 generated books, 259 generated CSV sets and 40 chains of five linked sessions, including the ones that must be refused.
+[`model-validation/close.py`](model-validation/close.py) is a second implementation in Python. Java and Python agree on 300 generated books, 259 generated CSV sets and 40 chains of five linked sessions, including the ones that must be refused.
 
 ## Testing
 
@@ -124,7 +130,7 @@ The [calculation contract](docs/01-product.md#4-worked-close-with-historical-obs
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)      # macOS; elsewhere point it at a JDK 21
 (cd frontend && npm ci && npm test && npm run build)
 (cd backend && ./mvnw clean verify)                   # needs Docker
-python3 tests/crosscheck_java.py                      # Java against Python
+python3 model-validation/tests/crosscheck_java.py     # Java against Python
 (cd frontend && npm run e2e)                          # needs Docker and Chrome
 ```
 
@@ -176,6 +182,11 @@ The first measurement took 8.4 s for the bridge. The cause was a repeated search
 | [Workspace](docs/03-workspace.md) | Screens and interaction rules |
 | [Engineering](docs/04-engineering.md) | Data model, concurrency, access and API examples |
 | [Delivery and operations](docs/05-delivery.md) | Architecture decisions, testing and incidents |
+| [Decision records](docs/adr/README.md) | Seven choices, with what each one costs |
 | [Running and operating](docs/06-running.md) | Every command, with walkthroughs |
 | [OpenAPI description](frontend/api/openapi.json) | The HTTP API. A test fails if the server differs from it |
 | [Sources](Sources.md) | Where the prices, rates and ideas come from |
+
+## Licence
+
+[MIT](LICENSE)
