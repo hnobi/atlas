@@ -111,7 +111,7 @@ public final class Trace {
       return List.of(currencyLine());
     }
     List<Amount> amounts = amounts().get(name);
-    require(amounts != null, "driver must be FLOWS, MARKET, EXECUTION, INCOME, FEES or CURRENCY");
+    require(amounts != null, "driver must be FLOWS, MARKET, EXECUTION, INCOME, INTEREST, FEES, TAXES or CURRENCY");
     return amounts.stream()
         .sorted(Comparator.comparing((Amount a) -> a.usd().abs()).reversed().thenComparing(Amount::label))
         .map(a -> new Line(a.label(), a.calculation(), plain(a.usd()),
@@ -124,6 +124,8 @@ public final class Trace {
     List<Amount> execution = new ArrayList<>();
     List<Amount> income = new ArrayList<>();
     List<Amount> fees = new ArrayList<>();
+    List<Amount> interest = new ArrayList<>();
+    List<Amount> taxes = new ArrayList<>();
     for (Instrument i : result.book().instruments()) {
       if (i.openingUnits().signum() != 0) {
         market.add(new Amount(i.id(), plain(i.openingUnits()) + " × (" + plain(i.closingPrice()) + " − "
@@ -148,17 +150,32 @@ public final class Trace {
             fees.add(new Amount(label, "−" + plain(t.fee()), t.fee().negate(), List.of(source)));
           }
         }
+        case Event.CashEntry e -> (switch (e.kind()) {
+          case FEE -> fees;
+          case INTEREST -> interest;
+          case TAX -> taxes;
+        }).add(new Amount(e.instrumentId() == null ? e.id() : e.id() + " " + e.instrumentId(), plain(e.amount()),
+            e.amount(), List.of(source)));
       }
     }
-    return Map.of("FLOWS", flows, "MARKET", market, "EXECUTION", execution, "INCOME", income, "FEES", fees);
+    return Map.of("FLOWS", flows, "MARKET", market, "EXECUTION", execution, "INCOME", income, "FEES", fees,
+        "INTEREST", interest, "TAXES", taxes);
   }
 
   public Bridge bridge() {
     Map<String, List<Amount>> amounts = amounts();
     Attribution a = valuation.attribution();
-    List<Driver> drivers = List.of(driver("MARKET", amounts, a.market()), driver("EXECUTION", amounts, a.execution()),
-        driver("INCOME", amounts, a.income()), driver("FEES", amounts, a.fees()),
-        new Driver("CURRENCY", null, display(a.currency())));
+    List<Driver> drivers = new ArrayList<>(List.of(driver("MARKET", amounts, a.market()),
+        driver("EXECUTION", amounts, a.execution()), driver("INCOME", amounts, a.income())));
+    // Only if there are any, so a run of method 1, which cannot have them, is explained as it always was.
+    if (!amounts.get("INTEREST").isEmpty()) {
+      drivers.add(driver("INTEREST", amounts, a.interest()));
+    }
+    drivers.add(driver("FEES", amounts, a.fees()));
+    if (!amounts.get("TAXES").isEmpty()) {
+      drivers.add(driver("TAXES", amounts, a.taxes()));
+    }
+    drivers.add(new Driver("CURRENCY", null, display(a.currency())));
     BigDecimal shown = drivers.stream().map(d -> new BigDecimal(d.gbp())).reduce(BigDecimal.ZERO, BigDecimal::add);
     return new Bridge(set.calendar().zone().getId(), set.calendar().closeOf(opening), set.calendar().closeOf(closing),
         plain(valuation.openingUsd()), display(valuation.openingGbp()), plain(valuation.ledger().netFlow()),
@@ -225,6 +242,12 @@ public final class Trace {
           effect = i.amount();
           calculation = plain(i.amount());
         }
+        case Event.CashEntry e -> {
+          type = e.kind().name();
+          instrument = e.instrumentId();
+          effect = e.amount();
+          calculation = plain(e.amount());
+        }
         case Event.Trade t -> {
           type = "TRADE";
           instrument = t.instrumentId();
@@ -257,6 +280,8 @@ public final class Trace {
             plain(units), source(t)));
       } else if (event instanceof Event.Income i && i.instrumentId().equals(id)) {
         steps.add(new UnitStep(i.id(), at, "INCOME", null, null, null, plain(i.amount()), plain(units), source(i)));
+      } else if (event instanceof Event.CashEntry e && id.equals(e.instrumentId())) {
+        steps.add(new UnitStep(e.id(), at, e.kind().name(), null, null, null, plain(e.amount()), plain(units), source(e)));
       }
     }
     BigDecimal expected = valuation.ledger().units().get(id);

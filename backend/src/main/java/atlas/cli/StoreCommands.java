@@ -11,12 +11,15 @@ import atlas.adapters.http.Server;
 import atlas.application.BookRole;
 import atlas.application.BookService;
 import atlas.application.Build;
+import atlas.application.MethodSwitch;
 import atlas.application.RunService;
 import atlas.application.ScheduleService;
 import atlas.application.ScheduleService.Verified;
 import atlas.domain.InvalidInputException;
+import atlas.ingestion.Problem;
 import atlas.ingestion.SourceFile;
 import atlas.report.ReportWriter;
+import atlas.report.Timing;
 import atlas.report.ValidationWriter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -37,12 +40,13 @@ import java.util.function.Consumer;
 /** The commands that need a database. */
 final class StoreCommands {
   static final Set<String> NAMES = Set.of(
-      "migrate", "register", "register-policy", "register-calendar", "submit", "work", "show", "history", "recheck", "grant", "revoke", "serve",
+      "migrate", "register", "register-policy", "register-calendar", "submit", "work", "show", "history", "recheck", "use-method", "check-method", "grant", "revoke", "serve",
       "schedule", "unschedule", "check", "status", "verify");
   static final String USAGE = "Stored runs: atlas migrate, register <organisation> <book>,"
       + " register-policy <organisation> <book> <policy.json>,"
       + " register-calendar <organisation> <book> <calendar.json>, submit <manifest.json>,"
       + " work, show <run>, history <organisation> <book>, recheck <run>,"
+      + " check-method <organisation> <book> <method>, use-method <organisation> <book> <method> <first session>,"
       + " grant or revoke <organisation> <book> <subject> <role>, serve,"
       + " schedule <organisation> <book> <calendar.json> <first session> <deadline after close, such as PT6H> <inbox>,"
       + " unschedule <organisation> <book>, check, status, or verify";
@@ -53,6 +57,7 @@ final class StoreCommands {
   private final Database database;
   private final RunService runs;
   private final ScheduleService schedules;
+  private final MethodSwitch methods;
   private final PrintStream out;
 
   StoreCommands(Map<String, String> environment, PrintStream out) {
@@ -60,6 +65,7 @@ final class StoreCommands {
     this.database = Database.from(environment);
     this.runs = new RunService(database);
     this.schedules = new ScheduleService(database, Clock.systemUTC());
+    this.methods = new MethodSwitch(database, runs);
     this.out = out;
   }
 
@@ -67,8 +73,8 @@ final class StoreCommands {
     int expected = switch (command) {
       case "migrate", "work", "serve", "check", "status", "verify" -> 0;
       case "schedule" -> 6;
-      case "grant", "revoke" -> 4;
-      case "register-policy", "register-calendar" -> 3;
+      case "grant", "revoke", "use-method" -> 4;
+      case "register-policy", "register-calendar", "check-method" -> 3;
       case "register", "history", "unschedule" -> 2;
       default -> 1;
     };
@@ -95,6 +101,11 @@ final class StoreCommands {
       case "show" -> show(runId(args.getFirst()));
       case "history" -> history(args.get(0), args.get(1));
       case "recheck" -> recheck(runId(args.getFirst()));
+      case "check-method" -> checkMethod(args.get(0), args.get(1), method(args.get(2)));
+      case "use-method" -> {
+        methods.use(args.get(0), args.get(1), method(args.get(2)), date(args.get(3)));
+        yield print(status("REGISTERED"));
+      }
       case "grant", "revoke" -> changeGrant(command, args.get(0), args.get(1), args.get(2), role(args.get(3)));
       case "serve" -> serve();
       case "schedule" -> schedule(args);
@@ -153,14 +164,16 @@ final class StoreCommands {
 
   private int verify() {
     Verified v = schedules.verify();
-    ObjectNode root = status(v.sound() ? "SOUND" : "DAMAGED")
+    ObjectNode root = status(v.sound() ? "SOUND" : v.damaged() ? "DAMAGED" : "INCOMPLETE")
         .put("files_checked", v.stored().files())
         .put("files_damaged", v.stored().damaged())
-        .put("runs_recalculated", v.runs())
+        .put("runs_recalculated", v.runs() - v.unconfirmed().unsupported().size())
         .put("latest_import", time(v.stored().latestImport()))
         .put("latest_run", time(v.stored().latestRun()));
     ArrayNode different = root.putArray("runs_that_differ");
-    v.unreproducible().forEach(id -> different.add(id.toString()));
+    v.unconfirmed().different().forEach(id -> different.add(id.toString()));
+    ArrayNode unsupported = root.putArray("runs_of_unsupported_methods");
+    v.unconfirmed().unsupported().forEach(id -> unsupported.add(id.toString()));
     print(root);
     return v.sound() ? Main.READY : Main.BLOCKED;
   }
@@ -239,12 +252,18 @@ final class StoreCommands {
     ObjectNode root = JSON.createObjectNode();
     ArrayNode list = root.putArray("runs");
     for (HistoryEntry r : runs.history(organisation, book)) {
+      Timing t = Timing.of(r);
       list.addObject()
           .put("run_id", r.runId().toString())
           .put("opening_session", r.openingSession().toString())
           .put("closing_session", r.closingSession().toString())
           .put("revision", r.revision())
           .put("recorded_at", r.recordedAt().toInstant().toString())
+          .put("knowledge_cutoff", t.declaredCutoff().toString())
+          .put("ingested_at", text(t.ingestedAt()))
+          .put("ingestion_delay", text(t.delay()))
+          .put("ingestion_delay_text", t.delayText())
+          .put("calculated_at", text(t.calculatedAt()))
           .put("supersedes", text(r.supersedes()))
           .put("superseded_by", text(r.supersededBy()))
           .put("opened_from", text(r.previousRunId()))
@@ -256,6 +275,7 @@ final class StoreCommands {
           .put("data_state", r.dataState())
           .put("risk_state", r.riskState())
           .put("manifest_sha256", r.manifestSha256())
+          .put("method", r.method())
           .put("build_version", r.buildVersion())
           .put("submitted_by", r.submittedBy());
     }
@@ -271,6 +291,47 @@ final class StoreCommands {
     return r.matches() ? Main.READY : Main.BLOCKED;
   }
 
+  /** Exit 1 if the method would refuse a session or say something else about it. */
+  private int checkMethod(String organisation, String book, int method) {
+    MethodSwitch.Check check = methods.check(organisation, book, method);
+    ObjectNode root = status(check.same() ? "SAME" : "DIFFERS").put("method", method)
+        .put("sessions_checked", check.sessions().size())
+        .put("sessions_refused", check.sessions().stream().filter(MethodSwitch.Session::refused).count())
+        .put("sessions_without_figures", check.withoutFigures());
+    ArrayNode sessions = root.putArray("sessions");
+    for (MethodSwitch.Session s : check.sessions()) {
+      ObjectNode node = sessions.addObject().put("closing_session", s.closing().toString())
+          .put("run_id", s.runId().toString()).put("calculated_with", s.method())
+          .put("status", s.refused() ? "REFUSED" : s.differences().isEmpty() ? "SAME" : "DIFFERS");
+      if (s.reason() != null) {
+        node.put("reason", s.reason());
+      }
+      ArrayNode errors = node.putArray("errors");
+      for (Problem p : s.problems()) {
+        errors.addObject().put("code", p.code().name()).put("file", p.file()).put("row", p.row())
+            .put("message", p.message());
+      }
+      ArrayNode differences = node.putArray("differences");
+      s.differences().forEach(d -> differences.addObject()
+          .put("field", d.field()).put("before", d.before()).put("after", d.after()));
+    }
+    print(root);
+    return check.same() ? Main.READY : Main.BLOCKED;
+  }
+
+  private static int method(String text) {
+    require(text.matches("[1-9][0-9]{0,2}"), "The method must be a number, such as 2");
+    return Integer.parseInt(text);
+  }
+
+  private static LocalDate date(String text) {
+    try {
+      return LocalDate.parse(text);
+    } catch (DateTimeParseException e) {
+      throw new InvalidInputException("Give the first session as YYYY-MM-DD");
+    }
+  }
+
   private int print(ObjectNode node) {
     out.print(ReportWriter.render(node));
     return Main.READY;
@@ -280,8 +341,8 @@ final class StoreCommands {
     return JSON.createObjectNode().put("status", status);
   }
 
-  private static String text(UUID id) {
-    return id == null ? null : id.toString();
+  private static String text(Object value) {
+    return value == null ? null : value.toString();
   }
 
   private static UUID runId(String text) {

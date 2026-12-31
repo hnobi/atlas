@@ -14,6 +14,8 @@ COPY --from=web /src/frontend/dist /src/frontend/dist
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -Dmaven.test.skip=true
 
 FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
+# Fixes reach Alpine before they reach the image above. That one also brings tools for its own making.
+RUN apk upgrade --no-cache && apk del --no-cache gnupg openssl
 COPY --from=jar /src/backend/target/atlas.jar /opt/atlas.jar
 COPY infra/atlas.sh /usr/local/bin/atlas
 USER 10001:10001

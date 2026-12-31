@@ -1,0 +1,80 @@
+# Database and migrations
+
+PostgreSQL 17 and Flyway stay. The present design is sound: composite keys that include the organisation, append-only triggers, unconstrained `numeric`, and one place for each state.
+
+## New tables
+
+```mermaid
+erDiagram
+    ORGANISATION ||--o{ BOOK : has
+    ORGANISATION ||--o{ SOURCE : registers
+    SOURCE ||--o{ SOURCE_VERSION : "declared as"
+    SOURCE ||--o{ MAPPING_VERSION : "read with"
+    SOURCE ||--o{ RAW_FILE : delivered
+    RAW_FILE ||--o{ RAW_FILE_USE : "mapped into"
+    BOOK ||--o{ WORKSPACE : drafts
+    WORKSPACE ||--o{ RAW_FILE_USE : collects
+    WORKSPACE |o--o| MANIFEST : "confirmed as"
+    MANIFEST ||--o{ RUN : calculated
+    RUN ||--|| RUN_RESULT : has
+    RUN_RESULT ||--o{ CASH_RESULT : "per currency"
+    RUN_RESULT ||--o{ HOLDING_RESULT : "per instrument"
+    RUN_RESULT ||--o| RUN_MEASURE : "unrounded totals"
+    SOURCE ||--o{ OBSERVATION : supplies
+```
+
+| Table | Purpose | Changes |
+|---|---|---|
+| `run.method` | Method of the run. Existing rows are 1. **Built** (V10) | Column |
+| `book_method` | From which session on a book uses a newer method. **Built** (V11) | Append-only |
+| `run_measure` | Unrounded opening, closing, flow, P&L and drivers in base currency | Append-only |
+| `cash_result` | Closing cash per currency | Append-only |
+| `source`, `source_version` | Registered sources, with independence declaration | Versions append-only |
+| `raw_file` | Digest, original name, receipt, source. Bytes are in `source_file` | Append-only |
+| `mapping_version` | Mapping JSON, author, activated by | Append-only |
+| `workspace`, `raw_file_use` | Drafts | Mutable until confirmed |
+| `lineage` | Canonical row to raw row | Append-only |
+| `price_observation`, `fx_observation` | Market data with all times | Append-only |
+| `instrument`, `listing`, `identifier`, `classification`, `corporate_action` | Reference data | Append-only versions |
+| `fx_policy`, `benchmark` | In `book_reference` as further kinds | Append-only |
+| `person` | Subject, display name, last seen | Mutable |
+| `admin_event` | Every change of grants, sources and settings | Append-only |
+
+Money columns in new tables carry a currency column. `closing_cash_usd`, `closing_price_usd` and the two euro rates stay for method 1. A later method leaves them null and writes the new tables, which needs their check constraint to become conditional on the method.
+
+`run_result` keeps only rounded report text plus closing inputs, so a performance series cannot be built from it exactly. `run_measure` fills that gap. For old runs it is filled by recalculation, which first proves that the stored report is reproduced.
+
+## Indexes to prove
+
+| Query | Index |
+|---|---|
+| Latest price by cutoff | `(listing_id, session, available_at desc)` |
+| Runs affected by an observation | `(observation_id)` on the set's pins |
+| Series of a book | `(book_id, closing_session)` on current runs |
+
+Each is accepted with a query plan on generated data and not before.
+
+## Migration rules
+
+1. Migrations only go forward and are never edited after release.
+2. Expand, then contract. A release works with the schema before and after its own migration, so the previous container can still run.
+3. Stored inputs, results and reports are never rewritten.
+4. Each migration is tested on a database created by the previous release that holds runs. `atlas verify` must be SOUND afterwards.
+5. A backfill is a command that can be stopped and repeated, not SQL inside a migration.
+6. A failed migration is repaired by a new one, or by restoring the backup taken just before it.
+
+## Roles
+
+| Role | May |
+|---|---|
+| The owner of the database | Own the schema and migrate. Used only by the release job. Any name |
+| `atlas_app` | Select and insert everywhere. Update only single columns of `job`, `book`, `book_grant`, `incident` and `schedule_check`, later also of `workspace` and `person`. No delete, truncate or DDL |
+| `atlas_reader` | Select for support, granted for a limited time |
+
+The triggers refuse changes to history, but the owner can remove them. A hosted server therefore refuses to start with the owner's account. **Built**, see [the decision](../adr/0017-rights-after-every-migration.md).
+
+## Size
+
+Original files are stored once per digest, inside the database, and count towards backup time. Measure growth in the pilot. Move bytes to object storage only if restore time misses its objective. The digest check stays the same.
+
+Retention has to be agreed with the owner of the data before any real record is loaded. Append-only tables cannot delete, so an agreed removal needs its own audited procedure.

@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import atlas.adapters.Database;
 import atlas.adapters.http.Server;
 import atlas.adapters.http.Sessions;
 import atlas.domain.InvalidInputException;
@@ -793,6 +792,22 @@ class ApiIT extends ApiTestBase {
     assertEquals("NOT_REPRODUCIBLE", refused.code());
   }
 
+  /** The figures people saw stay readable. Explaining them with other rules would be a different answer. */
+  @Test
+  void aRunOfAnUnknownMethodIsReadButNotExplained() throws Exception {
+    String run = calculated(dir);
+    assertEquals(1, analyst.get(runPath(run)).json().get("method").asInt());
+    sql("alter table run disable trigger all");
+    sql("update run set method = 9");
+    Reply read = analyst.get(runPath(run));
+    assertEquals(200, read.status());
+    assertEquals(9, read.json().get("method").asInt());
+    assertEquals("28485.16", read.json().get("closingValue").asText());
+    Reply refused = analyst.get(runPath(run) + "/bridge");
+    assertEquals(409, refused.status());
+    assertEquals("METHOD_UNSUPPORTED", refused.code());
+  }
+
   /** Every field sent is documented with the right type. */
   private static void conforms(JsonNode api, JsonNode schema, JsonNode value, String at) {
     if (schema.has("$ref")) {
@@ -861,7 +876,7 @@ class ApiIT extends ApiTestBase {
     List<String> reported = new ArrayList<>();
     analyst.get(runPath(run) + "/report").json().get("holdings").fieldNames().forEachRemaining(reported::add);
     assertEquals(4, reported.size());
-    try (Connection c = Database.from(environment).open(); Statement s = c.createStatement();
+    try (Connection c = asOwner(); Statement s = c.createStatement();
         ResultSet r = s.executeQuery("select string_agg(instrument_id, ',' order by report_position) from holding_result")) {
       r.next();
       assertEquals(String.join(",", reported), r.getString(1), "stored in the order of the report");

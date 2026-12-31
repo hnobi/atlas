@@ -2,9 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router'
 import { api, type Book, type RunDetail } from '../api/client'
 import { useBook } from '../App'
-import { pollDelay, reviewState, riskState, runState, toPercent, utc } from '../format'
+import { digits, money, pollDelay, reviewState, riskState, runState, toPercent } from '../format'
 import { keys, useSubject } from '../session'
 import { Badge, Fact, Failure, Loading, PageTitle } from '../ui'
+import { TimingFacts } from './Timing'
 
 export interface RunContext {
   book: Book
@@ -78,7 +79,7 @@ function Identity({ book, run, scope }: RunContext) {
         {run.openingDate} to {run.closingDate}
       </Fact>
       <Fact name="Exchange time zone">{bridge.data?.timeZone ?? '–'}</Fact>
-      <Fact name="Knowledge cutoff">{utc(run.knowledgeCutoff)}</Fact>
+      <TimingFacts timing={run.timing} />
       <Fact name="Data">
         <Badge {...runState(run)} />
       </Fact>
@@ -141,6 +142,13 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
           published.
         </p>
       )}
+      {run.largeFlows.map((f) => (
+        <p key={f.eventId} className="notice">
+          <strong>Large flow.</strong> {f.eventId} moves {money(f.amountUsd, '$', true)}, which is {digits(f.openingPct)}%
+          of the opening value. Check that it is money moved in or out and not a cost or a profit.{' '}
+          <Link to={`/books/${book.id}/runs/${run.id}?driver=FLOWS`}>See its row</Link>
+        </p>
+      ))}
       {breaches.map((e) => (
         <p key={e.id} className="notice warn">
           <strong>Limit breach.</strong> {e.instrumentId} is {e.actualPct}% of the book against a limit of{' '}

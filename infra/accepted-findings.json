@@ -1,0 +1,32 @@
+[
+  {
+    "id": "CVE-2026-157324",
+    "package": "busybox",
+    "reason": "Only in the web server of BusyBox. Atlas never starts it and has no CGI scripts.",
+    "expires": "2027-01-31"
+  },
+  {
+    "id": "CVE-2026-157324",
+    "package": "busybox-binsh",
+    "reason": "Only in the web server of BusyBox. Atlas never starts it and has no CGI scripts.",
+    "expires": "2027-01-31"
+  },
+  {
+    "id": "CVE-2026-157324",
+    "package": "ssl_client",
+    "reason": "Only in the web server of BusyBox. Atlas never starts it and has no CGI scripts.",
+    "expires": "2027-01-31"
+  },
+  {
+    "id": "CVE-2026-120664",
+    "package": "libcrypto3",
+    "reason": "Only for programs that accept every certificate error in OpenSSL. Java checks certificates itself and does not use this library.",
+    "expires": "2027-01-31"
+  },
+  {
+    "id": "CVE-2026-120664",
+    "package": "libssl3",
+    "reason": "Only for programs that accept every certificate error in OpenSSL. Java checks certificates itself and does not use this library.",
+    "expires": "2027-01-31"
+  }
+]

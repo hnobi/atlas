@@ -4,6 +4,7 @@ import static atlas.domain.InvalidInputException.require;
 import static atlas.domain.InvalidInputException.requireText;
 
 import java.math.BigDecimal;
+import org.jspecify.annotations.Nullable;
 
 /** One ledger entry. The type is sealed, so every switch over it must handle each kind. */
 public sealed interface Event {
@@ -34,6 +35,23 @@ public sealed interface Event {
       requireText(id, "Event id");
       requireText(instrumentId, "Instrument id of income " + id);
       require(amount.signum() > 0, "Income " + id + " must be positive");
+    }
+  }
+
+  /**
+   * A fee, tax or interest that belongs to no trade. The amount is what it does to cash: a charge is negative,
+   * a refund or a credit positive. Interest is earned on cash, so only the others may name an instrument.
+   */
+  record CashEntry(Kind kind, String id, @Nullable String instrumentId, BigDecimal amount) implements Event {
+    public enum Kind { FEE, TAX, INTEREST }
+
+    public CashEntry {
+      requireText(id, "Event id");
+      require(amount.signum() != 0, kind + " " + id + " must not be zero");
+      if (instrumentId != null) {
+        requireText(instrumentId, "Instrument id of " + kind + " " + id);
+        require(kind != Kind.INTEREST, "Interest " + id + " must not name an instrument");
+      }
     }
   }
 }

@@ -3,7 +3,6 @@ package atlas.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import atlas.adapters.Database;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -175,7 +174,7 @@ class HoldingsBenchmark extends ApiTestBase {
   }
 
   private void await(String run, String... states) throws Exception {
-    try (Connection c = Database.from(environment).open(); var s = c.prepareStatement("select state from job where run_id = ?::uuid")) {
+    try (Connection c = asOwner(); var s = c.prepareStatement("select state from job where run_id = ?::uuid")) {
       s.setString(1, run);
       for (int i = 0; i < 30_000; i++) {
         try (ResultSet r = s.executeQuery()) {
@@ -331,7 +330,7 @@ class HoldingsBenchmark extends ApiTestBase {
   }
 
   private void explain(String threshold) throws Exception {
-    try (Connection c = Database.from(environment).open(); Statement s = c.createStatement()) {
+    try (Connection c = asOwner(); Statement s = c.createStatement()) {
       s.execute("load 'auto_explain'");
       if (threshold.equals("0")) {
         s.execute("do $$ begin raise log 'BENCHMARK PLANS'; end $$");

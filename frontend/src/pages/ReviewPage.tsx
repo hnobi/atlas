@@ -6,6 +6,7 @@ import { reviewState, toPercent, utc, words } from '../format'
 import { useRequestKey } from '../requestKey'
 import { keys, useSubject } from '../session'
 import { Answer, Badge, Fact, Failure, PageTitle } from '../ui'
+import { CheckFacts } from './Checks'
 import { ReportLinks } from './PublishedPage'
 import { useRun } from './RunLayout'
 
@@ -67,6 +68,21 @@ export function ReviewPage() {
                 <strong>The session before this one has not been approved.</strong> This one opens from its close. If it
                 is rejected, this one has to wait.
               </p>
+            )}
+            <p>
+              The source declares what was known at the cutoff.{' '}
+              {run.timing.ingestionDelayText
+                ? `Atlas received these files ${run.timing.ingestionDelayText.toLowerCase()}.`
+                : 'Atlas has no record of when it received these files.'}{' '}
+              The delay is for information. It does not show that the data was available by the cutoff.
+            </p>
+            {run.evidence && (
+              <section aria-labelledby="evidence">
+                <h2 id="evidence">What the checks rest on</h2>
+                <dl>
+                  <CheckFacts run={run} />
+                </dl>
+              </section>
             )}
             <Decide review={r} />
             {r.publication && <Receipt publication={r.publication} />}

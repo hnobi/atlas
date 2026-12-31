@@ -15,12 +15,14 @@ final class ScheduleLoop {
 
   private final ScheduleService schedules;
   private final Alerts alerts;
+  private final StopLimit limit;
   private final ScheduledExecutorService timer =
       Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "atlas-schedule"));
 
-  ScheduleLoop(ScheduleService schedules, Alerts alerts) {
+  ScheduleLoop(ScheduleService schedules, Alerts alerts, StopLimit limit) {
     this.schedules = schedules;
     this.alerts = alerts;
+    this.limit = limit;
   }
 
   void start() {
@@ -39,8 +41,12 @@ final class ScheduleLoop {
     }
   }
 
-  void stop() throws InterruptedException {
+  void finish() {
     timer.shutdown();
-    timer.awaitTermination(10, TimeUnit.SECONDS);
+  }
+
+  void stop() throws InterruptedException {
+    finish();
+    timer.awaitTermination(limit.millisLeft(), TimeUnit.MILLISECONDS);
   }
 }

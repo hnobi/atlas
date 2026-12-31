@@ -1,6 +1,6 @@
 #!/bin/sh
 # Restores a backup into a new database and proves it whole. The current database is not touched.
-# Usage: infra/restore.sh <file> <new database>, with ATLAS_DB_CONTAINER and the ATLAS_DB_ settings of the server
+# Usage: infra/restore.sh <file> <new database>, with ATLAS_DB_CONTAINER and the ATLAS_DB_ settings of the owner
 set -eu
 file=${1:?Give the backup file}
 database=${2:?Give a name for the new database}
@@ -17,4 +17,6 @@ docker exec -i "$ATLAS_DB_CONTAINER" pg_restore -U "$ATLAS_DB_USER" --dbname="$d
 ATLAS_DB_URL="${ATLAS_DB_URL%/*}/$database"
 export ATLAS_DB_URL
 echo "Restored to $ATLAS_DB_URL. Checking every file and recalculating every run." >&2
-exec "${JAVA_HOME:?Set JAVA_HOME}/bin/java" -jar "${ATLAS_JAR:-backend/target/atlas.jar}" verify
+atlas() { "${JAVA_HOME:?Set JAVA_HOME}/bin/java" -jar "${ATLAS_JAR:-backend/target/atlas.jar}" "$@"; }
+atlas migrate >&2 # A backup holds no rights, and it may come from an older release.
+atlas verify

@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -23,10 +24,13 @@ public final class JobStore {
 
   private final Database database;
   private final Duration lease;
+  private final Set<Integer> methods;
 
-  public JobStore(Database database, Duration lease) {
+  /** Takes only runs of these methods. Others wait for a version of Atlas that has theirs. */
+  public JobStore(Database database, Duration lease, Set<Integer> methods) {
     this.database = database;
     this.lease = lease;
+    this.methods = Set.copyOf(methods);
   }
 
   /** Takes the oldest ready job. A run whose previous session is still pending is not ready. */
@@ -47,6 +51,7 @@ public final class JobStore {
             left join job p on p.run_id = r.previous_run_id
             where (j.state = 'QUEUED' and j.available_at <= now()
                 or j.state = 'RUNNING' and j.lease_until < now())
+              and r.method = any(?)
               and (p.run_id is null or p.state in ('SUCCEEDED', 'FAILED'))
             order by j.queue_position
             limit 1
@@ -54,6 +59,7 @@ public final class JobStore {
           returning run_id, fencing_token""")) {
         s.setString(1, worker);
         s.setLong(2, lease.toMillis());
+        s.setArray(3, c.createArrayOf("smallint", methods.toArray()));
         try (ResultSet r = s.executeQuery()) {
           return r.next()
               ? Optional.of(new Claim(r.getObject("run_id", UUID.class), r.getLong("fencing_token")))

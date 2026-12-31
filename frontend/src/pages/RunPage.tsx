@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
-import { api, type Bridge, type Driver } from '../api/client'
+import { api, type Bridge, type Driver, type RunDetail } from '../api/client'
 import { isNegative, money, words } from '../format'
 import { Answer, Fact, Loading, PageTitle, TableBox } from '../ui'
+import { CheckFacts } from './Checks'
 import { useRun } from './RunLayout'
 import { Sources } from './Trace'
 import { More, usePages } from './usePages'
@@ -31,7 +32,7 @@ export function RunPage() {
       </dl>
       <p className="quiet">Net flows are money moved in or out. They are not profit.</p>
       <Answer query={bridge} what="the drivers">
-        {(b) => <Drivers bridge={b} />}
+        {(b) => <Drivers bridge={b} rateGap={run.rateGap} />}
       </Answer>
       <section aria-labelledby="quality">
         <h2 id="quality">Checks on the data</h2>
@@ -39,7 +40,7 @@ export function RunPage() {
           <Fact name="Exceptions">
             {run.exceptions.length === 0 ? 'None' : <Link to="breaks">{run.exceptions.length} to look at</Link>}
           </Fact>
-          <Fact name="External valuation">{CHECKS[run.externalValuation ?? ''] ?? '–'}</Fact>
+          <CheckFacts run={run} />
           <Fact name="Opening book against the previous close">{CHECKS[bridge.data?.openingBook ?? ''] ?? '–'}</Fact>
           <Fact name="Previous session">
             {run.openedFrom ? (
@@ -56,7 +57,9 @@ export function RunPage() {
   )
 }
 
-function Drivers({ bridge }: { bridge: Bridge }) {
+const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
+
+function Drivers({ bridge, rateGap }: { bridge: Bridge; rateGap: RunDetail['rateGap'] }) {
   const [params, setParams] = useSearchParams()
   const selected = params.get('driver')
   const known = selected === 'FLOWS' || bridge.drivers.some((d) => d.name === selected)
@@ -103,8 +106,16 @@ function Drivers({ bridge }: { bridge: Bridge }) {
         </table>
       </TableBox>
       <p className="quiet">
-        Unexplained difference {money(bridge.residualGbp, '£', true)}. Each line is rounded only for display.
+        Arithmetic check: the lines add up to the P&amp;L with {money(bridge.residualGbp, '£', true)} left over. This tests
+        the calculation and not the data it was given. Each line is rounded only for display.
       </p>
+      {rateGap && (
+        <p className="quiet">
+          Prices are from the close. The exchange rates were fixed {lower(rateGap.closingText)}
+          {rateGap.openingText !== rateGap.closingText && `, and ${lower(rateGap.openingText)} in the opening session`}.
+          Currency moves in between are not in the value.
+        </p>
+      )}
       {selected && known && <Lines key={selected} driver={selected} />}
     </section>
   )

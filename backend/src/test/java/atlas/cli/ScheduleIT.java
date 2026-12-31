@@ -81,7 +81,7 @@ class ScheduleIT extends DatabaseTestBase {
 
   private List<String> rows(String query) throws SQLException {
     List<String> rows = new ArrayList<>();
-    try (Connection c = Database.from(environment).open(); Statement s = c.createStatement();
+    try (Connection c = asOwner(); Statement s = c.createStatement();
         ResultSet r = s.executeQuery(query)) {
       while (r.next()) {
         rows.add(r.getString(1));
@@ -488,7 +488,7 @@ class ScheduleIT extends DatabaseTestBase {
     command.addAll(List.of(args));
     ProcessBuilder b = new ProcessBuilder(command).redirectErrorStream(true)
         .redirectOutput(outside.resolve("output").toFile());
-    b.environment().putAll(environment);
+    b.environment().putAll(owner());
     b.environment().put("ATLAS_DB_CONTAINER", POSTGRES.getContainerId());
     b.environment().put("ATLAS_JAR", "target/atlas.jar");
     b.environment().put("JAVA_HOME", System.getProperty("java.home"));

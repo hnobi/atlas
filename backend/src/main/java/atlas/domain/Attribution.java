@@ -8,9 +8,12 @@ public record Attribution(
     BigDecimal execution,
     BigDecimal income,
     BigDecimal fees,
+    BigDecimal interest,
+    BigDecimal taxes,
     BigDecimal currency) {
 
   public BigDecimal residual() {
-    return economicPnl.subtract(market).subtract(execution).subtract(income).subtract(fees).subtract(currency);
+    return economicPnl.subtract(market).subtract(execution).subtract(income).subtract(fees)
+        .subtract(interest).subtract(taxes).subtract(currency);
   }
 }

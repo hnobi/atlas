@@ -21,10 +21,10 @@ public final class Replay {
   /** The combined report, with the outcome of the worst session. */
   public record Result(Outcome outcome, ObjectNode report) {}
 
-  public static Result run(List<Path> manifests, Consumer<String> digests) {
+  public static Result run(Method method, List<Path> manifests, Consumer<String> digests) {
     List<BatchSession> sessions = new ArrayList<>();
     for (Path manifest : manifests) {
-      BatchSession session = BatchSession.run(manifest, digests);
+      BatchSession session = BatchSession.run(method, manifest, digests);
       sessions.add(sessions.isEmpty() ? session : session.after(sessions.getLast()));
     }
     requireOneBook(sessions);

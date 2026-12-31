@@ -2,6 +2,8 @@ package atlas.cli;
 
 import atlas.application.BatchSession;
 import atlas.application.Build;
+import atlas.application.Method;
+import atlas.application.Methods;
 import atlas.application.Outcome;
 import atlas.application.RefusedException;
 import atlas.application.Replay;
@@ -9,7 +11,6 @@ import atlas.domain.Close;
 import atlas.domain.CloseResult;
 import atlas.domain.DataStatus;
 import atlas.domain.InvalidInputException;
-import atlas.ingestion.BatchValidator;
 import atlas.ingestion.CloseInput;
 import atlas.ingestion.InputFiles;
 import atlas.ingestion.JsonBookReader;
@@ -30,7 +31,8 @@ import java.util.function.Consumer;
 /** Calculates a book file or validates a batch set. Reports go to stdout, the input digest to stderr. */
 public final class Main {
   private static final String USAGE = "Usage: atlas <book.json>, atlas validate [--preview] <manifest.json>"
-      + ", atlas close <manifest.json> or atlas replay <manifest.json> <manifest.json>.... "
+      + ", atlas close <manifest.json> or atlas replay <manifest.json> <manifest.json>...."
+      + " The last three take --method 2 as their first option and otherwise use method 1. "
       + StoreCommands.USAGE;
 
   static final int READY = 0;
@@ -82,10 +84,14 @@ public final class Main {
           .run(args[0], List.of(args).subList(1, args.length), logDigest(err));
     }
     List<String> rest = List.of(args).subList(Math.min(1, args.length), args.length);
+    boolean chosen = rest.size() >= 2 && rest.getFirst().equals("--method");
+    require(!chosen || rest.get(1).matches("[1-9][0-9]{0,2}"));
+    Method method = Methods.RELEASED.choose(chosen ? Integer.parseInt(rest.get(1)) : Methods.FIRST);
+    rest = rest.subList(chosen ? 2 : 0, rest.size());
     return switch (args.length == 0 ? "" : args[0]) {
-      case "validate" -> validate(rest, out, err);
-      case "close" -> closeBatches(rest, out, err);
-      case "replay" -> replay(rest, out, err);
+      case "validate" -> validate(method, rest, out, err);
+      case "close" -> closeBatches(method, rest, out, err);
+      case "replay" -> replay(method, rest, out, err);
       default -> {
         require(args.length == 1);
         yield close(args[0], out, err);
@@ -102,29 +108,29 @@ public final class Main {
     return result.dataStatus() == DataStatus.BLOCKED ? BLOCKED : READY;
   }
 
-  private static int validate(List<String> args, PrintStream out, PrintStream err) {
+  private static int validate(Method method, List<String> args, PrintStream out, PrintStream err) {
     boolean preview = args.size() == 2 && args.getFirst().equals("--preview");
     require(args.size() == 1 || preview);
     Path path = path(args.getLast());
     SourceFile manifest = SourceFile.read(path);
     logDigest(err).accept(manifest.sha256());
     ValidationResult result =
-        BatchValidator.validate(manifest, InputFiles.in(path.toAbsolutePath().getParent()));
+        method.validate(manifest, InputFiles.in(path.toAbsolutePath().getParent()), true);
     out.print(ValidationWriter.report(result, manifest.sha256(), Build.version(), preview));
     return result.accepted() ? READY : INVALID;
   }
 
   /** Calculates only an accepted set. Otherwise the output is the validation report, with no figures. */
-  private static int closeBatches(List<String> args, PrintStream out, PrintStream err) {
+  private static int closeBatches(Method method, List<String> args, PrintStream out, PrintStream err) {
     require(args.size() == 1);
-    BatchSession session = BatchSession.run(path(args.getFirst()), logDigest(err));
+    BatchSession session = BatchSession.run(method, path(args.getFirst()), logDigest(err));
     out.print(ReportWriter.render(session.report()));
     return exitCode(session.outcome());
   }
 
-  private static int replay(List<String> args, PrintStream out, PrintStream err) {
+  private static int replay(Method method, List<String> args, PrintStream out, PrintStream err) {
     require(args.size() >= 2);
-    Replay.Result result = Replay.run(args.stream().map(Main::path).toList(), logDigest(err));
+    Replay.Result result = Replay.run(method, args.stream().map(Main::path).toList(), logDigest(err));
     out.print(ReportWriter.render(result.report()));
     return exitCode(result.outcome());
   }

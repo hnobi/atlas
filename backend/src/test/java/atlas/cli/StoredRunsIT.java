@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -144,7 +145,7 @@ class StoredRunsIT extends DatabaseTestBase {
   void aSessionWaitsForTheOneItOpensFrom() throws Exception {
     String day1 = submit(dir);
     submit(nextDay);
-    JobStore jobs = new JobStore(Database.from(environment), Duration.ofMinutes(5));
+    JobStore jobs = new JobStore(Database.from(environment), Duration.ofMinutes(5), Set.of(1));
     assertEquals(day1, jobs.claim("a").orElseThrow().runId().toString());
     assertTrue(jobs.claim("b").isEmpty(), "day two must not be calculated before day one is known");
   }
@@ -153,7 +154,7 @@ class StoredRunsIT extends DatabaseTestBase {
   @Test
   void onlyTheCurrentLeaseCanStoreAResult() throws Exception {
     String run = submit(dir);
-    JobStore jobs = new JobStore(Database.from(environment), Duration.ofMinutes(5));
+    JobStore jobs = new JobStore(Database.from(environment), Duration.ofMinutes(5), Set.of(1));
     JobStore.Claim slow = jobs.claim("slow").orElseThrow();
     sql("update job set lease_until = now() - interval '1 second'");
     assertEquals(run, atlas("work").json().get("completed").get(0).get("run_id").asText());
@@ -166,7 +167,7 @@ class StoredRunsIT extends DatabaseTestBase {
   @Test
   void repeatedCrashesStopBeingRetried() throws Exception {
     submit(dir);
-    JobStore jobs = new JobStore(Database.from(environment), Duration.ofMinutes(5));
+    JobStore jobs = new JobStore(Database.from(environment), Duration.ofMinutes(5), Set.of(1));
     for (int i = 0; i < JobStore.MAX_ATTEMPTS; i++) {
       assertTrue(jobs.claim("crashes").isPresent());
       sql("update job set lease_until = now() - interval '1 second'");
@@ -177,7 +178,7 @@ class StoredRunsIT extends DatabaseTestBase {
 
   @Test
   void migratingAndRegisteringTwiceIsHarmless() throws Exception {
-    assertEquals(0, atlas("migrate").exit());
+    assertEquals(0, migrate().exit());
     assertEquals(0, atlas("register", ORGANISATION, BOOK).exit());
     assertEquals(1, count("book"));
   }
