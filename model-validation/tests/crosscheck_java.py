@@ -1,7 +1,7 @@
 """Compare the packaged Java CLI with the Python reference on generated books, as JSON and as CSV batch sets.
 
 Run from the atlas folder after building the jar. The seed is fixed, so a failure repeats.
-    python3 tests/crosscheck_java.py [cases]
+    python3 model-validation/tests/crosscheck_java.py [cases]
 """
 import copy, csv, io, json, os, random, subprocess, sys, tempfile
 from collections import Counter
@@ -11,8 +11,8 @@ from decimal import Decimal as D
 from hashlib import sha256
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "model-validation"))
 from close import run as reference
 
 JAR = ROOT / "backend/target/atlas.jar"

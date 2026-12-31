@@ -19,8 +19,8 @@ Every command, from the offline calculators to backup and recovery. Run them fro
 An independent implementation of the same calculation. Needs Python 3.10 or newer and nothing else.
 
 ```sh
-python3 close.py example/book.json
-python3 -m unittest discover -s tests -v
+python3 model-validation/close.py example/book.json
+PYTHONPATH=model-validation python3 -m unittest discover -s model-validation/tests -v
 ```
 
 Change `reported_units` to `"109"` in a copy for a one-share discrepancy. Exit 0 means ready for review, 1 is blocked and 2 is invalid. The calculator trusts prevalidated JSON and does not check source authenticity, time alignment, independent origin or approvals.
@@ -52,7 +52,7 @@ Requires a JDK 21. The Maven Wrapper downloads a checksum-pinned Maven on first 
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 (cd backend && ./mvnw clean package)
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar example/book.json; echo "exit $?"
-python3 tests/crosscheck_java.py
+python3 model-validation/tests/crosscheck_java.py
 ```
 
 The first command after the export builds and runs the Java tests. The last one compares the built jar with `close.py` on 300 generated books using a fixed seed, first as JSON and then as CSV batch sets. It also replays 40 chains of five linked sessions.
