@@ -6,6 +6,6 @@ export default defineConfig({
   globalSetup: './e2e/stack.ts',
   workers: 1,
   timeout: 30_000,
-  reporter: 'list',
+  reporter: process.env.CI ? [['list'], ['github']] : 'list', // On GitHub, failures are shown on the page of the run.
   use: { channel: 'chrome', viewport: { width: 1440, height: 900 }, trace: 'retain-on-failure', actionTimeout: 10_000 },
 })
