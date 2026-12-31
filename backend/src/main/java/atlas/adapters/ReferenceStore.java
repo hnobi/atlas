@@ -6,6 +6,7 @@ import static atlas.adapters.Sql.uuid;
 
 import atlas.adapters.RunStore.BookKey;
 import atlas.domain.TradingCalendar;
+import atlas.ingestion.BatchValidator;
 import atlas.ingestion.CalendarReader;
 import atlas.ingestion.Mandate;
 import atlas.ingestion.Rules;
@@ -39,10 +40,11 @@ public final class ReferenceStore {
             new SourceFile(r.getBytes("content"), r.getString("sha256"))), bookId, kind.name());
   }
 
+  /** Each policy was checked when it was registered. The newest rules know every setting there is. */
   public static Rules rules(Connection c, UUID bookId) throws SQLException {
     return new Rules(
         all(c, bookId, Kind.POLICY).stream()
-            .map(r -> new Rules.Policy(r.file().sha256(), Mandate.read(r.file().content()))).toList(),
+            .map(r -> new Rules.Policy(r.file().sha256(), Mandate.read(r.file().content(), BatchValidator.Rules.TWO))).toList(),
         all(c, bookId, Kind.CALENDAR).stream()
             .map(r -> new Rules.Calendar(r.file().sha256(), CalendarReader.read(r.file().content()))).toList());
   }

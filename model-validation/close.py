@@ -24,7 +24,8 @@ def positive(x):
 def money(x):
     return format(x, ".2f")
 
-def run(b):
+def run(b, method=1):
+    """Method 2 adds FEE, TAX and INTEREST, whose amount is what they do to cash, and lists large flows."""
     check(date.fromisoformat(b["start"]) < date.fromisoformat(b["end"]), "Invalid interval")
     for key in ("book","market_source","ledger_source","control_source"):
         check(isinstance(b[key], str) and b[key].strip(), "Missing provenance")
@@ -36,7 +37,8 @@ def run(b):
     cash = start = number(b["opening_cash"])
     check(cash >= 0,"Negative opening cash")
     q, closes, reported, details = {}, {}, {}, {}
-    move = trading = income = fees = flow = Z
+    move = trading = income = fees = flow = taxes = interest = Z
+    flows = []
     issues, seen = [], set()
     for a in b["assets"]:
         k = a["id"]
@@ -55,6 +57,7 @@ def run(b):
         if t == "FLOW":
             amount = number(e["amount"])
             flow += amount
+            flows.append((i,amount))
             cash += amount
         elif t == "TRADE":
             k = e["asset"]
@@ -72,6 +75,18 @@ def run(b):
             details[k] += a
             cash += a
             income += a
+        elif method == 2 and t in ("FEE","TAX","INTEREST"):
+            k,a = e.get("asset"),number(e["amount"])
+            check(a != 0 and (k is None or t != "INTEREST" and k in q),"Invalid "+t)
+            if k is not None:
+                details[k] += a
+            cash += a
+            if t == "FEE":
+                fees -= a
+            elif t == "TAX":
+                taxes += a
+            else:
+                interest += a
         else:
             raise ValueError("Unsupported event: "+str(t))
         check(cash>=0,"Unfunded event")
@@ -85,6 +100,8 @@ def run(b):
     check(end > 0 and start > 0,"Positive NAV required")
     pnl = end*y-start*x-flow*y
     parts = dict(market=move*y,execution=trading*y,income=income*y,fees=-fees*y,currency=start*(y-x))
+    if method == 2:
+        parts.update(interest=interest*y,taxes=taxes*y)
     residual = pnl-sum(parts.values())
     check(abs(residual)<D("0.000001"),"Unexplained P&L")
     holdings = {}
@@ -94,12 +111,19 @@ def run(b):
         if weight>limit:
             issues.append(dict(kind="WEIGHT",id=k,limit_pct=money(100*limit),actual_pct=money(100*weight)))
     stressed = (cash+assets*(1+eq))*y*(1+fx)
-    return dict(book=b["book"],end=b["end"],status="BLOCKED" if any(i["kind"]!="WEIGHT" for i in issues) else "READY_FOR_REVIEW",
+    result = dict(book=b["book"],end=b["end"],status="BLOCKED" if any(i["kind"]!="WEIGHT" for i in issues) else "READY_FOR_REVIEW",
         risk_status="PROVISIONAL" if any(i["kind"]!="WEIGHT" for i in issues) else ("BREACH" if issues else "CLEAR"),
         exceptions=issues,opening_gbp=money(start*x),closing_gbp=money(end*y),flow_gbp=money(flow*y),
         pnl_gbp=money(pnl),drivers_gbp={k:money(a) for k,a in parts.items()},
         residual_gbp=money(abs(residual)),holdings=holdings,stressed_gbp=money(stressed),
         scenario_change_gbp=money(stressed-end*y))
+    if method == 2:
+        large = number(b.get("large_flow","0.10"))
+        check(0 < large <= 1,"Invalid policy")
+        result["arithmetic_check_gbp"] = result.pop("residual_gbp")
+        result.update(large_flow=str(large),large_flows=[dict(event_id=i,amount_usd=str(a),opening_pct=money(100*a/start))
+            for i,a in flows if abs(a) > large*start])
+    return result
 
 if __name__ == "__main__":
     try:

@@ -46,6 +46,15 @@ public enum Role {
     return this == CONTROL_POSITIONS || this == CONTROL_CASH || this == EXTERNAL_VALUATION;
   }
 
+  /** Says what was true at a session's close or during the session, so it cannot be written before that close. */
+  boolean statesASession() {
+    return isLedger() || isControl() || this == ACTIONS;
+  }
+
+  boolean isMarket() {
+    return this == PRICES || this == FX;
+  }
+
   boolean isLedger() {
     return this == OPENING_POSITIONS || this == OPENING_CASH || this == ACTIVITY;
   }

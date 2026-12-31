@@ -26,6 +26,8 @@ public final class Journal {
     BigDecimal netFlow = BigDecimal.ZERO;
     BigDecimal income = BigDecimal.ZERO;
     BigDecimal fees = BigDecimal.ZERO;
+    BigDecimal interest = BigDecimal.ZERO;
+    BigDecimal taxes = BigDecimal.ZERO;
     Set<String> seen = new HashSet<>();
 
     for (Event event : events) {
@@ -48,10 +50,21 @@ public final class Journal {
           cash = cash.add(i.amount());
           income = income.add(i.amount());
         }
+        case Event.CashEntry e -> {
+          if (e.instrumentId() != null) {
+            requireKnown(units, e.instrumentId(), e.id());
+          }
+          cash = cash.add(e.amount());
+          switch (e.kind()) {
+            case FEE -> fees = fees.subtract(e.amount());
+            case INTEREST -> interest = interest.add(e.amount());
+            case TAX -> taxes = taxes.add(e.amount());
+          }
+        }
       }
       require(cash.signum() >= 0, "Event " + event.id() + " leaves cash negative");
     }
-    return new Ledger(cash, units, netFlow, income, fees);
+    return new Ledger(cash, units, netFlow, income, fees, interest, taxes);
   }
 
   private static void requireKnown(Map<String, BigDecimal> units, String instrumentId, String eventId) {

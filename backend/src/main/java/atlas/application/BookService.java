@@ -22,10 +22,10 @@ import atlas.adapters.RunStore.Result;
 import atlas.adapters.RunStore.RunFilter;
 import atlas.application.BookRole.Action;
 import atlas.application.RefusedException.Kind;
+import atlas.application.RunService.Judged;
 import atlas.domain.ClosingBook;
 import atlas.domain.InvalidInputException;
 import atlas.domain.Shocks;
-import atlas.ingestion.BatchValidator;
 import atlas.ingestion.InputFiles;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
@@ -51,7 +51,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.function.BiFunction;
 
 /**
  * What a signed-in person can do with a book. Every method checks current grants in the database first, so a
@@ -136,7 +135,7 @@ public final class BookService {
   /** Checks a set exactly as an import would, and stores nothing. Row problems are part of the answer. */
   public ValidationResult preview(String actor, UUID bookId, SourceFile manifest, Map<String, SourceFile> files) {
     GrantedBook book = database.inTransaction(c -> authorise(c, actor, bookId, Action.IMPORT));
-    ValidationResult set = validate(BatchValidator::validate, manifest, files, new HashMap<>());
+    ValidationResult set = judge(bookId, true, manifest, files, new HashMap<>()).set();
     requireSameBook(book, set.manifest());
     if (set.accepted()) { // Otherwise the problems in the files are the better answer.
       database.inTransaction(c -> {
@@ -166,7 +165,7 @@ public final class BookService {
     }
 
     HashMap<String, SourceFile> used = new HashMap<>();
-    RunManifest set = accepted(validate(BatchValidator::validate, manifest, files, used));
+    RunManifest set = accepted(judge(bookId, true, manifest, files, used).set());
     return once(request, payload, Action.IMPORT, (c, book, revision) -> {
       requireSameBook(book, set);
       References.check(c, book.key(), set);
@@ -188,15 +187,15 @@ public final class BookService {
     }
     StoredManifest stored = start.manifest().orElseThrow(
         () -> rejected("UNKNOWN_MANIFEST", "This book has no import with this manifest ID"));
-    RunManifest set = accepted(
-        validate(BatchValidator::validateStored, stored.manifest(), stored.files(), new HashMap<>()));
+    Judged judged = judge(bookId, false, stored.manifest(), stored.files(), new HashMap<>());
+    RunManifest set = accepted(judged.set());
     if (!set.openingSession().equals(wanted.openingDate()) || !set.closingSession().equals(wanted.closingDate())
         || !sameTime(set.knowledgeCutoff(), wanted.knowledgeCutoff())) {
       throw rejected("MANIFEST_MISMATCH", "The dates or knowledge cutoff differ from the imported manifest");
     }
     return once(request, payload, Action.RUN, (c, book, revision) -> {
       requireSameBook(book, set);
-      return RunService.accept(c, book.key(), set, stored, actor, () -> {
+      return calculations.accept(c, book.key(), judged, stored, actor, () -> {
         if (revision != wanted.bookRevision()) {
           throw new RefusedException(Kind.CONFLICT, "BOOK_REVISION_STALE",
               "Another run was accepted for this book. Its revision is now " + revision);
@@ -425,18 +424,18 @@ public final class BookService {
   }
 
   /** Refuses a set with a file the manifest does not mention. Used receives the files that it does. */
-  private static ValidationResult validate(BiFunction<SourceFile, InputFiles, ValidationResult> check,
-      SourceFile manifest, Map<String, SourceFile> files, HashMap<String, SourceFile> used) {
-    ValidationResult set;
+  private Judged judge(UUID bookId, boolean arriving, SourceFile manifest, Map<String, SourceFile> files,
+      HashMap<String, SourceFile> used) {
+    Judged judged;
     try {
-      set = check.apply(manifest, InputFiles.recording(InputFiles.of(files), used));
+      judged = calculations.judge(bookId, manifest, InputFiles.recording(InputFiles.of(files), used), arriving);
     } catch (InvalidInputException e) {
       throw rejected("INVALID_MANIFEST", e.getMessage());
     }
     if (!used.keySet().containsAll(files.keySet())) {
       throw rejected("UNEXPECTED_FILE", "The manifest does not name every uploaded file");
     }
-    return set;
+    return judged;
   }
 
   private static RunManifest accepted(ValidationResult set) {

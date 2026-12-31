@@ -40,6 +40,10 @@ export default async function start() {
     stops.push(() => docker('stop', `${id}-login`))
     env.ATLAS_OIDC_ISSUER = `http://localhost:${await published(`${id}-login`, 8080)}/atlas`
     await until(() => atlas('migrate'))
+    // From here on with the account that a server should have.
+    docker('exec', `${id}-db`, 'psql', '-qU', 'atlas', '-c',
+      `create role atlas_server login password '${password}' in role atlas_app`)
+    env.ATLAS_DB_USER = 'atlas_server'
     await until(() => ok(`${env.ATLAS_OIDC_ISSUER}/.well-known/openid-configuration`))
 
     atlas('register', ORGANISATION, BOOK)
@@ -77,6 +81,12 @@ export default async function start() {
     register('Scheduled book', exampleFor('Scheduled book'))
 
     // Its policy is replaced while a run is under review.
+    atlas('register', ORGANISATION, 'Method two book')
+    register('Method two book', exampleFor('Method two book'))
+    atlas('use-method', ORGANISATION, 'Method two book', '2', '2025-01-03')
+    for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER']] as const) {
+      atlas('grant', ORGANISATION, 'Method two book', who, role)
+    }
     atlas('register', ORGANISATION, 'Rules book')
     register('Rules book', exampleFor('Rules book'))
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER'], ['mo', 'PORTFOLIO_MANAGER']] as const) {

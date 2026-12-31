@@ -51,6 +51,10 @@ abstract class ApiTestBase extends DatabaseTestBase {
     IDENTITY.start();
   }
 
+  static int identityPort() {
+    return IDENTITY.getMappedPort(8080);
+  }
+
   Server server;
   int port;
   String bookId;

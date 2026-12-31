@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import atlas.adapters.Database;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.Statement;
@@ -20,7 +19,7 @@ class WorkerRecoveryIT extends DatabaseTestBase {
   @ValueSource(strings = {"source_file", "run_result"})
   void aKilledWorkerLeavesNothingBehindAndTheJobIsFinishedOnce(String heldAt) throws Exception {
     String run = submit(dir);
-    try (Connection blocker = Database.from(environment).open(); Statement s = blocker.createStatement()) {
+    try (Connection blocker = asOwner(); Statement s = blocker.createStatement()) {
       blocker.setAutoCommit(false);
       s.execute("lock table " + heldAt + " in access exclusive mode");
       Process worker = startWorker();
@@ -60,7 +59,7 @@ class WorkerRecoveryIT extends DatabaseTestBase {
 
   private void waitUntil(String countsAboveZero, Process running) throws Exception {
     for (int i = 0; i < 200; i++) {
-      try (Connection c = Database.from(environment).open(); Statement s = c.createStatement();
+      try (Connection c = asOwner(); Statement s = c.createStatement();
           var r = s.executeQuery(countsAboveZero)) {
         r.next();
         if (r.getLong(1) > 0) {

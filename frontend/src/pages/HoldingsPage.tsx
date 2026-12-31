@@ -85,7 +85,7 @@ export function HoldingsPage() {
         </TableBox>
       )}
       <More more={more} what="holdings" />
-      <p className="quiet">Contribution is price, trading, income and fees. Currency is worked out for the whole book.</p>
+      <p className="quiet">Contribution is price, trading, income, fees and taxes. Currency is worked out for the whole book.</p>
       {opened && <Drawer key={opened} instrumentId={opened} onClose={() => change({ instrument: '' })} />}
     </>
   )

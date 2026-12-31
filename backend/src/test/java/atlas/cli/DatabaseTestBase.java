@@ -18,6 +18,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,7 +39,11 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
 
   @SuppressWarnings("resource")
   static final PostgreSQLContainer POSTGRES =
-      new PostgreSQLContainer(DockerImageName.parse(IMAGE).asCompatibleSubstituteFor("postgres"));
+      new PostgreSQLContainer(image());
+
+  static DockerImageName image() {
+    return DockerImageName.parse(IMAGE).asCompatibleSubstituteFor("postgres");
+  }
 
   @TempDir Path nextDay;
   @TempDir Path made;
@@ -56,9 +61,13 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
     }
     environment = Map.of(
         "ATLAS_DB_URL", POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(), "/" + name),
-        "ATLAS_DB_USER", POSTGRES.getUsername(),
-        "ATLAS_DB_PASSWORD", POSTGRES.getPassword());
-    assertEquals(0, atlas("migrate").exit());
+        "ATLAS_DB_USER", "atlas_server",
+        "ATLAS_DB_PASSWORD", "for tests");
+    assertEquals(0, migrate().exit());
+    try (Connection c = POSTGRES.createConnection(""); Statement s = c.createStatement()) {
+      s.execute("do $$ begin create role atlas_server login password 'for tests' in role atlas_app; "
+          + "exception when duplicate_object then null; end $$"); // Shared by every test class.
+    }
     assertEquals(0, atlas("register", ORGANISATION, BOOK).exit());
     for (String kind : List.of("policy", "calendar")) {
       assertEquals(0, atlas("register-" + kind, ORGANISATION, BOOK,
@@ -71,7 +80,27 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
     }
   }
 
+  /** The same database for the account that owns it. Atlas itself runs with the restricted one, as it should. */
+  Map<String, String> owner() {
+    Map<String, String> owner = new HashMap<>(environment);
+    owner.put("ATLAS_DB_USER", POSTGRES.getUsername());
+    owner.put("ATLAS_DB_PASSWORD", POSTGRES.getPassword());
+    return owner;
+  }
+
+  Connection asOwner() throws SQLException {
+    return Database.from(owner()).open();
+  }
+
+  Outcome migrate() throws IOException {
+    return atlas(owner(), "migrate");
+  }
+
   Outcome atlas(String... args) throws IOException {
+    return atlas(environment, args);
+  }
+
+  Outcome atlas(Map<String, String> environment, String... args) throws IOException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     ByteArrayOutputStream err = new ByteArrayOutputStream();
     int exit = Main.run(args, environment, new PrintStream(out, true, StandardCharsets.UTF_8),
@@ -79,6 +108,12 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
     String text = out.toString(StandardCharsets.UTF_8);
     assertNotEquals(3, exit, () -> err.toString(StandardCharsets.UTF_8));
     return new Outcome(exit, JSON.readTree(text), text);
+  }
+
+  /** Lets the book use method 2 for sessions that close on this date or later. */
+  void useMethodTwo(String firstSession) throws IOException {
+    Outcome r = atlas("use-method", ORGANISATION, BOOK, "2", firstSession);
+    assertEquals(0, r.exit(), r.text());
   }
 
   JsonNode submitted(Path folder) throws IOException {
@@ -101,7 +136,7 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
   }
 
   long count(String table) throws SQLException {
-    try (Connection c = Database.from(environment).open(); Statement s = c.createStatement();
+    try (Connection c = asOwner(); Statement s = c.createStatement();
         ResultSet r = s.executeQuery("select count(*) from " + table)) {
       r.next();
       return r.getLong(1);
@@ -109,7 +144,7 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
   }
 
   void sql(String statement) throws SQLException {
-    try (Connection c = Database.from(environment).open(); Statement s = c.createStatement()) {
+    try (Connection c = asOwner(); Statement s = c.createStatement()) {
       s.execute(statement);
     }
   }

@@ -5,6 +5,7 @@ import static atlas.domain.InvalidInputException.require;
 import atlas.adapters.BookStore.StoredManifest;
 import atlas.adapters.Database;
 import atlas.adapters.JobStore;
+import atlas.adapters.MethodStore;
 import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.Accepted;
 import atlas.adapters.RunStore.BookKey;
@@ -29,6 +30,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -36,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** Accepts batch sets as stored runs and calculates them. Calculation happens outside any transaction. */
@@ -43,6 +46,7 @@ public final class RunService {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final Duration LEASE = Duration.ofMinutes(5);
   private static final String COMMAND_LINE = "command line";
+  private static final String BUILD = "build_version";
 
   /** Either a run, or the validation result of a set that was refused and not stored. */
   public record Submission(Accepted run, boolean created, ValidationResult refused, String manifestSha256) {}
@@ -57,10 +61,42 @@ public final class RunService {
 
   private record Calculated(RunStore.Result result, ClosingBook close) {}
 
+  /**
+   * Part of what identifies a run. It was the build version, which has always been this one. It is fixed now, so
+   * that a later build finds the runs of an earlier one.
+   */
+  private static final String IDENTITY = "0.1.0-SNAPSHOT";
+
   private final Database database;
+  private final Methods methods;
 
   public RunService(Database database) {
+    this(database, Methods.RELEASED);
+  }
+
+  public RunService(Database database, Methods methods) {
     this.database = database;
+    this.methods = methods;
+  }
+
+  Methods methods() {
+    return methods;
+  }
+
+  /** A set and the method that judged it. */
+  record Judged(Method method, ValidationResult set) {}
+
+  /** Checks files by the rules of the session they close. Pass null if there is no such book. */
+  Judged judge(UUID bookId, SourceFile manifest, InputFiles files, boolean arriving) {
+    LocalDate closing = BatchValidator.manifest(manifest, arriving).closingSession();
+    Method method = methods.choose(bookId == null ? Methods.FIRST
+        : database.inTransaction(c -> MethodStore.method(c, bookId, closing)));
+    return new Judged(method, method.validate(manifest, files, arriving));
+  }
+
+  /** A stored run as another method would have it. */
+  BatchSession under(int method, UUID runId) {
+    return session(methods.choose(method), inputs(runId));
   }
 
   public void register(String organisation, String book) {
@@ -75,7 +111,7 @@ public final class RunService {
   public void registerPolicy(String organisation, String book, Path path) {
     SourceFile file = SourceFile.read(path);
     database.inTransaction(c -> {
-      References.registerPolicy(c, registered(c, organisation, book), organisation, book, file);
+      References.registerPolicy(c, methods, registered(c, organisation, book), organisation, book, file);
       return null;
     });
   }
@@ -97,15 +133,19 @@ public final class RunService {
     SourceFile manifestFile = SourceFile.read(path);
     digests.accept(manifestFile.sha256());
     HashMap<String, SourceFile> files = new HashMap<>();
-    ValidationResult set = BatchValidator.validate(
-        manifestFile, InputFiles.recording(InputFiles.in(path.toAbsolutePath().getParent()), files));
+    RunManifest declared = BatchValidator.manifest(manifestFile, true);
+    UUID bookId = database.inTransaction(c -> RunStore.lockBook(c, declared.organisation(), declared.book()))
+        .map(BookKey::bookId).orElse(null);
+    Judged judged = judge(
+        bookId, manifestFile, InputFiles.recording(InputFiles.in(path.toAbsolutePath().getParent()), files), true);
+    ValidationResult set = judged.set();
     if (!set.accepted()) {
       return new Submission(null, false, set, manifestFile.sha256());
     }
     RunManifest manifest = set.manifest();
     return database.inTransaction(c -> {
       BookKey book = registered(c, manifest.organisation(), manifest.book());
-      Acceptance a = accept(c, book, manifest, new StoredManifest(null, false, manifestFile, files), COMMAND_LINE,
+      Acceptance a = accept(c, book, judged, new StoredManifest(null, false, manifestFile, files), COMMAND_LINE,
           () -> { });
       return new Submission(a.run(), a.created(), null, manifestFile.sha256());
     });
@@ -116,9 +156,11 @@ public final class RunService {
   /**
    * Returns the existing run for the same inputs, or stores a new one. The check runs only before storing a
    * new one, and may refuse it. So may the book's policies and calendar, and a gap. The book must be locked.
+   * An existing run keeps its method: new rules never reach old figures because files were sent again.
    */
-  static Acceptance accept(Connection c, BookKey book, RunManifest manifest, StoredManifest stored,
+  Acceptance accept(Connection c, BookKey book, Judged judged, StoredManifest stored,
       String submittedBy, Runnable check) throws SQLException {
+    RunManifest manifest = judged.set().manifest();
     UUID previous = RunStore.latestClosing(c, book, manifest.openingSession()).orElse(null);
     String canonical = canonical(manifest, previous, stored.repeated() ? stored.id() : null);
     String digest = SourceFile.of(canonical.getBytes(StandardCharsets.UTF_8)).sha256();
@@ -127,22 +169,26 @@ public final class RunService {
       return new Acceptance(existing.get(), false);
     }
     check.run();
+    if (MethodStore.method(c, book.bookId(), manifest.closingSession()) != judged.method().number()) {
+      throw new RefusedException(Kind.CONFLICT, "METHOD_CHANGED",
+          "The calculation method of this session was changed while its files were being checked. Try again");
+    }
     References.check(c, book, manifest);
     if (previous == null && RunStore.leavesGap(c, book, manifest.openingSession(), manifest.closingSession())) {
       throw new RefusedException(Kind.CONFLICT, "PREVIOUS_SESSION_MISSING", "The sessions between "
           + manifest.openingSession() + " and this book's other runs must be calculated first");
     }
     return new Acceptance(RunStore.insertRun(c, book, manifest, stored.manifest(), stored.files(), previous, canonical,
-        digest, Build.version(), submittedBy, stored.id()), true);
+        digest, judged.method().number(), Build.version(), submittedBy, stored.id()), true);
   }
 
   /**
-   * What makes two submissions the same run: every input, the build and the run it opens from. JSON layout
-   * and the order of the batches do not matter. Files imported again after being replaced count as new.
+   * What makes two submissions the same run: every input and the run it opens from. JSON layout
+   * and the order of the batches do not matter, nor does the method. Files imported again after being replaced count as new.
    */
   private static String canonical(RunManifest m, UUID previousRunId, UUID repeatedImport) {
     ObjectNode root = JSON.createObjectNode()
-        .put("build_version", Build.version())
+        .put("build_version", IDENTITY)
         .put("organisation", m.organisation())
         .put("book", m.book())
         .put("opening_session", m.openingSession().toString())
@@ -174,9 +220,18 @@ public final class RunService {
 
   /** Processes ready jobs until none are left. */
   public List<Processed> work(String worker) {
-    JobStore jobs = new JobStore(database, LEASE);
+    return work(worker, () -> false);
+  }
+
+  /** The same, but takes no further job once told to stop. */
+  public List<Processed> work(String worker, BooleanSupplier stopping) {
+    JobStore jobs = new JobStore(database, LEASE, methods.numbers());
     List<Processed> processed = new ArrayList<>();
-    for (Optional<JobStore.Claim> next = jobs.claim(worker); next.isPresent(); next = jobs.claim(worker)) {
+    while (!stopping.getAsBoolean()) {
+      Optional<JobStore.Claim> next = jobs.claim(worker);
+      if (next.isEmpty()) {
+        break;
+      }
       JobStore.Claim claim = next.get();
       try {
         Inputs inputs = inputs(claim.runId());
@@ -194,16 +249,33 @@ public final class RunService {
     return processed;
   }
 
-  /** Recalculates a run from its stored inputs and compares the report with the stored one. */
+  /**
+   * Recalculates a run from its stored inputs with its own method and compares the report with the stored one,
+   * byte for byte. The report names the build that wrote it, which is taken over and not compared.
+   */
   public Recheck recheck(UUID runId) {
-    RunStore.Result stored = result(runId);
-    return new Recheck(digest(stored.report()), digest(calculate(inputs(runId)).result().report()));
+    String stored = result(runId).report();
+    ObjectNode again = session(inputs(runId)).report();
+    if (again.has(BUILD)) {
+      again.set(BUILD, object(stored).get(BUILD));
+    }
+    return new Recheck(digest(stored), digest(ReportWriter.render(again)));
   }
 
-  /** Runs whose stored inputs no longer give the stored figures. The build version may differ. */
-  public List<UUID> unreproducible(List<UUID> finished) {
-    return finished.stream()
-        .filter(id -> !sameFigures(calculate(inputs(id)).result().report(), result(id).report())).toList();
+  /** What could not be confirmed: runs that give other figures, and runs of a method this version does not have. */
+  public record Unconfirmed(List<UUID> different, List<UUID> unsupported) {}
+
+  public Unconfirmed unconfirmed(List<UUID> finished) {
+    Unconfirmed found = new Unconfirmed(new ArrayList<>(), new ArrayList<>());
+    for (UUID id : finished) {
+      Inputs inputs = inputs(id);
+      if (!methods.numbers().contains(inputs.method())) {
+        found.unsupported().add(id);
+      } else if (!sameFigures(calculate(inputs).result().report(), result(id).report())) {
+        found.different().add(id);
+      }
+    }
+    return found;
   }
 
   public RunStore.Result result(UUID runId) {
@@ -224,7 +296,7 @@ public final class RunService {
   }
 
   /**
-   * Recalculates a run from its stored files. Refuses if anything but the build version differs from the
+   * Recalculates a run from its stored files with its own method. Refuses if anything but the build version differs from the
    * stored report, because an explanation must be of the figures people have seen.
    */
   Evidence evidence(UUID runId) {
@@ -240,12 +312,16 @@ public final class RunService {
   }
 
   private static boolean sameFigures(String recalculated, String stored) {
+    ObjectNode ours = object(recalculated);
+    ObjectNode theirs = object(stored);
+    ours.remove(BUILD);
+    theirs.remove(BUILD);
+    return ours.equals(theirs);
+  }
+
+  private static ObjectNode object(String report) {
     try {
-      ObjectNode ours = (ObjectNode) JSON.readTree(recalculated);
-      ObjectNode theirs = (ObjectNode) JSON.readTree(stored);
-      ours.remove("build_version");
-      theirs.remove("build_version");
-      return ours.equals(theirs);
+      return (ObjectNode) JSON.readTree(report);
     } catch (JsonProcessingException e) {
       throw new IllegalStateException("A stored report is not JSON", e);
     }
@@ -254,11 +330,15 @@ public final class RunService {
   /** The parsed files of a run, whatever its outcome. */
   ValidationResult parsed(UUID runId) {
     Inputs inputs = inputs(runId);
-    return BatchValidator.validateStored(inputs.manifest(), InputFiles.of(inputs.files()));
+    return methods.of(inputs.method()).validate(inputs.manifest(), InputFiles.of(inputs.files()), false);
   }
 
   private BatchSession session(Inputs inputs) {
-    BatchSession session = BatchSession.stored(inputs.manifest(), InputFiles.of(inputs.files()));
+    return session(methods.of(inputs.method()), inputs);
+  }
+
+  private BatchSession session(Method method, Inputs inputs) {
+    BatchSession session = BatchSession.stored(method, inputs.manifest(), InputFiles.of(inputs.files()));
     if (inputs.previousRunId() != null) {
       session = session.openedFrom(
           database.inTransaction(c -> RunStore.closingBook(c, inputs.previousRunId())).orElse(null));

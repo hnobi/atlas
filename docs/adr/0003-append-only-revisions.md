@@ -15,7 +15,7 @@ The original files, their checksums and each result are stored, and database tri
 - Any run can be recalculated from its stored files and compared. An explanation is refused if it no longer matches the stored figures.
 - After a correction, every later session that follows from it is held until it is calculated again.
 - Storage grows with each correction. No retention rule has been agreed yet.
-- The owner of the tables can still remove the triggers, so a hosted setup needs a separate database role.
+- The owner of the tables can still remove the triggers, so a hosted server must use [another account](0017-rights-after-every-migration.md).
 
 ## Alternative considered
 

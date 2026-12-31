@@ -28,10 +28,14 @@ const status = { attention: 0, waitingImports: 0, missingSessions: 0, alerts: 0 
 const book = (id: string, roles = ['ANALYST']) => ({
   id, name: `Book ${id}`, organisation: 'Org', currency: 'GBP', revision: 3, roles, status,
 })
+const timing = {
+  declaredCutoff: '2025-01-04T08:00:00Z', ingestedAt: '2025-01-04T08:03:20.123456Z', ingestionDelay: 'PT3M20.123456S',
+  ingestionDelayText: '3 minutes 20 seconds after the cutoff', calculatedAt: '2025-01-04T09:00:01Z',
+}
 const run = (submittedBy: string) => ({
   id: submittedBy, openingDate: '2025-01-02', closingDate: '2025-01-03', knowledgeCutoff: '2025-01-04T08:00:00Z',
   revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false, openingRejected: false, rulesReplaced: false, sessionRemoved: false,
-  recordedAt: '2025-01-04T09:00:00Z', submittedBy,
+  recordedAt: '2025-01-04T09:00:00Z', method: 1, submittedBy, timing,
 })
 const waitingImport = {
   manifestId: 'm1', openingDate: '2025-01-02', closingDate: '2025-01-03', knowledgeCutoff: '2025-01-04T08:00:00Z',
@@ -208,7 +212,7 @@ test('a rejected cell is marked in words, and an unreadable file has no rows', (
 
 const detail = (id: string, changes = {}) => ({
   ...run('ana'), id, data: 'READY_FOR_REVIEW', risk: 'CLEAR', review: 'DRAFT', currency: 'GBP', openingValue: '100.00',
-  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], ...changes,
+  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], largeFlows: [], ...changes,
 })
 const line = { label: 'fill-9', calculation: '1 × (2 − 3)', usd: '-1.00', gbp: '-0.80', sources: [{ file: 'activity.csv', row: 4, line: 5 }] }
 const bridge = {
@@ -257,6 +261,75 @@ function paged<T>(items: T[]) {
     return json({ items: [items[n]], nextCursor: n + 1 < items.length ? String(n + 1) : undefined })
   }
 }
+
+test('fees, taxes and interest have lines of their own, and a large flow is pointed out', async () => {
+  const drivers = [
+    { name: 'INTEREST', usd: '0.75', gbp: '0.60' },
+    { name: 'FEES', usd: '-6.00', gbp: '-4.84' },
+    { name: 'TAXES', usd: '-1.50', gbp: '-1.21' },
+  ]
+  const flow = { ...line, label: 'out-1', calculation: '-4000', usd: '-4000', gbp: '-3223.34' }
+  serve({
+    ...books, [at('r1')]: detail('r1', { method: 2, largeFlows: [{ eventId: 'out-1', amountUsd: '-4000', openingPct: '-11.63' }] }),
+    [at('r1/bridge')]: { ...bridge, drivers }, [at('r1/bridge/lines')]: { items: [flow] },
+  })
+  open('/books/a/runs/r1')
+  const table = within(await screen.findByRole('region', { name: 'Drivers of the P&L' }))
+  expect(table.getByRole('row', { name: 'Interest +$0.75 +£0.60' })).toBeTruthy()
+  expect(table.getByRole('row', { name: 'Fees −$6.00 −£4.84' })).toBeTruthy()
+  expect(table.getByRole('row', { name: 'Taxes −$1.50 −£1.21' })).toBeTruthy()
+  expect(screen.getByText('Large flow.').closest('p')?.textContent).toContain('out-1 moves −$4,000, which is −11.63% of the opening value')
+  await userEvent.click(screen.getByRole('link', { name: 'See its row' }))
+  expect(await screen.findByRole('row', { name: /out-1/ })).toBeTruthy()
+})
+
+test('a run says what each check rests on, and method 1 says nothing about it', async () => {
+  const evidence = { units: 'DECLARED', cash: 'DECLARED', externalValuation: 'SHARED_SOURCE' }
+  const serveRun = (changes: object) =>
+    serve({ ...books, [at('r1')]: detail('r1', changes), [at('r1/bridge')]: bridge, [at('r1/reviews')]: underReview('v1') })
+  serveRun({ method: 2, evidence, exceptions: [cashBreak] })
+  open('/books/a/runs/r1')
+  const checks = await screen.findByRole('region', { name: 'Checks on the data' })
+  const declared = 'Independence is declared by the sender and not confirmed.'
+  expect(fact(checks, 'Units')).toBe(`Agree. ${declared}`)
+  expect(fact(checks, 'Cash')).toBe(`Differs. ${declared}`)
+  expect(fact(checks, 'External valuation')).toMatch(/^Agrees\. It shares its source with the prices or rates/)
+  cleanup()
+  serveRun({ method: 2, evidence: { ...evidence, externalValuation: 'DECLARED' }, externalValuation: 'BREAK' })
+  open('/books/a/runs/r1/review')
+  const rests = await screen.findByRole('region', { name: 'What the checks rest on' })
+  expect(fact(rests, 'External valuation')).toBe(`Differs. ${declared}`)
+  cleanup()
+  serveRun({ method: 2, evidence: { ...evidence, externalValuation: 'MISSING' } })
+  open('/books/a/runs/r1')
+  const missing = await screen.findByRole('region', { name: 'Checks on the data' })
+  expect(fact(missing, 'External valuation')).toBe('Not checked, nothing to compare with')
+  cleanup()
+  serveRun({ externalValuation: 'VERIFIED' })
+  open('/books/a/runs/r1')
+  const before = await screen.findByRole('region', { name: 'Checks on the data' })
+  expect([fact(before, 'Units'), fact(before, 'External valuation')]).toEqual([undefined, 'Agrees'])
+})
+
+test('the arithmetic check is no check of the data, and the time from fixing to close is stated', async () => {
+  const rateGap = {
+    opening: 'PT6H45M', openingText: '6 hours 45 minutes before the close',
+    closing: 'PT7H45M', closingText: '7 hours 45 minutes before the close',
+  }
+  const page = async (changes: object) => {
+    cleanup()
+    serve({ ...books, [at('r1')]: detail('r1', changes), [at('r1/bridge')]: bridge })
+    open('/books/a/runs/r1')
+    return (await screen.findByRole('region', { name: 'What moved the value' })).textContent
+  }
+  const differs = await page({ rateGap })
+  expect(differs).toContain('Arithmetic check: the lines add up to the P&L with £0.00 left over. This tests the calculation and not the data')
+  expect(differs).toContain('fixed 7 hours 45 minutes before the close, and 6 hours 45 minutes before the close in the opening session.')
+  expect(screen.getByRole('region', { name: 'Checks on the data' }).textContent).not.toMatch(/arithmetic|unexplained/i)
+  const same = await page({ rateGap: { ...rateGap, openingText: rateGap.closingText } })
+  expect(same).not.toContain('in the opening session')
+  expect(await page({})).not.toContain('exchange rates were fixed')
+})
 
 test('a long driver is shown a page at a time, and a page that fails can be asked for again', async () => {
   const lines = ['fill-1', 'fill-2', 'fill-3'].map((label) => ({ ...line, label }))
@@ -384,7 +457,9 @@ test('comparison rows show both values, the source rows, who and why', async () 
     ...books, 'GET /v1/books/a/runs': { items: [revision('r2', 2)] },
     [at('r2/history')]: { items: [revision('r2', 2), revision('r1', 1)] },
     [at('r2/changes')]: {
-      before: revision('r1', 1), after: revision('r2', 2), beforeImport: waitingImport, afterImport: imported,
+      before: revision('r1', 1),
+      after: { ...revision('r2', 2), timing: { ...timing, ingestionDelayText: '2 days 1 hour after the cutoff' } },
+      beforeImport: waitingImport, afterImport: imported,
       inputs: [{
         role: 'CONTROL_CASH', session: '2025-01-03', key: 'USD', column: 'amount', before: '9.00', after: '10.00',
         beforeSource: { file: 'old.csv', row: 1, line: 2 }, afterSource: { file: 'new.csv', row: 1, line: 2 },
@@ -396,6 +471,40 @@ test('comparison rows show both values, the source rows, who and why', async () 
   await screen.findByRole('row', { name: /Control cash 2025-01-03, USD amount 9.00 10.00 old.csv row 1 new.csv row 1/ })
   expect(screen.getByRole('row', { name: /P&L in GBP −1.00 1.00 2.00/ })).toBeTruthy()
   expect(screen.getByText('Late dividend')).toBeTruthy()
+  const [older, newer] = ['As calculated first, revision 1', 'Recalculated with corrected inputs, revision 2']
+    .map((name) => screen.getByRole('region', { name }))
+  expect([fact(older!, 'Delay'), fact(newer!, 'Delay')])
+    .toEqual(['3 minutes 20 seconds after the cutoff', '2 days 1 hour after the cutoff'])
+})
+
+const fact = (within: HTMLElement, name: string) =>
+  [...within.querySelectorAll('dt')].find((d) => d.textContent === name)?.nextElementSibling?.textContent
+const DECLARED = 'Knowledge cutoff, declared by the source'
+
+test('declared and recorded times are kept apart, to the last digit and with the server’s own words', async () => {
+  serve({
+    ...books, [at('r1')]: breaching('SUBMITTED'), [at('r1/bridge')]: bridge, [at('r1/reviews')]: underReview('v1'),
+  })
+  open('/books/a/runs/r1/review')
+  await screen.findByText(/Atlas received these files 3 minutes 20 seconds after the cutoff\./)
+  expect(screen.getByText(/does not show that the data was available by the cutoff/)).toBeTruthy()
+  const strip = screen.getByLabelText('This run', { selector: 'dl' })
+  expect(fact(strip, DECLARED)).toBe('2025-01-04 08:00:00 UTC')
+  expect(fact(strip, 'Files received by Atlas')).toBe('2025-01-04 08:03:20.123456 UTC')
+  expect(fact(strip, 'Delay')).toBe(timing.ingestionDelayText)
+  expect(fact(strip, 'Calculated by Atlas')).toBe('2025-01-04 09:00:01 UTC')
+})
+
+test('a receipt that is not on record is called unavailable', async () => {
+  serve({
+    ...books, [at('r1')]: { ...breaching('SUBMITTED'), timing: { declaredCutoff: timing.declaredCutoff } },
+    [at('r1/bridge')]: bridge, [at('r1/reviews')]: underReview('v1'),
+  })
+  open('/books/a/runs/r1/review')
+  await screen.findByText(/Atlas has no record of when it received these files/)
+  const strip = screen.getByLabelText('This run', { selector: 'dl' })
+  expect([fact(strip, 'Files received by Atlas'), fact(strip, 'Delay')]).toEqual(['Not available', 'Not available'])
+  expect(fact(strip, 'Calculated by Atlas')).toBe('Not calculated yet')
 })
 
 test('a slow answer for one run never appears under another', async () => {

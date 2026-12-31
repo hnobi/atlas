@@ -25,6 +25,20 @@ Resolve instruments by stable ID on the effective date. Require both endpoint pr
 
 Compute opening and ending dates from the book calendar, using the exchange’s named time zone. Store the calendar version, close instants and independent FX fixing policy. Select events in (opening close, ending close] with a stable tie-breaker. Keep execution and receipt times separate. A later export may describe a valid earlier event. Select only facts received by the run’s knowledge cutoff. An observation’s effective date and publication time both matter. Never look ahead to a future quote.
 
+A book uses calculation method 1 until an administrator names the first session of method 2. How is in [Running](06-running.md#calculation-methods).
+
+**From method 2:** a file must have been able to know its contents. Positions, cash, activity, actions and external valuations are refused if they were exported before the close of the session they describe. Prices and rates are refused if they became available after the export that contains them. Equal times are allowed. Instruments have effective dates only. Runs of method 1 keep their result.
+
+Method 2 also takes three more activity types: FEE, TAX and INTEREST, for amounts that belong to no trade. `amount` is what the entry does to cash, so a charge is negative and a refund or credit positive. It must not be zero. FEE and TAX may name an instrument, which then carries the amount in its contribution. That instrument needs prices like any other in the book. INTEREST names none. A fee inside a trade stays in its `fee` column, where a charge is positive. All three are part of P&L, while FLOW never is. An unknown type is refused and never read as a flow.
+
+Method 2 states what each check rests on. A different `producing_system` is a declaration by the sender, and Atlas shows it as declared and not confirmed. An external valuation from the system that supplies prices or rates never counts as verified, though a difference still blocks. A control with the same rows and dates as a ledger file is refused.
+
+The policy may set `large_flow`, a fraction of the opening value above 0 and at most 1. Without it 0.10 applies. A FLOW above it, in or out, is shown to the reviewer. It changes no status.
+
+**Knowledge time and ingestion time.** The knowledge cutoff, export time and receipt time in a manifest are declared by the source. Atlas records on its own when it first stored a set and when it calculated a run. Both kinds are shown apart, with the delay between the cutoff and the arrival. The delay informs. It changes no status and blocks nothing, because loading history late is normal. It does not show that the data was available by the cutoff. A cutoff in the future is refused.
+
+Method 2 also requires the two rates of a session to come from one fixing: the same source_id, observed_at and available_at. Opening and closing rates must be fixed at the same local time in the calendar's fx_fixing_zone, so a clock change between them does not matter. Their source_id may differ, because it can name a single export. The report states how long before each close the rates were fixed. Atlas does not adjust the value for currency moves in between.
+
 The close can wait for a required file until the configured deadline. Then open a missing-input incident. A late arrival creates a new run. Do not display a stale complete badge. The prior verified closing book is the next opening balance. Any intervening gap or correction invalidates dependent drafts until recomputed. Preserve published reports.
 
 ### Independent valuation comparison

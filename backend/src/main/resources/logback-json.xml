@@ -1,0 +1,7 @@
+<!-- For a hosting platform that collects the lines. -->
+<included>
+  <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.err</target>
+    <encoder class="atlas.adapters.log.JsonLines"/>
+  </appender>
+</included>

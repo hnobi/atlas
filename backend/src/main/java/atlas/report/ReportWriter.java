@@ -7,7 +7,10 @@ import atlas.domain.CloseResult;
 import atlas.domain.Concentration;
 import atlas.domain.Finding;
 import atlas.domain.HoldingValue;
+import atlas.domain.LargeFlow;
 import atlas.domain.Valuation;
+import atlas.ingestion.Evidence;
+import atlas.ingestion.Role;
 import atlas.ingestion.ValidationResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.util.DefaultIndenter;
@@ -16,6 +19,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 
 /** Renders results as JSON. The only place where figures are rounded. */
 public final class ReportWriter {
@@ -34,6 +40,46 @@ public final class ReportWriter {
     inputs.put("opening_book", result.openingStatus().name());
     ValidationWriter.writeInputs(inputs, set);
     return root;
+  }
+
+  /** What method 2 reports besides, always present. A large flow is for the reviewer and changes no status. */
+  public static void addCashEntries(ObjectNode report, CloseResult result, BigDecimal largeFlow) {
+    Attribution a = result.valuation().attribution();
+    ((ObjectNode) report.get("drivers_gbp"))
+        .put("interest", display(a.interest()))
+        .put("taxes", display(a.taxes()));
+    report.put("large_flow", largeFlow.toPlainString());
+    ArrayNode flows = report.putArray("large_flows");
+    LargeFlow.above(largeFlow, result).forEach(f -> flows.addObject()
+        .put("event_id", f.eventId())
+        .put("amount_usd", f.amountUsd().toPlainString())
+        .put("opening_pct", percent(f.shareOfOpening())));
+  }
+
+  /** A control of units or cash that is no more than declared has passed validation, or there would be no report. */
+  public static void addEvidence(ObjectNode report, Evidence valuation) {
+    report.putObject("evidence")
+        .put("units", Evidence.DECLARED.name())
+        .put("cash", Evidence.DECLARED.name())
+        .put("external_valuation", valuation.name());
+  }
+
+  /**
+   * The residual under a name that does not sound like evidence, and how long before each close the rates were fixed.
+   * Method 2 accepts only one fixing per session, so any of its rates has the time.
+   */
+  public static void addBasis(ObjectNode report, ValidationResult set) {
+    report.set("arithmetic_check_gbp", report.remove("residual_gbp"));
+    ObjectNode gap = report.putObject("fx_fixing_to_close");
+    gap.put("opening", fixingToClose(set, set.manifest().openingSession()).toString());
+    gap.put("closing", fixingToClose(set, set.manifest().closingSession()).toString());
+  }
+
+  private static Duration fixingToClose(ValidationResult set, LocalDate session) {
+    String observed = set.batches().stream()
+        .filter(b -> b.manifest().role() == Role.FX && b.manifest().session().equals(session))
+        .findFirst().orElseThrow().rows().getFirst().values().get("observed_at");
+    return Duration.between(OffsetDateTime.parse(observed).toInstant(), set.calendar().closeOf(session));
   }
 
   private static ObjectNode figures(CloseResult result, String inputSha256, String buildVersion) {

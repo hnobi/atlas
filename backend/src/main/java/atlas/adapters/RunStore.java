@@ -32,14 +32,17 @@ public final class RunStore {
   public record Accepted(UUID runId, int revision, UUID supersedes) {}
 
   /** A run's inputs exactly as submitted. */
-  public record Inputs(UUID organisationId, UUID previousRunId, SourceFile manifest, Map<String, SourceFile> files) {}
+  public record Inputs(UUID organisationId, UUID previousRunId, int method, SourceFile manifest,
+      Map<String, SourceFile> files) {}
 
   public record Result(String dataState, String riskState, String report) {}
 
+  /** Ingested is when Atlas first stored exactly these files, and null if that is not on record. */
   public record HistoryEntry(UUID runId, LocalDate openingSession, LocalDate closingSession, int revision,
       OffsetDateTime recordedAt, UUID supersedes, UUID supersededBy, UUID previousRunId, boolean openingSuperseded,
       boolean openingRejected, boolean openingUnreviewed, boolean rulesReplaced, boolean sessionRemoved, String jobState, String dataState, String riskState, String manifestSha256, OffsetDateTime knowledgeCutoff,
-      String buildVersion, String submittedBy, UUID manifestId, String reviewState, int attention) {}
+      int method, String buildVersion, String submittedBy, UUID manifestId, String reviewState, int attention,
+      OffsetDateTime ingestedAt, OffsetDateTime calculatedAt) {}
 
   /** The last run already seen. */
   public record Cursor(int attention, LocalDate session, UUID runId) {}
@@ -111,7 +114,7 @@ public final class RunStore {
    */
   public static Accepted insertRun(Connection c, BookKey book, RunManifest manifest, SourceFile manifestFile,
       Map<String, SourceFile> files, UUID previousRunId, String canonicalInput, String inputDigest,
-      String buildVersion, String submittedBy, UUID manifestId) throws SQLException {
+      int method, String buildVersion, String submittedBy, UUID manifestId) throws SQLException {
     UUID organisation = book.organisationId();
     storeFiles(c, organisation, manifestFile, files);
     Accepted latest = one(c, """
@@ -124,11 +127,12 @@ public final class RunStore {
         UUID.randomUUID(), latest == null ? 1 : latest.revision() + 1, latest == null ? null : latest.runId());
     execute(c, """
         insert into run (organisation_id, id, book_id, opening_session, closing_session, revision, supersedes_id,
-          previous_run_id, input_digest, canonical_input, manifest_sha256, knowledge_cutoff, build_version,
-          submitted_by, manifest_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+          previous_run_id, input_digest, canonical_input, manifest_sha256, knowledge_cutoff, method,
+          build_version, submitted_by, manifest_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         organisation, run.runId(), book.bookId(), manifest.openingSession(), manifest.closingSession(),
         run.revision(), run.supersedes(), previousRunId, inputDigest, canonicalInput, manifestFile.sha256(),
-        manifest.knowledgeCutoff().atOffset(ZoneOffset.UTC), buildVersion, submittedBy, manifestId);
+        manifest.knowledgeCutoff().atOffset(ZoneOffset.UTC), method, buildVersion, submittedBy,
+        manifestId);
     for (Map.Entry<String, SourceFile> file : files.entrySet()) {
       execute(c, "insert into run_input (organisation_id, run_id, name, sha256) values (?, ?, ?, ?)",
           organisation, run.runId(), file.getKey(), file.getValue().sha256());
@@ -159,10 +163,10 @@ public final class RunStore {
         where i.run_id = ?""",
         r -> files.put(r.getString("name"), new SourceFile(r.getBytes("content"), r.getString("sha256"))), runId);
     return one(c, """
-        select r.organisation_id, r.previous_run_id, f.sha256, f.content from run r
+        select r.organisation_id, r.previous_run_id, r.method, f.sha256, f.content from run r
         join source_file f on f.organisation_id = r.organisation_id and f.sha256 = r.manifest_sha256
         where r.id = ?""",
-        r -> new Inputs(uuid(r, "organisation_id"), uuid(r, "previous_run_id"),
+        r -> new Inputs(uuid(r, "organisation_id"), uuid(r, "previous_run_id"), r.getInt("method"),
             new SourceFile(r.getBytes("content"), r.getString("sha256")), files), runId);
   }
 
@@ -246,7 +250,7 @@ public final class RunStore {
         select n.id from refused f join run n on n.previous_run_id = f.id
         union
         select n.id from doubted o join run n on n.previous_run_id = o.id)
-      select r.*, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state, m.id as manifest_id,
+      select r.*, origin.received_at as ingested_at, s.computed_at as calculated_at, later.id as superseded_by, j.state as job_state, s.data_state, s.risk_state, m.id as manifest_id,
         case when pub.id is not null then 'PUBLISHED' when decision.action = 'SUBMIT' then 'SUBMITTED'
           when decision.action = 'REJECT' then 'REJECTED' when decision.action = 'APPROVE' then 'APPROVED'
           else 'DRAFT' end as review_state,
@@ -261,6 +265,7 @@ public final class RunStore {
       join job j on j.run_id = r.id
       left join run later on later.supersedes_id = r.id
       left join run_result s on s.run_id = r.id
+      left join source_file origin on origin.organisation_id = r.organisation_id and origin.sha256 = r.manifest_sha256
       left join manifest m on m.book_id = r.book_id
         and (r.manifest_id = m.id or r.manifest_id is null and not m.repeated and r.manifest_sha256 = m.sha256)
       left join publication pub on pub.run_id = r.id
@@ -288,8 +293,9 @@ public final class RunStore {
       r.getBoolean("rules_replaced"), r.getBoolean("session_removed"),
       r.getString("job_state"), r.getString("data_state"), r.getString("risk_state"),
       r.getString("manifest_sha256"), r.getObject("knowledge_cutoff", OffsetDateTime.class),
-      r.getString("build_version"), r.getString("submitted_by"), uuid(r, "manifest_id"), r.getString("review_state"),
-      r.getInt("attention"));
+      r.getInt("method"), r.getString("build_version"), r.getString("submitted_by"), uuid(r, "manifest_id"), r.getString("review_state"),
+      r.getInt("attention"), r.getObject("ingested_at", OffsetDateTime.class),
+      r.getObject("calculated_at", OffsetDateTime.class));
 
   public static List<HistoryEntry> history(Connection c, String organisation, String book) throws SQLException {
     Optional<UUID> id = one(c, """

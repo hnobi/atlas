@@ -9,6 +9,7 @@ import atlas.ingestion.Problem.Code;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Checks one batch set against the input contract in docs/02-data.md section 8. It reports every problem it
@@ -27,7 +29,11 @@ import java.util.Set;
 public final class BatchValidator {
   /** Files already use the canonical columns. Source-specific mappings arrive with ticket B2. */
   private static final String CANONICAL_MAPPING = "canonical-1";
+  private static final Set<String> CASH_ENTRIES = Set.of("FEE", "TAX", "INTEREST");
   private static final List<String> FX_QUOTES = List.of("USD", "GBP");
+
+  /** The rules of a calculation method. Rules of a released method never change, so new ones get their own name. */
+  public enum Rules { ONE, TWO }
 
   /** One instrument id in one row, and the date it must be effective on. */
   private record Mention(RowReader cells, String instrumentId, LocalDate on, boolean partOfBook) {}
@@ -45,6 +51,28 @@ public final class BatchValidator {
   /** A dividend notice or a booked income event, waiting to be paired with the other. */
   private record Entitlement(RowReader cells, String instrumentId) {}
 
+  /** When a price or rate was formed and when it could be had. A time that cannot be read is null. */
+  private record Observation(Instant observed, Instant available) {}
+
+  /** One usable rate and where it comes from. */
+  private record Fixing(RowReader cells, LocalDate session, String source, Observation times) {
+    /** The columns in which two rates cannot be of one fixing. */
+    List<String> differences(Fixing other) {
+      List<String> columns = new ArrayList<>();
+      if (!source.equals(other.source)) {
+        columns.add("source_id");
+      }
+      if (!times.observed.equals(other.times.observed)) {
+        columns.add("observed_at");
+      }
+      if (!times.available.equals(other.times.available)) {
+        columns.add("available_at");
+      }
+      return columns;
+    }
+  }
+
+  private final Rules rules;
   private final RunManifest manifest;
   private final TradingCalendar calendar;
   private final Mandate mandate;
@@ -58,12 +86,15 @@ public final class BatchValidator {
   private final Set<String> keys = new HashSet<>();
   private final Map<String, List<InstrumentVersion>> versionsById = new HashMap<>();
   private final Map<String, List<InstrumentVersion>> versionsBySymbol = new HashMap<>();
+  private final List<Fixing> fixings = new ArrayList<>();
   private final List<Mention> mentions = new ArrayList<>();
   private final List<Entitlement> notices = new ArrayList<>();
   private final List<Entitlement> receipts = new ArrayList<>();
   private final List<Entitlement> unsupportedActions = new ArrayList<>();
 
-  private BatchValidator(RunManifest manifest, TradingCalendar calendar, Mandate mandate, InputFiles files) {
+  private BatchValidator(
+      Rules rules, RunManifest manifest, TradingCalendar calendar, Mandate mandate, InputFiles files) {
+    this.rules = rules;
     this.manifest = manifest;
     this.calendar = calendar;
     this.mandate = mandate;
@@ -80,12 +111,18 @@ public final class BatchValidator {
         "Policy was recorded after the knowledge cutoff");
   }
 
-  /** For files that arrive. */
-  public static ValidationResult validate(SourceFile manifestFile, InputFiles files) {
-    return validate(readArriving(manifestFile), Limits.withinSetSize(manifestFile, files), true);
+  /** Size limits apply to files that arrive. Those accepted earlier stay readable, whatever the limits were then. */
+  public static ValidationResult validate(SourceFile manifestFile, InputFiles files, boolean arriving, Rules rules) {
+    return arriving
+        ? validate(readArriving(manifestFile), Limits.withinSetSize(manifestFile, files), true, rules)
+        : validate(RunManifest.read(manifestFile.content()), files, false, rules);
   }
 
   /** What a set says it is, before any of its files is read. */
+  public static RunManifest manifest(SourceFile manifestFile, boolean arriving) {
+    return arriving ? readArriving(manifestFile) : RunManifest.read(manifestFile.content());
+  }
+
   public static RunManifest readArriving(SourceFile manifestFile) {
     Limits.requireSettings(manifestFile);
     RunManifest manifest = RunManifest.read(manifestFile.content());
@@ -93,12 +130,8 @@ public final class BatchValidator {
     return manifest;
   }
 
-  /** For files that Atlas accepted earlier, whatever its limits were then. */
-  public static ValidationResult validateStored(SourceFile manifestFile, InputFiles files) {
-    return validate(RunManifest.read(manifestFile.content()), files, false);
-  }
-
-  private static ValidationResult validate(RunManifest manifest, InputFiles files, boolean arriving) {
+  private static ValidationResult validate(
+      RunManifest manifest, InputFiles files, boolean arriving, Rules rules) {
     SourceFile calendar = files.open(manifest.calendarFile());
     require(calendar.sha256().equals(manifest.calendarSha256()), "Calendar does not match its checksum");
     SourceFile policy = files.open(manifest.policyFile());
@@ -108,7 +141,7 @@ public final class BatchValidator {
       Limits.requireSettings(policy);
     }
     return new BatchValidator(
-        manifest, CalendarReader.read(calendar.content()), Mandate.read(policy.content()), files).run();
+        rules, manifest, CalendarReader.read(calendar.content()), Mandate.read(policy.content(), rules), files).run();
   }
 
   private ValidationResult run() {
@@ -135,6 +168,9 @@ public final class BatchValidator {
         requireSupplied(role, supplied);
       }
     }
+    if (rules != Rules.ONE) {
+      checkCopies(results);
+    }
     checkAcrossFiles();
     return new ValidationResult(manifest, calendar, mandate, results, excluded, problems);
   }
@@ -146,6 +182,28 @@ public final class BatchValidator {
     if (role.coversClosing() && !supplied.contains(key(role, manifest.closingSession()))) {
       report(Code.MISSING_BATCH, null, "No " + role + " batch for " + manifest.closingSession());
     }
+  }
+
+  /**
+   * A ledger file sent as its own control. Rows are compared with their dates, so this does not find a copy whose dates
+   * were changed. That one looks exactly like the statement of a day without activity.
+   */
+  private void checkCopies(List<BatchResult> results) {
+    for (BatchResult control : results) {
+      for (BatchResult ledger : results) {
+        if (control.manifest().role().isControl() && ledger.manifest().role().isLedger()
+            && control.rows() != null && ledger.rows() != null && !control.rows().isEmpty()
+            && content(control).equals(content(ledger))) {
+          report(Code.NOT_INDEPENDENT, control.manifest().file(), "Holds the same rows as "
+              + ledger.manifest().file() + ", which is part of the ledger. A copy cannot check it");
+        }
+      }
+    }
+  }
+
+  /** The rows without their order, each with how often it occurs. */
+  private static Map<Map<String, String>, Long> content(BatchResult batch) {
+    return batch.rows().stream().collect(Collectors.groupingBy(BatchRow::values, Collectors.counting()));
   }
 
   // --- One file ---
@@ -168,6 +226,13 @@ public final class BatchValidator {
     }
     if (batch.receivedAt().isAfter(manifest.knowledgeCutoff())) {
       report(Code.AFTER_CUTOFF, file, "Batch was received after the knowledge cutoff");
+    }
+    if (rules != Rules.ONE && batch.role().statesASession() && calendar.closes().containsKey(batch.session())) {
+      Instant close = calendar.closeOf(batch.session());
+      if (batch.exportedAt().isBefore(close)) {
+        report(Code.EXPORTED_TOO_EARLY, file, "Exported at " + batch.exportedAt() + ", before the session of "
+            + batch.session() + " closed at " + close + ". Export it again after the close");
+      }
     }
     if (!batch.mappingVersion().equals(CANONICAL_MAPPING)) {
       report(Code.UNSUPPORTED_MAPPING, file, "Only mapping " + CANONICAL_MAPPING + " is supported");
@@ -316,7 +381,8 @@ public final class BatchValidator {
 
     boolean income = false;
     boolean hasInstrument = false;
-    switch (cells.row().values().get("type")) {
+    String type = cells.row().values().get("type");
+    switch (type) {
       case "FLOW" -> {
         cells.decimal("amount");
         cells.expectEmpty("instrument_id", "units", "price", "fee");
@@ -337,7 +403,21 @@ public final class BatchValidator {
         cells.positive("amount");
         cells.expectEmpty("units", "price", "fee");
       }
-      default -> cells.report(Code.UNSUPPORTED_VALUE, "type", "Only FLOW, TRADE and INCOME are supported");
+      case String t when rules != Rules.ONE && CASH_ENTRIES.contains(t) -> {
+        BigDecimal amount = cells.decimal("amount");
+        if (amount != null && amount.signum() == 0) {
+          cells.report(Code.INVALID_VALUE, "amount", "amount must not be zero");
+        }
+        cells.expectEmpty("units", "price", "fee");
+        if (type.equals("INTEREST")) {
+          cells.expectEmpty("instrument_id");
+        } else {
+          hasInstrument = !cells.row().values().get("instrument_id").isEmpty();
+        }
+      }
+      default -> cells.report(Code.UNSUPPORTED_VALUE, "type", rules == Rules.ONE
+          ? "Only FLOW, TRADE and INCOME are supported"
+          : "Only FLOW, TRADE, INCOME, FEE, TAX and INTEREST are supported");
     }
 
     Instant at = cells.instant("occurred_at");
@@ -371,7 +451,7 @@ public final class BatchValidator {
     cells.expect("currency", "USD");
     cells.positive("raw_close");
     cells.text("source_id");
-    Instant observed = checkObservation(batch, cells, calendar.zone());
+    Instant observed = checkObservation(batch, cells, calendar.zone()).observed();
     if (observed != null && calendar.closes().containsKey(batch.session())
         && observed.isBefore(calendar.closeOf(batch.session()))
         && LocalDate.ofInstant(observed, calendar.zone()).equals(batch.session())) {
@@ -387,14 +467,16 @@ public final class BatchValidator {
   private void checkFx(BatchManifest batch, RowReader cells) {
     checkSession(batch, cells, "session_date");
     cells.positive("rate");
-    cells.text("source_id");
-    checkObservation(batch, cells, calendar.fxFixingZone());
+    String source = cells.text("source_id");
+    Observation times = checkObservation(batch, cells, calendar.fxFixingZone());
     boolean euroBase = cells.expect("base_ccy", "EUR");
     String quote = cells.row().values().get("quote_ccy");
     if (!FX_QUOTES.contains(quote)) {
       cells.report(Code.UNSUPPORTED_VALUE, "quote_ccy", "Only USD and GBP are supported");
-    } else if (euroBase) {
-      checkUnique(batch, cells, "quote_ccy", quote);
+    } else if (euroBase && checkUnique(batch, cells, "quote_ccy", quote) && source != null
+        && times.available() != null && times.observed() != null
+        && LocalDate.ofInstant(times.observed(), calendar.fxFixingZone()).equals(batch.session())) {
+      fixings.add(new Fixing(cells, batch.session(), source, times));
     }
   }
 
@@ -431,21 +513,26 @@ public final class BatchValidator {
     }
   }
 
-  private void checkUnique(BatchManifest batch, RowReader cells, String column, String value) {
-    if (!keys.add(key(batch.role(), batch.session()) + "|" + value)) {
+  private boolean checkUnique(BatchManifest batch, RowReader cells, String column, String value) {
+    boolean unique = keys.add(key(batch.role(), batch.session()) + "|" + value);
+    if (!unique) {
       cells.report(Code.DUPLICATE, column, "Repeats an earlier row");
     }
+    return unique;
   }
 
   /** The observation must belong to its session and have been available by the cutoff. */
-  private Instant checkObservation(BatchManifest batch, RowReader cells, ZoneId zone) {
+  private Observation checkObservation(BatchManifest batch, RowReader cells, ZoneId zone) {
     Instant observed = cells.instant("observed_at");
     Instant available = cells.instant("available_at");
     if (available != null && available.isAfter(manifest.knowledgeCutoff())) {
       cells.report(Code.AFTER_CUTOFF, "available_at", "Not yet available at the knowledge cutoff");
+    } else if (rules != Rules.ONE && available != null && available.isAfter(batch.exportedAt())) {
+      cells.report(Code.EXPORTED_TOO_EARLY, "available_at", "Available at " + available
+          + ", after the file was exported at " + batch.exportedAt());
     }
     if (observed == null) {
-      return null;
+      return new Observation(null, available);
     }
     if (available != null && available.isBefore(observed)) {
       cells.report(Code.INVALID_VALUE, "available_at", "Available before it was observed");
@@ -456,7 +543,7 @@ public final class BatchValidator {
     } else if (day.isAfter(batch.session())) {
       cells.report(Code.FUTURE_OBSERVATION, "observed_at", "Observed on a later date than its session");
     }
-    return observed;
+    return new Observation(observed, available);
   }
 
   // --- Across files. Each check needs all its files, whose absence is already reported. ---
@@ -470,6 +557,9 @@ public final class BatchValidator {
     checkNotEmpty(Role.EXTERNAL_VALUATION, closing, Code.MISSING_VALUATION, "No external valuation is stated");
     checkFxPresent(opening);
     checkFxPresent(closing);
+    if (rules != Rules.ONE) {
+      checkOneFixing();
+    }
     if (!wasRead(Role.INSTRUMENTS, closing)) {
       return;
     }
@@ -487,6 +577,40 @@ public final class BatchValidator {
     if (wasRead(Role.ACTIVITY, closing) && wasRead(Role.ACTIONS, closing)) {
       pairDividends(inBook);
     }
+  }
+
+  /**
+   * The dollar and sterling rate together give one cross rate, so they must be of one fixing. Between sessions only
+   * the time of day is compared, in the zone of the fixing, because a source_id may name a single export.
+   */
+  private void checkOneFixing() {
+    List<Fixing> opening = fixingsOf(manifest.openingSession());
+    List<Fixing> closing = fixingsOf(manifest.closingSession());
+    boolean comparable = !opening.isEmpty() && !closing.isEmpty();
+    for (List<Fixing> pair : List.of(opening, closing)) {
+      if (pair.size() == 2) {
+        List<String> differences = pair.get(1).differences(pair.get(0));
+        if (!differences.isEmpty()) {
+          pair.get(1).cells().report(Code.FX_FIXING_MISMATCH, differences.getFirst(), "Row "
+              + pair.get(0).cells().row().number() + " and row " + pair.get(1).cells().row().number() + " differ in "
+              + String.join(", ", differences) + ". Both rates of a session must come from one fixing");
+        }
+        comparable &= !differences.contains("observed_at");
+      }
+    }
+    if (comparable) {
+      ZoneId zone = calendar.fxFixingZone();
+      LocalTime before = LocalTime.ofInstant(opening.getFirst().times().observed(), zone);
+      LocalTime now = LocalTime.ofInstant(closing.getFirst().times().observed(), zone);
+      if (!now.equals(before)) {
+        closing.getFirst().cells().report(Code.FX_FIXING_MISMATCH, "observed_at", "Fixed at " + now + " in " + zone
+            + ", but the opening rates at " + before + ". Both sessions must use the same fixing time");
+      }
+    }
+  }
+
+  private List<Fixing> fixingsOf(LocalDate session) {
+    return fixings.stream().filter(f -> f.session().equals(session)).toList();
   }
 
   /** Reports ids that no effective instrument matches, and returns the known ones the book involves. */

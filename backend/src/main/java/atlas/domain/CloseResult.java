@@ -19,6 +19,13 @@ public record CloseResult(
     findings = List.copyOf(findings);
   }
 
+  /** The same result with the external valuation known to share a source with the prices or rates. */
+  public CloseResult withSharedValuation() {
+    ExternalValuation shared =
+        new ExternalValuation(external.bookValue(), external.netFlow(), external.pnl(), true);
+    return new CloseResult(book, policy, valuation, shared, openingChecked, findings, stressedGbp);
+  }
+
   public DataStatus dataStatus() {
     return findings.stream().anyMatch(Finding::blocks) ? DataStatus.BLOCKED : DataStatus.READY_FOR_REVIEW;
   }
@@ -31,7 +38,8 @@ public record CloseResult(
   }
 
   public CheckStatus externalStatus() {
-    return status(external != null, f -> f instanceof Finding.Valuation);
+    CheckStatus status = status(external != null, f -> f instanceof Finding.Valuation);
+    return status == CheckStatus.VERIFIED && external.sharesASource() ? CheckStatus.UNVERIFIED : status;
   }
 
   /** Whether the opening book is the previous verified close. */

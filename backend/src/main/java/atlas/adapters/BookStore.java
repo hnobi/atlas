@@ -246,6 +246,11 @@ public final class BookStore {
     return id;
   }
 
+  /** The organisation that every example in the documentation creates. */
+  public static boolean holdsSample(Connection c) throws SQLException {
+    return one(c, "select 1 from organisation where name = 'Example organisation'", r -> true).isPresent();
+  }
+
   public static boolean hasManifest(Connection c, UUID bookId, String sha256) throws SQLException {
     return one(c, "select 1 from manifest where book_id = ? and sha256 = ?", r -> true, bookId, sha256).isPresent();
   }

@@ -5,6 +5,9 @@ export function utc(instant: string): string {
   return `${instant.slice(0, 10)} ${instant.slice(11, 16)} UTC`
 }
 
+/** The same to the last digit the server sent. */
+export const exact = (instant: string) => instant.replace('T', ' ').replace('Z', ' UTC')
+
 export type Tone = 'bad' | 'warn' | 'good' | 'plain'
 
 /** Data first, risk separately: a clean close can still breach a limit, and a blocked one proves nothing. */
@@ -159,7 +162,7 @@ export function describe(e: Exception): { title: string; expected?: string; obse
     case 'PREVIOUS_CLOSE':
       return { title: `No usable previous close: ${words(e.reason ?? '').toLowerCase()}` }
     case 'RESIDUAL':
-      return { title: 'Part of the P&L is unexplained', difference: money(e.amountGbp, '£', true) }
+      return { title: 'The lines do not add up to the P&L', difference: money(e.amountGbp, '£', true) }
     case 'WEIGHT':
       return {
         title: `${e.instrumentId} is above the single-name limit`,

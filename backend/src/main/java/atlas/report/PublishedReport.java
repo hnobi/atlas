@@ -18,10 +18,12 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The report as published, as JSON and as a page to print. The page is made from the JSON alone, so the two
@@ -71,11 +73,21 @@ public record PublishedReport(SourceFile json, SourceFile html) {
         .put("currency", "GBP")
         .put("run_id", run.runId().toString())
         .put("revision", run.revision())
+        .put("calculation_method", run.method())
         .put("calculated_by", run.submittedBy())
         .put("data_status", run.dataState())
         .put("risk_status", run.riskState())
         .put("external_valuation", bridge.externalValuation())
         .put("opening_book", bridge.openingBook());
+    Timing times = Timing.of(run);
+    ObjectNode timing = root.putObject("timing");
+    timing.putObject("declared_by_source").put("knowledge_cutoff", times.declaredCutoff().toString());
+    timing.putObject("recorded_by_atlas")
+        .put("ingested_at", text(times.ingestedAt()))
+        .put("calculated_at", text(times.calculatedAt()));
+    timing.put("ingestion_delay", text(times.delay()))
+        .put("ingestion_delay_text", times.delayText())
+        .put("notice", "The delay is for information. It does not show that the data was available by the cutoff.");
     root.putObject("valuation_policy")
         .put("mandate", mandate.id())
         .put("version", mandate.version())
@@ -169,9 +181,18 @@ public record PublishedReport(SourceFile json, SourceFile html) {
           .append(" basis points over. Acknowledged by ").append(text(x, "acknowledged_by"))
           .append(". Publishing does not waive it.</p>\n");
     }
-    if (r.get("external_valuation").asText().equals("UNVERIFIED")) {
+    JsonNode evidence = r.get("calculation_report").path("evidence");
+    if (evidence.path("external_valuation").asText().equals("SHARED_SOURCE")) {
+      b.append("<p class=\"note\"><strong>External valuation not independent.</strong> It comes from the system that supplies ")
+          .append("the prices or rates, so agreeing with it proves little.</p>\n");
+    } else if (r.get("external_valuation").asText().equals("UNVERIFIED")) {
       b.append("<p class=\"note\"><strong>External valuation unverified.</strong> No independent valuation or P&amp;L ")
           .append("was supplied. Units and cash agree with the statement.</p>\n");
+    }
+    for (JsonNode f : r.get("calculation_report").path("large_flows")) {
+      b.append("<p class=\"note\"><strong>Large flow.</strong> ").append(text(f, "event_id")).append(" moves USD ")
+          .append(money(f, "amount_usd")).append(", which is ").append(money(f, "opening_pct"))
+          .append("% of the opening value. It is counted as money moved in or out and not as profit.</p>\n");
     }
     JsonNode v = r.get("value");
     section(b, "Value in GBP");
@@ -182,9 +203,10 @@ public record PublishedReport(SourceFile json, SourceFile html) {
     section(b, "What moved the value, in GBP");
     r.get("drivers").forEach(d -> row(b, words(d.get("name").asText()), money(d, "gbp")));
     row(b, "Display rounding", money(r, "rounding_gbp"));
-    row(b, "Unexplained difference", money(r, "residual_gbp"));
+    b.append("</table>\n<p class=\"q\">Arithmetic check: the lines add up to the P&amp;L with £")
+        .append(money(r, "residual_gbp")).append(" left over. This tests the calculation and not the data it was given.</p>\n");
     JsonNode c = r.get("contributors_before_currency");
-    section(b, "Largest positive contributors before currency, in GBP");
+    heading(b, "Largest positive contributors before currency, in GBP");
     contributors(b, c.get("largest_positive"));
     section(b, "Largest negative contributors before currency, in GBP");
     contributors(b, c.get("largest_negative"));
@@ -211,12 +233,29 @@ public record PublishedReport(SourceFile json, SourceFile html) {
     fact(b, "Control profile", escape(words(p.get("control_profile").asText())));
     fact(b, "Opening book", escape(words(r.get("opening_book").asText())));
     fact(b, "Exchange time zone", text(r, "time_zone"));
-    fact(b, "Knowledge cutoff", time(r, "knowledge_cutoff"));
+    JsonNode gap = r.get("calculation_report").path("fx_fixing_to_close");
+    if (!gap.isMissingNode()) {
+      fact(b, "Rates fixed, opening session", beforeClose(gap, "opening"));
+      fact(b, "Rates fixed, closing session", beforeClose(gap, "closing"));
+    }
+    fact(b, "Calculation method", text(r, "calculation_method"));
     fact(b, "Calculated by", text(r, "calculated_by"));
     fact(b, "Run", text(r, "run_id"));
     fact(b, "Calculation report SHA-256", text(r, "calculation_report_sha256"));
-    b.append("</table>\n<h2>Inputs</h2>\n<table><tr><th>File</th><th>Session</th><th>From</th><th>Exported</th>")
-        .append("<th>Received</th></tr>\n");
+    if (!evidence.isMissingNode()) {
+      b.append("</table>\n<h2>What the checks rest on</h2>\n<table>");
+      fact(b, "Units", level(evidence, "units"));
+      fact(b, "Cash", level(evidence, "cash"));
+      fact(b, "External valuation", level(evidence, "external_valuation"));
+    }
+    JsonNode t = r.get("timing");
+    b.append("</table>\n<h2>When the data was known and received</h2>\n<table>");
+    fact(b, "Knowledge cutoff, declared by the source", exact(t.get("declared_by_source").get("knowledge_cutoff")));
+    fact(b, "Files received by Atlas", exact(t.get("recorded_by_atlas").get("ingested_at")));
+    fact(b, "Delay", t.get("ingestion_delay_text").isNull() ? "Not available" : text(t, "ingestion_delay_text"));
+    fact(b, "Calculated by Atlas", exact(t.get("recorded_by_atlas").get("calculated_at")));
+    b.append("</table>\n<p class=\"q\">").append(text(t, "notice")).append("</p>\n<h2>Inputs</h2>\n<table><tr><th>File</th><th>Session</th><th>From</th>")
+        .append("<th>Exported, as declared</th><th>Received, as declared</th></tr>\n");
     for (JsonNode i : r.get("inputs")) {
       b.append("<tr><td>").append(text(i, "file")).append("</td><td class=\"d\">").append(text(i, "session")).append("</td><td>")
           .append(text(i, "producing_system")).append("</td><td class=\"d\">").append(time(i, "exported_at")).append("</td><td class=\"d\">")
@@ -225,11 +264,27 @@ public record PublishedReport(SourceFile json, SourceFile html) {
     return b.append("</table>\n</body></html>\n").toString();
   }
 
+  private static String beforeClose(JsonNode gap, String session) {
+    return Timing.words(Duration.parse(gap.get(session).asText()).negated(), "the close");
+  }
+
+  private static String level(JsonNode evidence, String check) {
+    return switch (evidence.get(check).asText()) {
+      case "DECLARED" -> "Agrees. Independence is declared by the sender and not confirmed";
+      case "SHARED_SOURCE" -> "Agrees, but shares its source with the prices or rates";
+      default -> "Nothing to compare with";
+    };
+  }
+
   /** Ends the table before it, if any, and starts another. */
   private static void section(StringBuilder b, String title) {
     if (!title.equals("Value in GBP")) {
       b.append("</table>\n");
     }
+    heading(b, title);
+  }
+
+  private static void heading(StringBuilder b, String title) {
     b.append("<h2>").append(escape(title)).append("</h2>\n<table>");
   }
 
@@ -273,6 +328,15 @@ public record PublishedReport(SourceFile json, SourceFile html) {
   private static String time(JsonNode node, String field) {
     String instant = node.get(field).asText();
     return instant.substring(0, 10) + " " + instant.substring(11, 16) + " UTC";
+  }
+
+  /** To the last digit, unlike time(). */
+  private static String exact(JsonNode instant) {
+    return instant.isNull() ? "Not available" : escape(instant.asText().replace('T', ' ').replace("Z", " UTC"));
+  }
+
+  private static @Nullable String text(@Nullable Object value) {
+    return value == null ? null : value.toString();
   }
 
   private static String text(JsonNode node, String field) {

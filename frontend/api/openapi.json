@@ -2163,10 +2163,16 @@
           "income" : {
             "type" : "string"
           },
+          "interest" : {
+            "type" : "string"
+          },
           "market" : {
             "type" : "string"
           },
           "residual" : {
+            "type" : "string"
+          },
+          "taxes" : {
             "type" : "string"
           }
         },
@@ -2226,6 +2232,24 @@
           }
         },
         "required" : [ "code", "message", "traceId" ]
+      },
+      "EvidenceView" : {
+        "type" : "object",
+        "properties" : {
+          "cash" : {
+            "type" : "string",
+            "enum" : [ "DECLARED" ]
+          },
+          "externalValuation" : {
+            "type" : "string",
+            "enum" : [ "MISSING", "SHARED_SOURCE", "DECLARED" ]
+          },
+          "units" : {
+            "type" : "string",
+            "enum" : [ "DECLARED" ]
+          }
+        },
+        "required" : [ "cash", "externalValuation", "units" ]
       },
       "ExceptionView" : {
         "type" : "object",
@@ -2520,6 +2544,21 @@
           }
         },
         "required" : [ "assignees", "exception", "notes", "version" ]
+      },
+      "LargeFlowView" : {
+        "type" : "object",
+        "properties" : {
+          "amountUsd" : {
+            "type" : "string"
+          },
+          "eventId" : {
+            "type" : "string"
+          },
+          "openingPct" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "amountUsd", "eventId", "openingPct" ]
       },
       "Line" : {
         "type" : "object",
@@ -2988,6 +3027,24 @@
         },
         "required" : [ "availableAt", "currency", "observedAt", "perEuro", "session", "source", "sourceId" ]
       },
+      "RateGapView" : {
+        "type" : "object",
+        "properties" : {
+          "closing" : {
+            "type" : "string"
+          },
+          "closingText" : {
+            "type" : "string"
+          },
+          "opening" : {
+            "type" : "string"
+          },
+          "openingText" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "closing", "closingText", "opening", "openingText" ]
+      },
       "ReasonView" : {
         "type" : "object",
         "properties" : {
@@ -3188,6 +3245,10 @@
             "type" : "string",
             "format" : "uuid"
           },
+          "method" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
           "openingDate" : {
             "type" : "string",
             "format" : "date"
@@ -3230,9 +3291,12 @@
           "supersedes" : {
             "type" : "string",
             "format" : "uuid"
+          },
+          "timing" : {
+            "$ref" : "#/components/schemas/TimingView"
           }
         },
-        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy" ]
+        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing" ]
       },
       "RunView" : {
         "type" : "object",
@@ -3250,6 +3314,9 @@
           "data" : {
             "type" : "string",
             "enum" : [ "INVALID", "BLOCKED", "READY_FOR_REVIEW" ]
+          },
+          "evidence" : {
+            "$ref" : "#/components/schemas/EvidenceView"
           },
           "exceptions" : {
             "type" : "array",
@@ -3271,6 +3338,16 @@
           "knowledgeCutoff" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "largeFlows" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/LargeFlowView"
+            }
+          },
+          "method" : {
+            "type" : "integer",
+            "format" : "int32"
           },
           "netFlow" : {
             "type" : "string"
@@ -3294,6 +3371,9 @@
           },
           "pnl" : {
             "type" : "string"
+          },
+          "rateGap" : {
+            "$ref" : "#/components/schemas/RateGapView"
           },
           "reason" : {
             "type" : "string"
@@ -3330,9 +3410,12 @@
           "supersedes" : {
             "type" : "string",
             "format" : "uuid"
+          },
+          "timing" : {
+            "$ref" : "#/components/schemas/TimingView"
           }
         },
-        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy" ]
+        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "largeFlows", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing" ]
       },
       "ScenarioBody" : {
         "type" : "object",
@@ -3458,6 +3541,30 @@
           }
         },
         "required" : [ "alerts", "attention", "missingSessions", "waitingImports" ]
+      },
+      "TimingView" : {
+        "type" : "object",
+        "properties" : {
+          "calculatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "declaredCutoff" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "ingestedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "ingestionDelay" : {
+            "type" : "string"
+          },
+          "ingestionDelayText" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "declaredCutoff" ]
       },
       "UnitStep" : {
         "type" : "object",

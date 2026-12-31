@@ -120,21 +120,23 @@ The [calculation contract](docs/01-product.md#4-worked-close-with-historical-obs
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Java unit | 155 | Calculation, file validation and the command line |
-| PostgreSQL and HTTP | 121 | Real database and server: races, killed workers, access, replay, backup and restore |
-| React components | 43 | Page behaviour and failures |
-| Browser journeys | 10 | The packaged application in Chrome, with accessibility checks |
-| Python reference | 8 | The second implementation |
+| Java unit | 645 | Calculation, file validation and the command line |
+| PostgreSQL and HTTP | 180 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
+| React components | 48 | Page behaviour and failures |
+| Browser journeys | 11 | The packaged application in Chrome, with accessibility checks |
+| Python reference | 18 | The second implementation |
+| Release image | 6 | Which known vulnerabilities stop a build. GitHub also builds, starts and scans the image, and refuses breaking API changes |
 
 ```sh
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)      # macOS; elsewhere point it at a JDK 21
 (cd frontend && npm ci && npm test && npm run build)
 (cd backend && ./mvnw clean verify)                   # needs Docker
 python3 model-validation/tests/crosscheck_java.py     # Java against Python
+python3 model-validation/tests/crosscheck_java.py 300 2   # the same for calculation method 2
 (cd frontend && npm run e2e)                          # needs Docker and Chrome
 ```
 
-To replay two linked sessions from files, without a server:
+To replay two linked sessions from files, without a server. Put `--method 2` after `replay` for [calculation method 2](docs/06-running.md#calculation-methods):
 
 ```sh
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar replay example/batches/manifest.json example/batches-next-day/manifest.json

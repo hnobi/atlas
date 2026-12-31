@@ -6,13 +6,19 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.Map;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.postgresql.ds.PGSimpleDataSource;
+import org.postgresql.util.PSQLException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** PostgreSQL connections and transactions. */
 public final class Database {
+  private static final Logger LOG = LoggerFactory.getLogger(Database.class);
+
   public interface Work<T> {
     T run(Connection connection) throws SQLException;
   }
@@ -70,7 +76,17 @@ public final class Database {
         throw e;
       }
     } catch (SQLException e) {
+      if ("42501".equals(e.getSQLState())) {
+        LOG.error("{} at {}", ((PSQLException) e).getServerErrorMessage().getMessage(), place(e));
+      }
       throw new DatabaseException(e);
     }
+  }
+
+  /** The line of ours that holds the statement. For a missing right the server names the table and no values. */
+  private static String place(SQLException e) {
+    return Arrays.stream(e.getStackTrace())
+        .filter(f -> f.getClassName().startsWith("atlas.") && !f.getClassName().equals(Sql.class.getName()))
+        .findFirst().map(StackTraceElement::toString).orElse("unknown");
   }
 }

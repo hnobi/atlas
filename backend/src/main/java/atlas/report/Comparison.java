@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -111,16 +112,17 @@ public final class Comparison {
         after.mandate().policy().shocks().equity());
     add(figures, "usd_shock", before.mandate().policy().shocks().usdInGbp(),
         after.mandate().policy().shocks().usdInGbp());
+    add(figures, "large_flow", before.mandate().largeFlow(), after.mandate().largeFlow());
     add(figures, "calendar", before.calendar().version(), after.calendar().version());
-    return figures.stream().filter(f -> !f.before().equals(f.after())).toList();
+    return figures.stream().filter(f -> !Objects.equals(f.before(), f.after())).toList();
   }
 
-  private static void add(List<Figure> figures, String name, Object before, Object after) {
+  private static void add(List<Figure> figures, String name, @Nullable Object before, @Nullable Object after) {
     figures.add(new Figure(name, text(before), text(after), null));
   }
 
-  private static String text(Object value) {
-    return value instanceof BigDecimal d ? d.toPlainString() : value.toString();
+  private static @Nullable String text(@Nullable Object value) {
+    return value == null ? null : value instanceof BigDecimal d ? d.toPlainString() : value.toString();
   }
 
   /** Every reported figure, changed or not, so that nothing has to be inferred from silence. */
