@@ -1,0 +1,13 @@
+{
+  "name": "Fabricated FX file",
+  "operator": "Example rate vendor",
+  "system": "Example rate fixing",
+  "upstreams": [],
+  "roles": [
+    "FX"
+  ],
+  "basis": "NOT_APPLICABLE",
+  "version": "1",
+  "time_zone": "America/New_York",
+  "licence": "Fabricated for this example"
+}

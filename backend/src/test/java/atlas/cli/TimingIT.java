@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import atlas.adapters.Database;
 import atlas.adapters.ReviewStore;
 import atlas.adapters.RunStore;
+import atlas.adapters.SourceStore;
 import atlas.application.Methods;
 import atlas.ingestion.InputFiles;
 import atlas.ingestion.SourceFile;
@@ -179,7 +180,8 @@ class TimingIT extends ApiTestBase {
         Methods.RELEASED.choose(1).calculate(set),
         RunStore.run(c, UUID.fromString(bookId), UUID.fromString(run)).orElseThrow(),
         ReviewStore.events(c, UUID.fromString(run)),
-        RunStore.result(c, UUID.fromString(run)).orElseThrow().report()));
+        RunStore.result(c, UUID.fromString(run)).orElseThrow().report(),
+        SourceStore.strengths(c, UUID.fromString(run))));
     assertArrayEquals(json.body(), again.json().content());
     assertArrayEquals(html.body(), again.html().content());
   }

@@ -91,7 +91,7 @@ class StoredMethodTwoIT extends ApiTestBase {
     PublishedReport report = Database.from(environment).inTransaction(c -> PublishedReport.write(set,
         TWO.calculate(set), RunStore.run(c, UUID.fromString(bookId), run).orElseThrow(), List.of(
             new ReviewEvent(UUID.randomUUID(), "APPROVE", "rita", "Seen", List.of(), OffsetDateTime.now())),
-        RunStore.result(c, run).orElseThrow().report()));
+        RunStore.result(c, run).orElseThrow().report(), List.of()));
     return new String(report.html().content(), StandardCharsets.UTF_8);
   }
 

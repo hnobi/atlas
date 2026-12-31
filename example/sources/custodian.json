@@ -1,0 +1,14 @@
+{
+  "name": "Fabricated custodian",
+  "operator": "Example custodian bank",
+  "system": "Example custody ledger",
+  "upstreams": [],
+  "roles": [
+    "CONTROL_POSITIONS",
+    "CONTROL_CASH"
+  ],
+  "basis": "TRADE_DATE",
+  "version": "1",
+  "time_zone": "America/New_York",
+  "licence": "Fabricated for this example"
+}

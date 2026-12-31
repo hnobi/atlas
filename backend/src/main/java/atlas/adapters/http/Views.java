@@ -16,6 +16,7 @@ import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
 import atlas.adapters.ScheduleStore.Incident;
+import atlas.adapters.SourceStore.Strength;
 import atlas.application.ReviewService.Review;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
@@ -194,7 +195,7 @@ final class Views {
       @Nullable UUID openedFrom, String currency, @Nullable String openingValue, @Nullable String netFlow,
       @Nullable String closingValue, @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
       List<ExceptionView> exceptions, List<LargeFlowView> largeFlows, @Nullable EvidenceView evidence,
-      @Nullable RateGapView rateGap) {
+      @Nullable RateGapView rateGap, List<StrengthView> independence) {
     static RunView of(RunDetail detail) {
       HistoryEntry r = detail.run();
       JsonNode report = detail.result() == null ? JSON.createObjectNode() : read(detail.result().report());
@@ -205,7 +206,7 @@ final class Views {
           text(report, "flow_gbp"), text(report, "closing_gbp"), text(report, "pnl_gbp"),
           text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()),
           Views.largeFlows(report), EvidenceView.of(report.path("evidence")),
-          RateGapView.of(report.path("fx_fixing_to_close")));
+          RateGapView.of(report.path("fx_fixing_to_close")), detail.strengths().stream().map(StrengthView::of).toList());
     }
   }
 
@@ -220,6 +221,18 @@ final class Views {
     static @Nullable EvidenceView of(JsonNode evidence) {
       return evidence.isMissingNode() ? null
           : new EvidenceView(text(evidence, "units"), text(evidence, "cash"), text(evidence, "external_valuation"));
+    }
+  }
+
+  /** What a check rested on when the run was calculated. The second pair is given if that has changed since. */
+  record StrengthView(@Schema(allowableValues = {"UNITS", "CASH", "EXTERNAL_VALUATION"}) String check,
+      @Schema(allowableValues = {"INDEPENDENT", "SHARED_SOURCE", "SAME_PARTY", "UNKNOWN", "MISSING"}) String level,
+      String reason,
+      @Schema(allowableValues = {"INDEPENDENT", "SHARED_SOURCE", "SAME_PARTY", "UNKNOWN", "MISSING"}) @Nullable String levelNow,
+      @Nullable String reasonNow) {
+    static StrengthView of(Strength s) {
+      return new StrengthView(s.then().fact().name(), s.then().level().name(), s.then().reason(),
+          s.now() == null ? null : s.now().level().name(), s.now() == null ? null : s.now().reason());
     }
   }
 

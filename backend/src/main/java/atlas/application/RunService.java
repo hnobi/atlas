@@ -11,6 +11,7 @@ import atlas.adapters.RunStore.Accepted;
 import atlas.adapters.RunStore.BookKey;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.Inputs;
+import atlas.adapters.SourceStore;
 import atlas.application.RefusedException.Kind;
 import atlas.domain.ClosingBook;
 import atlas.domain.InvalidInputException;
@@ -59,7 +60,7 @@ public final class RunService {
     }
   }
 
-  private record Calculated(RunStore.Result result, ClosingBook close) {}
+  private record Calculated(RunStore.Result result, ClosingBook close, RunManifest manifest) {}
 
   /**
    * Part of what identifies a run. It was the build version, which has always been this one. It is fixed now, so
@@ -236,8 +237,12 @@ public final class RunService {
       try {
         Inputs inputs = inputs(claim.runId());
         Calculated calculated = calculate(inputs);
-        boolean stored = jobs.complete(claim, c -> RunStore.insertResult(
-            c, inputs.organisationId(), claim.runId(), calculated.result(), calculated.close()));
+        boolean stored = jobs.complete(claim, c -> {
+          RunStore.insertResult(c, inputs.organisationId(), claim.runId(), calculated.result(), calculated.close());
+          if (calculated.close() != null) {
+            SourceStore.record(c, inputs.organisationId(), claim.runId(), calculated.manifest());
+          }
+        });
         processed.add(new Processed(claim.runId(), calculated.result().dataState(),
             stored ? null : "Lease lost, result discarded"));
       } catch (RuntimeException e) {
@@ -350,10 +355,10 @@ public final class RunService {
     BatchSession session = session(inputs);
     String report = ReportWriter.render(session.report());
     if (session.result() == null) {
-      return new Calculated(new RunStore.Result("INVALID", "UNAVAILABLE", report), null);
+      return new Calculated(new RunStore.Result("INVALID", "UNAVAILABLE", report), null, null);
     }
     return new Calculated(new RunStore.Result(session.result().dataStatus().name(),
-        session.result().riskStatus().name(), report), session.result().closingBook());
+        session.result().riskStatus().name(), report), session.result().closingBook(), session.set().manifest());
   }
 
   private static String digest(String report) {

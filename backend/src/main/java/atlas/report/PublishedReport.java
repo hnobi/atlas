@@ -2,6 +2,7 @@ package atlas.report;
 
 import atlas.adapters.ReviewStore.ReviewEvent;
 import atlas.adapters.RunStore.HistoryEntry;
+import atlas.adapters.SourceStore.Strength;
 import atlas.domain.CloseResult;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
@@ -45,11 +46,27 @@ public record PublishedReport(SourceFile json, SourceFile html) {
       + "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox";
 
   public static PublishedReport write(ValidationResult set, CloseResult result, HistoryEntry run,
-      List<ReviewEvent> events, String storedReport) {
+      List<ReviewEvent> events, String storedReport, List<Strength> strengths) {
     ObjectNode root = json(set, result, run, events, storedReport);
+    addStrengths(root, strengths);
     return new PublishedReport(
         SourceFile.of(ReportWriter.render(root).getBytes(StandardCharsets.UTF_8)),
         SourceFile.of(html(root).getBytes(StandardCharsets.UTF_8)));
+  }
+
+  /** Left out for a run from before sources could be registered. */
+  private static void addStrengths(ObjectNode root, List<Strength> strengths) {
+    if (strengths.isEmpty()) {
+      return;
+    }
+    ObjectNode all = root.putObject("independence");
+    for (Strength s : strengths) {
+      ObjectNode one = all.putObject(s.then().fact().name().toLowerCase(Locale.ROOT));
+      one.putObject("when_calculated").put("level", s.then().level().name()).put("reason", s.then().reason());
+      if (s.now() != null) {
+        one.putObject("when_published").put("level", s.now().level().name()).put("reason", s.now().reason());
+      }
+    }
   }
 
   private static ObjectNode json(ValidationResult set, CloseResult result, HistoryEntry run,
@@ -242,11 +259,12 @@ public record PublishedReport(SourceFile json, SourceFile html) {
     fact(b, "Calculated by", text(r, "calculated_by"));
     fact(b, "Run", text(r, "run_id"));
     fact(b, "Calculation report SHA-256", text(r, "calculation_report_sha256"));
-    if (!evidence.isMissingNode()) {
+    JsonNode strengths = r.path("independence");
+    if (!evidence.isMissingNode() || !strengths.isMissingNode()) {
       b.append("</table>\n<h2>What the checks rest on</h2>\n<table>");
-      fact(b, "Units", level(evidence, "units"));
-      fact(b, "Cash", level(evidence, "cash"));
-      fact(b, "External valuation", level(evidence, "external_valuation"));
+      fact(b, "Units", level(evidence, strengths, "units"));
+      fact(b, "Cash", level(evidence, strengths, "cash"));
+      fact(b, "External valuation", level(evidence, strengths, "external_valuation"));
     }
     JsonNode t = r.get("timing");
     b.append("</table>\n<h2>When the data was known and received</h2>\n<table>");
@@ -268,11 +286,28 @@ public record PublishedReport(SourceFile json, SourceFile html) {
     return Timing.words(Duration.parse(gap.get(session).asText()).negated(), "the close");
   }
 
-  private static String level(JsonNode evidence, String check) {
-    return switch (evidence.get(check).asText()) {
+  /** What the registered sources say, or else what the sender declared. */
+  private static String level(JsonNode evidence, JsonNode strengths, String check) {
+    JsonNode then = strengths.path(check).path("when_calculated");
+    String declared = switch (evidence.path(check).asText()) {
       case "DECLARED" -> "Agrees. Independence is declared by the sender and not confirmed";
       case "SHARED_SOURCE" -> "Agrees, but shares its source with the prices or rates";
-      default -> "Nothing to compare with";
+      default -> then.path("level").asText().equals("UNKNOWN") ? "Independence is unknown" : "Nothing to compare with";
+    };
+    String text = then.isMissingNode() ? declared : words(then, declared);
+    JsonNode later = strengths.path(check).path("when_published");
+    return later.isMissingNode() ? text
+        : text + ". When published: " + words(later, "Independence is not confirmed");
+  }
+
+  private static String words(JsonNode strength, String unknown) {
+    String reason = ". " + text(strength, "reason");
+    return switch (strength.get("level").asText()) {
+      case "INDEPENDENT" -> "Independent" + reason;
+      case "SHARED_SOURCE" -> "Shares a source, so agreeing proves little" + reason;
+      case "SAME_PARTY" -> "Same party, so only a check of consistency" + reason;
+      case "UNKNOWN" -> unknown + reason;
+      default -> unknown;
     };
   }
 

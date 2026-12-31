@@ -7,6 +7,7 @@ import atlas.adapters.Database;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.Result;
 import atlas.adapters.ScheduleStore.Health;
+import atlas.adapters.SourceStore;
 import atlas.adapters.http.Server;
 import atlas.application.BookRole;
 import atlas.application.BookService;
@@ -15,8 +16,10 @@ import atlas.application.MethodSwitch;
 import atlas.application.RunService;
 import atlas.application.ScheduleService;
 import atlas.application.ScheduleService.Verified;
+import atlas.application.SourceService;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.Problem;
+import atlas.ingestion.SourceDeclaration;
 import atlas.ingestion.SourceFile;
 import atlas.report.ReportWriter;
 import atlas.report.Timing;
@@ -41,13 +44,16 @@ import java.util.function.Consumer;
 final class StoreCommands {
   static final Set<String> NAMES = Set.of(
       "migrate", "register", "register-policy", "register-calendar", "submit", "work", "show", "history", "recheck", "use-method", "check-method", "grant", "revoke", "serve",
-      "schedule", "unschedule", "check", "status", "verify");
+      "schedule", "unschedule", "check", "status", "verify", "register-source", "confirm-source", "sources");
   static final String USAGE = "Stored runs: atlas migrate, register <organisation> <book>,"
       + " register-policy <organisation> <book> <policy.json>,"
       + " register-calendar <organisation> <book> <calendar.json>, submit <manifest.json>,"
       + " work, show <run>, history <organisation> <book>, recheck <run>,"
       + " check-method <organisation> <book> <method>, use-method <organisation> <book> <method> <first session>,"
       + " grant or revoke <organisation> <book> <subject> <role>, serve,"
+      + " register-source <organisation> <source.json> <person>,"
+      + " confirm-source <organisation> <source> <version> <evidence> <last day> <another person>,"
+      + " sources <organisation>,"
       + " schedule <organisation> <book> <calendar.json> <first session> <deadline after close, such as PT6H> <inbox>,"
       + " unschedule <organisation> <book>, check, status, or verify";
   private static final long STALLED_SECONDS = 300;
@@ -58,6 +64,7 @@ final class StoreCommands {
   private final RunService runs;
   private final ScheduleService schedules;
   private final MethodSwitch methods;
+  private final SourceService sources;
   private final PrintStream out;
 
   StoreCommands(Map<String, String> environment, PrintStream out) {
@@ -66,15 +73,16 @@ final class StoreCommands {
     this.runs = new RunService(database);
     this.schedules = new ScheduleService(database, Clock.systemUTC());
     this.methods = new MethodSwitch(database, runs);
+    this.sources = new SourceService(database);
     this.out = out;
   }
 
   int run(String command, List<String> args, Consumer<String> digests) {
     int expected = switch (command) {
       case "migrate", "work", "serve", "check", "status", "verify" -> 0;
-      case "schedule" -> 6;
+      case "schedule", "confirm-source" -> 6;
       case "grant", "revoke", "use-method" -> 4;
-      case "register-policy", "register-calendar", "check-method" -> 3;
+      case "register-policy", "register-calendar", "register-source", "check-method" -> 3;
       case "register", "history", "unschedule" -> 2;
       default -> 1;
     };
@@ -120,6 +128,15 @@ final class StoreCommands {
         yield health();
       }
       case "status" -> health();
+      case "register-source" -> {
+        sources.register(args.get(0), Main.path(args.get(1)), args.get(2));
+        yield print(status("REGISTERED"));
+      }
+      case "confirm-source" -> {
+        sources.confirm(args.get(0), args.get(1), args.get(2), args.get(3), date(args.get(4)), args.get(5));
+        yield print(status("CONFIRMED"));
+      }
+      case "sources" -> sources(args.getFirst());
       case "verify" -> verify();
       default -> throw new IllegalArgumentException(command);
     };
@@ -176,6 +193,24 @@ final class StoreCommands {
     v.unconfirmed().unsupported().forEach(id -> unsupported.add(id.toString()));
     print(root);
     return v.sound() ? Main.READY : Main.BLOCKED;
+  }
+
+  private int sources(String organisation) {
+    ObjectNode root = JSON.createObjectNode();
+    ArrayNode list = root.putArray("sources");
+    for (SourceStore.Latest s : sources.list(organisation)) {
+      SourceDeclaration d = s.declaration();
+      ObjectNode one = list.addObject().put("name", d.name()).put("version", d.version()).put("operator", d.operator())
+          .put("system", d.system());
+      ArrayNode upstreams = one.putArray("upstreams");
+      d.upstreams().forEach(upstreams::add);
+      ArrayNode roles = one.putArray("roles");
+      d.roles().forEach(r -> roles.add(r.name()));
+      one.put("basis", d.basis().name()).put("time_zone", d.zone().getId()).put("licence", d.licence())
+          .put("declared_by", s.declaredBy()).put("confirmed_by", s.confirmedBy()).put("evidence", s.evidence())
+          .put("confirmed_until", s.confirmedUntil() == null ? null : s.confirmedUntil().toString());
+    }
+    return print(root);
   }
 
   private static String time(OffsetDateTime at) {

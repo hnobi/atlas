@@ -29,7 +29,8 @@ erDiagram
 | `book_method` | From which session on a book uses a newer method. **Built** (V11) | Append-only |
 | `run_measure` | Unrounded opening, closing, flow, P&L and drivers in base currency | Append-only |
 | `cash_result` | Closing cash per currency | Append-only |
-| `source`, `source_version` | Registered sources, with independence declaration | Versions append-only |
+| `source`, `source_version`, `source_confirmation` | Registered sources, their declarations and who confirmed them. **Built** (V12) | Append-only |
+| `run_independence` | What each check of a run rested on. **Built** (V12) | Append-only |
 | `raw_file` | Digest, original name, receipt, source. Bytes are in `source_file` | Append-only |
 | `mapping_version` | Mapping JSON, author, activated by | Append-only |
 | `workspace`, `raw_file_use` | Drafts | Mutable until confirmed |
