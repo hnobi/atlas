@@ -89,7 +89,7 @@ class MethodIT extends DatabaseTestBase {
     Map<String, String> before = contents();
     long runs = count("run");
     assertEquals(0, migrate().exit());
-    assertEquals(before, contents(), "no stored input, result, review or report changes");
+    assertUnchanged(before);
     assertEquals(runs, count("run where method = 1"));
 
     JsonNode verified = atlas("verify").json();
@@ -105,7 +105,7 @@ class MethodIT extends DatabaseTestBase {
       assertTrue(r.get("ingested_at").asText().startsWith(received), "the receipt of that day: " + r);
     }
     assertEquals(0, migrate().exit(), "a second time changes nothing");
-    assertEquals(before, contents());
+    assertUnchanged(before);
   }
 
   @Test
@@ -156,7 +156,7 @@ class MethodIT extends DatabaseTestBase {
     use("v11-stored-runs.sql");
     Map<String, String> before = contents();
     assertEquals(0, migrate().exit());
-    assertEquals(before, contents());
+    assertUnchanged(before);
     JsonNode verified = atlas("verify").json();
     assertEquals("SOUND", verified.get("status").asText());
     assertEquals(7, verified.get("runs_recalculated").asInt());
@@ -327,6 +327,14 @@ class MethodIT extends DatabaseTestBase {
           + "(select (to_jsonb(t) - 'method')::text as j from " + table + " t) x").getFirst());
     }
     return digests;
+  }
+
+  /** No stored input, result, review or report changes. A table that the upgrade adds has to be empty. */
+  private void assertUnchanged(Map<String, String> before) throws SQLException {
+    Map<String, String> expected = new TreeMap<>(before);
+    Map<String, String> after = contents();
+    after.keySet().forEach(table -> expected.putIfAbsent(table, "empty"));
+    assertEquals(expected, after);
   }
 
   private List<String> texts(String query) throws SQLException {

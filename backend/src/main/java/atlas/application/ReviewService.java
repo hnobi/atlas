@@ -12,6 +12,8 @@ import atlas.adapters.ReviewStore.Publication;
 import atlas.adapters.ReviewStore.ReviewEvent;
 import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.HistoryEntry;
+import atlas.adapters.SourceStore;
+import atlas.adapters.SourceStore.Strength;
 import atlas.application.BookRole.Action;
 import atlas.application.RefusedException.Kind;
 import atlas.ingestion.SourceFile;
@@ -23,8 +25,10 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /** Submitting, deciding and publishing. What the page says is allowed and what is accepted come from one place. */
 public final class ReviewService {
@@ -53,7 +57,7 @@ public final class ReviewService {
 
   private record Case(GrantedBook book, HistoryEntry run, long bookRevision, boolean correctionWaiting,
       List<ReviewEvent> events, Publication publication, String laterPolicy,
-      EarlierRejection earlierRejection) {
+      EarlierRejection earlierRejection, List<Strength> strengths) {
     String version() {
       return bookRevision + "-" + run.revision() + "-" + events.size() + "-" + run.reviewState()
           + (run.supersededBy() == null ? "" : "-superseded") + (run.openingSuperseded() ? "-reopened" : "")
@@ -61,7 +65,9 @@ public final class ReviewService {
           + (run.rulesReplaced() ? "-replaced" : "") + (run.sessionRemoved() ? "-removed" : "")
           + (laterPolicy == null ? "" : "-later" + Integer.toHexString(laterPolicy.hashCode()))
           + (earlierRejection == null ? "" : "-refused" + earlierRejection.id().toString().substring(0, 8))
-          + (correctionWaiting ? "-waiting" : "");
+          + (correctionWaiting ? "-waiting" : "")
+          + strengths.stream().map(Strength::now).filter(Objects::nonNull)
+              .map(g -> "-" + g.fact().ordinal() + g.level().ordinal()).collect(Collectors.joining());
     }
 
     ReviewEvent last(String action) {
@@ -123,7 +129,8 @@ public final class ReviewService {
     HistoryEntry run = approved.run();
     Evidence evidence = calculations.evidence(run.runId());
     PublishedReport written =
-        PublishedReport.write(evidence.set(), evidence.result(), run, approved.events(), report);
+        PublishedReport.write(evidence.set(), evidence.result(), run, approved.events(), report,
+            approved.strengths());
     return books.once(request, payload, Action.REVIEW, (c, book, revision) -> {
       Case now = check(c, request.actor(), request.bookId(), run.runId(), version, Decision.PUBLISH);
       return ReviewStore.publish(c, book.organisationId(), run.runId(), now.last("APPROVE").id(), run.revision(),
@@ -169,7 +176,8 @@ public final class ReviewService {
     return new Case(book, run, book.revision(), waiting, ReviewStore.events(c, runId),
         ReviewStore.publicationOf(c, bookId, runId).orElse(null), ReferenceStore.laterPolicy(c, bookId, runId)
             .map(m -> m.id() + " version " + m.version() + ", recorded " + m.recordedAt()).orElse(null),
-        ReviewStore.earlierRejection(c, bookId, run.closingSession(), run.revision()).orElse(null));
+        ReviewStore.earlierRejection(c, bookId, run.closingSession(), run.revision()).orElse(null),
+        SourceStore.strengths(c, runId));
   }
 
   private static Case check(Connection c, String actor, UUID bookId, UUID runId, String version, Decision decision)

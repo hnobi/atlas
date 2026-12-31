@@ -212,7 +212,7 @@ test('a rejected cell is marked in words, and an unreadable file has no rows', (
 
 const detail = (id: string, changes = {}) => ({
   ...run('ana'), id, data: 'READY_FOR_REVIEW', risk: 'CLEAR', review: 'DRAFT', currency: 'GBP', openingValue: '100.00',
-  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], largeFlows: [], ...changes,
+  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], largeFlows: [], independence: [], ...changes,
 })
 const line = { label: 'fill-9', calculation: '1 × (2 − 3)', usd: '-1.00', gbp: '-0.80', sources: [{ file: 'activity.csv', row: 4, line: 5 }] }
 const bridge = {
@@ -281,6 +281,35 @@ test('fees, taxes and interest have lines of their own, and a large flow is poin
   expect(screen.getByText('Large flow.').closest('p')?.textContent).toContain('out-1 moves −$4,000, which is −11.63% of the opening value')
   await userEvent.click(screen.getByRole('link', { name: 'See its row' }))
   expect(await screen.findByRole('row', { name: /out-1/ })).toBeTruthy()
+})
+
+test('registered sources say how independent each check is, and what has changed since', async () => {
+  const strength = (check: string, level: string, reason: string, now: object = {}) => ({ check, level, reason, ...now })
+  const independence = [
+    strength('UNITS', 'INDEPENDENT', 'Confirmed until 2027-06-30'),
+    strength('CASH', 'INDEPENDENT', 'Confirmed until 2027-06-30', { levelNow: 'SAME_PARTY', reasonNow: 'One bank operates both' }),
+    strength('EXTERNAL_VALUATION', 'MISSING', 'Nothing was supplied to compare with'),
+  ]
+  const serveRun = (changes: object) =>
+    serve({ ...books, [at('r1')]: detail('r1', changes), [at('r1/bridge')]: bridge })
+  serveRun({ independence })
+  open('/books/a/runs/r1')
+  let checks = await screen.findByRole('region', { name: 'Checks on the data' })
+  expect(fact(checks, 'Units')).toBe('Agree. Independent. Confirmed until 2027-06-30.')
+  expect(fact(checks, 'Cash')).toBe(
+    'Agrees. Independent. Confirmed until 2027-06-30. This has changed since the run was calculated: '
+      + 'Same party, so only a check of consistency. One bank operates both.')
+  expect(fact(checks, 'External valuation')).toBe('Not checked, nothing to compare with')
+  cleanup()
+  serveRun({
+    method: 2,
+    evidence: { units: 'DECLARED', cash: 'DECLARED', externalValuation: 'MISSING' },
+    independence: [strength('UNITS', 'UNKNOWN', 'Bank is not registered'), strength('CASH', 'SHARED_SOURCE', 'Both rest on Hub')],
+  })
+  open('/books/a/runs/r1')
+  checks = await screen.findByRole('region', { name: 'Checks on the data' })
+  expect(fact(checks, 'Units')).toBe('Agree. Independence is declared by the sender and not confirmed. Bank is not registered.')
+  expect(fact(checks, 'Cash')).toBe('Agrees. Shares a source, so agreeing proves little. Both rest on Hub.')
 })
 
 test('a run says what each check rests on, and method 1 says nothing about it', async () => {

@@ -3331,6 +3331,12 @@
             "type" : "string",
             "format" : "uuid"
           },
+          "independence" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/StrengthView"
+            }
+          },
           "job" : {
             "type" : "string",
             "enum" : [ "QUEUED", "RUNNING", "SUCCEEDED", "FAILED" ]
@@ -3415,7 +3421,7 @@
             "$ref" : "#/components/schemas/TimingView"
           }
         },
-        "required" : [ "closingDate", "currency", "exceptions", "id", "job", "knowledgeCutoff", "largeFlows", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing" ]
+        "required" : [ "closingDate", "currency", "exceptions", "id", "independence", "job", "knowledgeCutoff", "largeFlows", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing" ]
       },
       "ScenarioBody" : {
         "type" : "object",
@@ -3541,6 +3547,30 @@
           }
         },
         "required" : [ "alerts", "attention", "missingSessions", "waitingImports" ]
+      },
+      "StrengthView" : {
+        "type" : "object",
+        "properties" : {
+          "check" : {
+            "type" : "string",
+            "enum" : [ "UNITS", "CASH", "EXTERNAL_VALUATION" ]
+          },
+          "level" : {
+            "type" : "string",
+            "enum" : [ "INDEPENDENT", "SHARED_SOURCE", "SAME_PARTY", "UNKNOWN", "MISSING" ]
+          },
+          "levelNow" : {
+            "type" : "string",
+            "enum" : [ "INDEPENDENT", "SHARED_SOURCE", "SAME_PARTY", "UNKNOWN", "MISSING" ]
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "reasonNow" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "check", "level", "reason" ]
       },
       "TimingView" : {
         "type" : "object",

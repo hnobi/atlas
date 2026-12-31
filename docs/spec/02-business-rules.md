@@ -76,16 +76,19 @@ ECB reference rates are taken near 14:10 CET, hours before the US close, and the
 
 ## Independence
 
-A different name proves nothing. Each registered source declares its operator, its system and its upstream sources.
+A different name proves nothing. Each registered source declares its operator, its system and its upstream sources. **Built**, except I3.
 
 | Level | Condition | Effect |
 |---|---|---|
 | `INDEPENDENT` | An administrator confirmed the declaration with evidence within the last 12 months, and the two sources share no operator, system or upstream | Counts as verification |
 | `SHARED_SOURCE` | They share an upstream | Shown. Not verification of the shared part |
 | `SAME_PARTY` | Same operator, for example a broker's trades and the same broker's positions | A consistency check, labelled so |
-| `UNKNOWN` | Not declared or expired | Not verification |
+| `UNKNOWN` | Not registered, not for this role, not confirmed or expired | Not verification |
+| `MISSING` | Nothing was supplied | Not verification |
 
-**From method 2.** Sources are not registered yet, so no check can be `INDEPENDENT`. Until then each check has one of three levels:
+The level stands beside the report, for runs of every method. It decides no status.
+
+**In the report, from method 2.** A report depends on its files alone, so it knows only the names in them:
 
 | Level | Condition | Effect |
 |---|---|---|
@@ -98,7 +101,7 @@ A different name proves nothing. Each registered source declares its operator, i
 
 I2 finds a file that was sent twice. It cannot find a copy whose dates were changed, because the honest statement of a day without activity looks the same. Identical files in different sets are normal: a correct statement of Friday and a correct opening book of Monday hold the same rows. Files without rows are not compared, since a book of cash alone has them on both sides. Once raw files are stored, identical raw bytes from two sources will say more.
 - I3: A book's policy names the level it needs for units, cash and valuation. Below it, the run cannot be submitted.
-- I4: The level is stored with the run. Later changes to a declaration mark the run and never rewrite it.
+- I4: The level is stored with the run. Later changes to a declaration mark the run and never rewrite it. **Built.** A reviewer whose page is older than such a change has to look again.
 
 ## Books without a control
 

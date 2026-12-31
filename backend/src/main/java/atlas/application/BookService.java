@@ -1,25 +1,27 @@
 package atlas.application;
 
-import atlas.adapters.BookStore;
 import atlas.adapters.BookStore.BookStatus;
 import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.BookStore.Receipt;
 import atlas.adapters.BookStore.RequestKey;
 import atlas.adapters.BookStore.StoredManifest;
+import atlas.adapters.BookStore;
 import atlas.adapters.Database;
-import atlas.adapters.InvestigationStore;
 import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.InvestigationStore.Scenario;
-import atlas.adapters.ReviewStore;
+import atlas.adapters.InvestigationStore;
 import atlas.adapters.ReviewStore.Access;
-import atlas.adapters.RunStore;
-import atlas.adapters.ScheduleStore;
-import atlas.adapters.ScheduleStore.Incident;
+import atlas.adapters.ReviewStore;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
 import atlas.adapters.RunStore.Result;
 import atlas.adapters.RunStore.RunFilter;
+import atlas.adapters.RunStore;
+import atlas.adapters.ScheduleStore.Incident;
+import atlas.adapters.ScheduleStore;
+import atlas.adapters.SourceStore.Strength;
+import atlas.adapters.SourceStore;
 import atlas.application.BookRole.Action;
 import atlas.application.RefusedException.Kind;
 import atlas.application.RunService.Judged;
@@ -30,9 +32,9 @@ import atlas.ingestion.InputFiles;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
-import atlas.report.Comparison;
 import atlas.report.Comparison.Cell;
 import atlas.report.Comparison.Figure;
+import atlas.report.Comparison;
 import atlas.report.Trace;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -62,7 +64,7 @@ public final class BookService {
       UUID manifestId, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff, long bookRevision) {}
 
   /** The result is null until the run has been calculated. Owners are by exception ID. */
-  public record RunDetail(HistoryEntry run, Result result, Map<String, String> owners) {}
+  public record RunDetail(HistoryEntry run, Result result, Map<String, String> owners, List<Strength> strengths) {}
 
   interface Store {
     UUID run(Connection c, GrantedBook book, long revision) throws SQLException;
@@ -218,7 +220,8 @@ public final class BookService {
 
   public RunDetail run(String actor, UUID bookId, UUID runId) {
     return database.inTransaction(c -> new RunDetail(
-        readable(c, actor, bookId, runId), RunStore.result(c, runId).orElse(null), owners(c, runId)));
+        readable(c, actor, bookId, runId), RunStore.result(c, runId).orElse(null), owners(c, runId),
+        SourceStore.strengths(c, runId)));
   }
 
   /** The latest assignment of each exception. One that was handed back has none. */

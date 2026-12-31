@@ -33,6 +33,8 @@ Method 2 also takes three more activity types: FEE, TAX and INTEREST, for amount
 
 Method 2 states what each check rests on. A different `producing_system` is a declaration by the sender, and Atlas shows it as declared and not confirmed. An external valuation from the system that supplies prices or rates never counts as verified, though a difference still blocks. A control with the same rows and dates as a ledger file is refused.
 
+**Registered sources.** The name in `producing_system` can be registered with its operator, system and suppliers, and confirmed by a second person for up to 12 months. Atlas then says for units, cash and valuation whether the control is independent, shares a source, comes from the same party or is unknown. This stands beside the report and changes no figure or status. How is in [Running](06-running.md#registered-sources).
+
 The policy may set `large_flow`, a fraction of the opening value above 0 and at most 1. Without it 0.10 applies. A FLOW above it, in or out, is shown to the reviewer. It changes no status.
 
 **Knowledge time and ingestion time.** The knowledge cutoff, export time and receipt time in a manifest are declared by the source. Atlas records on its own when it first stored a set and when it calculated a run. Both kinds are shown apart, with the delay between the cutoff and the arrival. The delay informs. It changes no status and blocks nothing, because loading history late is normal. It does not show that the data was available by the cutoff. A cutoff in the future is refused.

@@ -382,6 +382,31 @@ Files outside a book use method 1. For the other one, give the option first:
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar close --method 2 example/batches/manifest.json; echo "exit $?"
 ```
 
+## Registered sources
+
+A check is worth as much as the source of its control. Register who operates each source, which system it is and what it rests on. The examples are fabricated:
+
+```sh
+atlas register-source "Example organisation" example/sources/order-system.json "First person"
+atlas register-source "Example organisation" example/sources/custodian.json "First person"
+atlas confirm-source "Example organisation" "Fabricated custodian" 1 "Where the evidence is kept" 2027-06-30 "Second person"
+atlas confirm-source "Example organisation" "Fabricated order system" 1 "Where the evidence is kept" 2027-06-30 "Second person"
+atlas sources "Example organisation"
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Exactly what manifests give as `producing_system`. Case does not matter |
+| `operator` | The firm that runs it. The same operator on both sides is the same party |
+| `system` | The system behind it. Two names for one system share a source |
+| `upstreams` | Every source its records rest on, also indirectly. Atlas cannot find these out |
+| `roles` | What it may supply. It counts for nothing else |
+| `basis`, `time_zone`, `licence` | Kept for later use. They decide nothing yet |
+
+A confirmation ends after 12 months at the latest. To end one early, confirm again with an earlier day. A changed declaration needs a new version and a new confirmation. **The two people are names that somebody typed.** Atlas records them and cannot check them until administrators sign in.
+
+Each run keeps the levels of the moment it was calculated. If they have changed since, its page and its published report show both. Runs from before version 12 of the database have none.
+
 ## Vulnerabilities and API changes
 
 GitHub runs these checks for every pull request and every push to `main`. Both need Docker and stop with an exit code other than 0.
