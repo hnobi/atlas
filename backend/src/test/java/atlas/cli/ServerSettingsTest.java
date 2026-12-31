@@ -61,6 +61,16 @@ class ServerSettingsTest {
     assertEquals("Set ATLAS_DB_URL, ATLAS_DB_USER and ATLAS_DB_PASSWORD", refusal(both));
   }
 
+  @ParameterizedTest
+  @CsvSource({"ATLAS_DB_POOL,0,1 to 50", "ATLAS_DB_POOL,51,1 to 50", "ATLAS_DB_POOL,five,1 to 50",
+      "ATLAS_DB_WAIT,-1,0 to 200", "ATLAS_DB_WAIT,201,0 to 200", "ATLAS_DB_WAIT,99999999999,0 to 200"})
+  void theLimitsForTheDatabaseAreNumbersInARange(String name, String value, String range) {
+    Map<String, String> settings = with(name, value);
+    settings.putAll(Map.of("ATLAS_DB_URL", "jdbc:postgresql://127.0.0.1:1/none", "ATLAS_DB_USER", "none",
+        "ATLAS_DB_PASSWORD", "none"));
+    assertEquals(name + " must be a whole number from " + range, refusal(settings));
+  }
+
   private static Map<String, String> with(String name, String value) {
     Map<String, String> settings = new HashMap<>(HOSTED);
     settings.put(name, value);

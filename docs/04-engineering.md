@@ -9,7 +9,8 @@
 | backend/application | Run orchestration, permissions, idempotency and reviews |
 | backend/adapters | PostgreSQL, object storage, HTTP and job leases |
 | frontend | React screens, generated client, accessibility and browser tests |
-| infra | Local Compose, development identity configuration, migrations and restore scripts |
+| infra | Image, local Compose, Google Cloud files, backup and restore |
+| checks | What has to pass before a release: vulnerabilities, API changes, Google Cloud files, and a smoke test after one |
 
 Keep these as package boundaries in one Maven application initially. Domain code cannot read clocks, files, Spring beans or a database. Provide explicit calendar, rate and valuation inputs. Expose calculate(book, policy), reconcile(expected, control) and stress(baseline, shocks) as pure operations. Execute large runs outside request transactions.
 

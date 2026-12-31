@@ -120,12 +120,13 @@ The [calculation contract](docs/01-product.md#4-worked-close-with-historical-obs
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Java unit | 645 | Calculation, file validation and the command line |
-| PostgreSQL and HTTP | 180 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
+| Java unit | 651 | Calculation, file validation and the command line |
+| PostgreSQL and HTTP | 185 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
 | React components | 48 | Page behaviour and failures |
 | Browser journeys | 11 | The packaged application in Chrome, with accessibility checks |
 | Python reference | 18 | The second implementation |
 | Release image | 6 | Which known vulnerabilities stop a build. GitHub also builds, starts and scans the image, and refuses breaking API changes |
+| Google Cloud files | 4 | What would be created, without an account or cost |
 
 ```sh
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)      # macOS; elsewhere point it at a JDK 21
@@ -186,6 +187,7 @@ The first measurement took 8.4 s for the bridge. The cause was a repeated search
 | [Delivery and operations](docs/05-delivery.md) | Architecture decisions, testing and incidents |
 | [Decision records](docs/adr/README.md) | Seven choices, with what each one costs |
 | [Running and operating](docs/06-running.md) | Every command, with walkthroughs |
+| [Hosting a test](docs/07-hosting.md) | A small environment on Google Cloud, described and not yet created |
 | [OpenAPI description](frontend/api/openapi.json) | The HTTP API. A test fails if the server differs from it |
 | [Sources](Sources.md) | Where the prices, rates and ideas come from |
 

@@ -1,6 +1,6 @@
 # 0012. Host one Cloud Run instance with its worker inside
 
-Status: proposed
+Status: accepted for the test environment. Not deployed yet
 
 ## Context
 
