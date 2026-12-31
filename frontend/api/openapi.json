@@ -3372,9 +3372,6 @@
           "pnl" : {
             "type" : "string"
           },
-          "rateGap" : {
-            "$ref" : "#/components/schemas/RateGapView"
-          },
           "reason" : {
             "type" : "string"
           },
