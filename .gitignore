@@ -48,3 +48,10 @@ data/exports/
 .DS_Store
 
 
+
+# Terraform. Settings name a billing account and a person.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan

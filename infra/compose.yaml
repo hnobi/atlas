@@ -66,12 +66,8 @@ services:
       - -euc
       - |
         PGPASSWORD=$$(cat /run/atlas/db-password) psql -qX -h db -U atlas -v ON_ERROR_STOP=1 \
-          -v password="$$(cat /run/atlas/server-password)" <<'SQL'
-        select 'create role atlas_server' where not exists (select from pg_roles where rolname = 'atlas_server') \gexec
-        alter role atlas_server login password :'password';
-        grant atlas_app to atlas_server;
-        SQL
-    volumes: ["password:/run/atlas:ro"]
+          -v password="$$(cat /run/atlas/server-password)" -f /server-account.sql
+    volumes: ["password:/run/atlas:ro", "./server-account.sql:/server-account.sql:ro"]
     depends_on:
       migrate: { condition: service_completed_successfully }
 

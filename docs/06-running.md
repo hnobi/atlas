@@ -213,13 +213,15 @@ rm -r $JARS; docker stop atlas-db atlas-login
 
 ## Behind HTTPS
 
-These settings are for a hosting platform that ends HTTPS in front of Atlas. Nothing has been hosted yet.
+These settings are for a hosting platform that ends HTTPS in front of Atlas. Nothing has been hosted yet. [Hosting](07-hosting.md) describes a test on Google Cloud.
 
 | Setting | Meaning |
 |---|---|
 | `ATLAS_ENVIRONMENT` | `local` if left out. `demo`, `test` and `operational` are hosted |
 | `ATLAS_LISTEN` | `container`, so that the platform can reach Atlas |
 | `PORT` | Used if `ATLAS_PORT` is not set |
+| `ATLAS_DB_POOL` | The most connections to the database that the server opens, 10 if left out |
+| `ATLAS_DB_WAIT` | For how many seconds after the start a database that does not answer is no failure. 0 if left out, at most 200 |
 | `ATLAS_OIDC_ISSUER`, `ATLAS_OIDC_CLIENT_ID`, `ATLAS_OIDC_CLIENT_SECRET` | A real sign-in service. Register `https://YOUR-ADDRESS/login/oauth2/code/atlas` there as the return address |
 
 A hosted server:
@@ -386,13 +388,13 @@ GitHub runs these checks for every pull request and every push to `main`. Both n
 
 ```sh
 docker compose -f infra/compose.yaml build app
-infra/scan.sh atlas-dev
-infra/check-api.sh origin/main
+checks/scan.sh atlas-dev
+checks/check-api.sh origin/main
 ```
 
-**A finding with a fix:** build again with `--no-cache` for a system package, or raise the version of a library. **Without a fix:** find out whether Atlas can be reached through it. If not, add it to `infra/accepted-findings.json` with the reason and a date at most 90 days away. After that date the check fails again.
+**A finding with a fix:** build again with `--no-cache` for a system package, or raise the version of a library. **Without a fix:** find out whether Atlas can be reached through it. If not, add it to `checks/accepted-findings.json` with the reason and a date at most 90 days away. After that date the check fails again.
 
-**A breaking API change on purpose:** write its two lines from the output as one line into `infra/accepted-api-changes.txt`.
+**A breaking API change on purpose:** write its two lines from the output as one line into `checks/accepted-api-changes.txt`.
 
 ## Benchmark
 

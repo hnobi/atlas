@@ -79,7 +79,7 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       # With the branch a pull request goes to, or with main before this push. By hand, with main.
       - name: Compare the API with the one before
-        run: infra/check-api.sh "$BEFORE"
+        run: checks/check-api.sh "$BEFORE"
         env: { BEFORE: "${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}" }
 
   image:
@@ -91,11 +91,21 @@ jobs:
         with: { persist-credentials: false }
       - name: Test the rules for findings
         run: python3 -m unittest test_findings
-        working-directory: infra
+        working-directory: checks
       - name: Build the image and start it with a database and sign-in
         run: docker compose -f infra/compose.yaml --profile sample up --build --wait --wait-timeout 180
       - name: Show what the containers said
         if: failure()
         run: docker compose -f infra/compose.yaml --profile sample logs --no-color --tail 100
       - name: Scan the image and the packages of the browser app
-        run: infra/scan.sh atlas-dev
+        run: checks/scan.sh atlas-dev
+
+  cloud:
+    name: Google Cloud files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - name: Check what would be created, without an account
+        run: checks/check-cloud.sh

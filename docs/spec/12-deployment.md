@@ -1,6 +1,6 @@
 # Google Cloud deployment
 
-Status: design only. Nothing has been provisioned.
+Status: the test environment is written in `infra/cloud` and explained in [Hosting](../07-hosting.md). Nothing has been provisioned. The rest is design only.
 
 ## Fit of the present container
 
@@ -13,13 +13,13 @@ Status: design only. Nothing has been provisioned.
 | Sessions | In memory | One instance, until sessions are in PostgreSQL. Cloud Run's affinity is only best effort |
 | Worker and schedule | Threads that run without requests | Instance-based billing. With request-based billing the CPU is taken away between requests |
 | Upload | Up to 30 MB per request outside `local`, else 64 MB | Cloud Run accepts 32 MiB over HTTP/1. Later upload file by file |
-| Memory | Java takes a quarter of the container by default | 2 GiB with `-XX:MaxRAMPercentage=60`. The benchmark used a 1 GB heap |
+| Memory | Java takes a quarter of the container by default | Set in `infra/cloud`: 2 GiB with `-XX:MaxRAMPercentage=60`. The benchmark used a 1 GB heap |
 | Folder inbox | A local folder | Not available. The file system is memory and is lost. Use uploads, later a bucket |
 | Shutdown | Requests, worker and schedule share 6 s. No further run is started | Built. Cloud Run allows 10 s for everything. A lease covers a run that is not finished |
 | Health | `/health/live` and `/health/ready` | Built |
-| Start | Contacts the identity provider | Keep. Allow a startup probe of 120 s |
-| Database | URL, user, password, pool of 10 | Cloud SQL Java connector or private address. Pool of 5 |
-| Migration | `atlas migrate` as the owner, `atlas serve` as a member of `atlas_app` | A Cloud Run job as the owner. Create the server's account with SQL, because accounts made in the Google console may do more than Atlas accepts |
+| Start | Contacts the database and the identity provider, and waits for the database for `ATLAS_DB_WAIT` | Built. The startup probe allows four minutes, because a new container may need one or more to reach the network |
+| Database | URL, user, password, pool of `ATLAS_DB_POOL` | Built: a [private address](../adr/0019-private-database-address.md), pool of 5 |
+| Migration | `atlas migrate` as the owner, `atlas serve` as a member of `atlas_app` | Built as jobs. `infra/server-account.sql` creates the server's account with SQL, because accounts made in the Google console may do more than Atlas accepts |
 
 ## Architecture
 
@@ -137,8 +137,12 @@ A margin of 40% for London is assumed below, and $1 as £0.80. Both are assumpti
 **What stopping when idle costs in behaviour:**
 
 - The worker and the schedule run only while an instance is up. A queued calculation continues at the next visit. No result is lost, because the queue is in PostgreSQL.
-- Ingestion at fixed times needs a wake-up call. One Cloud Scheduler job a day (three are free) can call the service, which stays up for some minutes and does the waiting work. That call needs its own authenticated address and is part of ticket L4.
+- Ingestion at fixed times needs a wake-up call. One Cloud Scheduler job a day (three are free) can call the service, which stays up for some minutes and does the waiting work. That call needs its own authenticated address. The test environment has no schedule and does not need it.
 - The first page after a pause waits for Java to start. In-memory sign-ins end.
 - One instance with a pool of 5 connections stays well below the database's default of about 25.
 
-A budget alert warns and does not stop spending. The instance limit of 1 is the real ceiling.
+A budget alert warns and does not stop spending. The instance limit of 1 is the real ceiling, which is the price of "always on". Any visitor or robot wakes the service for at least 15 minutes, so a warning also comes after 6 hours of running time in a day.
+
+**No check from outside.** Google's uptime checks come at least every 15 minutes, and an idle instance stays for up to 15. The service would never stop.
+
+**The database is the least certain price.** Other sites that list Google's prices disagree about `db-f1-micro` in London, between about $9 and $16 a month. With the higher one and a disk of 10 GiB, the idle cost is about £15 instead of £8.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Looks for known vulnerabilities in a built image and in the packages of the browser app. Stops at a serious one.
-# Usage: infra/scan.sh <image>
+# Usage: checks/scan.sh <image>
 # The scanner gets copies to read. It has no access to Docker, to the repository or to any secret.
 set -eu
 cd "$(dirname "$0")/.."
@@ -21,4 +21,4 @@ scan() { # <folder> <what to scan in it>
 }
 scan image docker-archive:/scan/image.tar
 scan browser dir:/scan
-python3 infra/findings.py infra/accepted-findings.json "$work/image" "$work/browser"
+python3 checks/findings.py checks/accepted-findings.json "$work/image" "$work/browser"

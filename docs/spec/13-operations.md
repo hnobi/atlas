@@ -6,7 +6,7 @@ Atlas already works out incidents from the database, sends alerts without names 
 
 | Signal | Source | Alert when |
 |---|---|---|
-| Service answers | Outside check on `/health/ready` | 2 failures in 5 minutes |
+| Service answers | Outside check on `/health/ready`. Not for a service that stops when idle, because each check would wake it | 2 failures in 5 minutes |
 | Schedule alive | `schedule_check` | No check for 5 minutes |
 | Missing or late input | Incident | At the deadline |
 | Stale or missing price or rate | Market data store | 2 hours before the deadline |
