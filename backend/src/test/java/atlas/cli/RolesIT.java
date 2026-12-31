@@ -118,13 +118,21 @@ class RolesIT extends ApiTestBase {
   /** Going back to the release before moves visitors only. The database keeps what the next release added. */
   @Test
   void thisReleaseWorksWithTheDatabaseOfTheNextOne() throws Exception {
-    calculated(dir);
+    String run = calculated(dir);
+    for (int i = 0; i < 30; i++) { // So often that the driver has kept the query, with the columns of its answer.
+      assertEquals(200, analyst.get(runPath(run)).status());
+    }
     sql("alter table run add column added_later text; create table added_later (id int);"
         + " grant select, insert on added_later to atlas_app;"
         + " insert into flyway_schema_history (installed_rank, version, description, type, script, checksum,"
         + " installed_by, execution_time, success) select max(installed_rank) + 1, '999', 'the next release', 'SQL',"
         + " 'V999__the_next_release.sql', 1, 'atlas', 1, true from flyway_schema_history");
 
+    // The server that was running all the time, as during a release.
+    for (int i = 0; i < 30; i++) {
+      Reply r = analyst.get(runPath(run));
+      assertEquals(200, r.status(), () -> new String(r.body(), StandardCharsets.UTF_8));
+    }
     try (Connection c = Database.from(environment).open()) {
       assertEquals(Rights.RESTRICTED, Rights.of(c)); // What a hosted server asks when it starts.
     }
