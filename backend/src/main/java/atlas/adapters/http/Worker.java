@@ -10,10 +10,12 @@ final class Worker {
 
   private final RunService runs;
   private final Thread thread = new Thread(this::loop, "atlas-worker");
+  private final StopLimit limit;
   private volatile boolean stopping;
 
-  Worker(RunService runs) {
+  Worker(RunService runs, StopLimit limit) {
     this.runs = runs;
+    this.limit = limit;
   }
 
   void start() {
@@ -24,7 +26,7 @@ final class Worker {
     String name = "server-" + ProcessHandle.current().pid();
     while (!stopping) {
       try {
-        for (RunService.Processed p : runs.work(name)) {
+        for (RunService.Processed p : runs.work(name, () -> stopping)) {
           LOG.info("run={} data={} error={}", p.runId(), p.dataState(), p.error());
         }
         Thread.sleep(PAUSE_MILLIS);
@@ -46,8 +48,13 @@ final class Worker {
     }
   }
 
-  void stop() throws InterruptedException {
+  /** Takes no further run. One in hand is finished if there is time, and otherwise done again when its lease ends. */
+  void finish() {
     stopping = true;
-    thread.join(10_000);
+  }
+
+  void stop() throws InterruptedException {
+    finish(); // After a start that failed nobody has said so.
+    thread.join(limit.millisLeft());
   }
 }

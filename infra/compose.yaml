@@ -9,8 +9,8 @@ x-atlas: &atlas
     dockerfile: infra/Dockerfile
   environment: &settings
     ATLAS_DB_URL: jdbc:postgresql://db:5432/atlas
-    ATLAS_DB_USER: atlas
-    ATLAS_DB_PASSWORD_FILE: /run/atlas/db-password
+    ATLAS_DB_USER: atlas_server
+    ATLAS_DB_PASSWORD_FILE: /run/atlas/server-password
   volumes: ["password:/run/atlas:ro"]
   read_only: true
   tmpfs: [/tmp]
@@ -18,7 +18,7 @@ x-atlas: &atlas
   security_opt: ["no-new-privileges:true"]
 
 services:
-  # Makes a password for the database the first time. It never leaves this volume.
+  # Makes a password for each database account the first time. They never leave this volume.
   password:
     image: postgres:17-alpine
     network_mode: none
@@ -26,10 +26,12 @@ services:
       - sh
       - -euc
       - |
-        [ -s /run/atlas/db-password ] && exit
-        head -c 24 /dev/urandom | base64 > /run/atlas/new
-        chmod 444 /run/atlas/new
-        mv /run/atlas/new /run/atlas/db-password
+        for account in db server; do
+          [ -s /run/atlas/$$account-password ] && continue
+          head -c 24 /dev/urandom | base64 > /run/atlas/new
+          chmod 444 /run/atlas/new
+          mv /run/atlas/new /run/atlas/$$account-password
+        done
     volumes: ["password:/run/atlas"]
 
   db:
@@ -45,11 +47,33 @@ services:
       interval: 1s
       retries: 60
 
+  # The only one that signs in as the owner of the tables.
   migrate:
     <<: *atlas
+    environment:
+      <<: *settings
+      ATLAS_DB_USER: atlas
+      ATLAS_DB_PASSWORD_FILE: /run/atlas/db-password
     command: [migrate]
     depends_on:
       db: { condition: service_healthy }
+
+  # The account of the server, which cannot change history. Its password is set again each time.
+  account:
+    image: postgres:17-alpine
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        PGPASSWORD=$$(cat /run/atlas/db-password) psql -qX -h db -U atlas -v ON_ERROR_STOP=1 \
+          -v password="$$(cat /run/atlas/server-password)" <<'SQL'
+        select 'create role atlas_server' where not exists (select from pg_roles where rolname = 'atlas_server') \gexec
+        alter role atlas_server login password :'password';
+        grant atlas_app to atlas_server;
+        SQL
+    volumes: ["password:/run/atlas:ro"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   # The browser and Atlas must both reach this at the same address, so Atlas shares its network. That is why the
   # port of Atlas is published here.
@@ -72,6 +96,7 @@ services:
       ATLAS_OIDC_CLIENT_SECRET: development
       ATLAS_PORT: ${ATLAS_PORT:-8080}
       ATLAS_LISTEN: container
+      ATLAS_ENVIRONMENT: local # Anything else refuses this sign-in server.
     entrypoint: # The sign-in image has no shell to check its own health with.
       - sh
       - -euc
@@ -79,10 +104,10 @@ services:
         for i in $$(seq 60); do wget -q -O /dev/null "$$ATLAS_OIDC_ISSUER/.well-known/openid-configuration" && break; sleep 1; done
         exec atlas serve
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      account: { condition: service_completed_successfully }
       login: { condition: service_started }
     healthcheck:
-      test: wget -q -O /dev/null "http://127.0.0.1:$$ATLAS_PORT/"
+      test: wget -q -O /dev/null "http://127.0.0.1:$$ATLAS_PORT/health/ready"
       interval: 2s
       retries: 60
 
@@ -104,7 +129,7 @@ services:
         atlas submit /example/batches/manifest.json
     volumes: ["password:/run/atlas:ro", "../example:/example:ro"]
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      account: { condition: service_completed_successfully }
 
 volumes:
   db:

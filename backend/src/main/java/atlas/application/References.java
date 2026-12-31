@@ -2,6 +2,7 @@ package atlas.application;
 
 import static atlas.domain.InvalidInputException.require;
 
+import atlas.adapters.MethodStore;
 import atlas.adapters.ReferenceStore;
 import atlas.adapters.ReferenceStore.Kind;
 import atlas.adapters.ReferenceStore.Reference;
@@ -32,10 +33,12 @@ final class References {
   private References() {}
 
   /** Registering the same file again changes nothing. The book must be locked. */
-  static void registerPolicy(Connection c, BookKey book, String organisation, String name, SourceFile file)
+  static void registerPolicy(Connection c, Methods methods, BookKey book, String organisation, String name, SourceFile file)
       throws SQLException {
     Limits.requireSettings(file);
-    Mandate policy = Mandate.read(file.content());
+    Mandate policy = methods.known().getLast().policy(file.content());
+    // Method 1 refuses a setting it does not know, so no import from the policy's first day could use the file.
+    methods.choose(MethodStore.method(c, book.bookId(), policy.effectiveFrom())).policy(file.content());
     require(policy.organisation().equals(organisation) && policy.book().equals(name),
         "Policy belongs to another organisation or book");
     // It would be registered and never apply, while everyone believes the limit has changed.

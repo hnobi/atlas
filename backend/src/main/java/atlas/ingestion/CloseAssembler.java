@@ -48,6 +48,11 @@ public final class CloseAssembler {
         case Event.Flow f -> { }
         case Event.Trade t -> openingUnits.putIfAbsent(t.instrumentId(), NONE);
         case Event.Income i -> openingUnits.putIfAbsent(i.instrumentId(), NONE);
+        case Event.CashEntry e -> {
+          if (e.instrumentId() != null) {
+            openingUnits.putIfAbsent(e.instrumentId(), NONE);
+          }
+        }
       }
     }
     Map<String, BigDecimal> openingPrices = column(Role.PRICES, opening, "instrument_id", "raw_close");
@@ -83,6 +88,8 @@ public final class CloseAssembler {
       case "FLOW" -> new Event.Flow(id, decimal(row, "amount"));
       case "TRADE" -> new Event.Trade(id, instrument, decimal(row, "units"), decimal(row, "price"), decimal(row, "fee"));
       case "INCOME" -> new Event.Income(id, instrument, decimal(row, "amount"));
+      case "FEE", "TAX", "INTEREST" -> new Event.CashEntry(Event.CashEntry.Kind.valueOf(type), id,
+          instrument.isEmpty() ? null : instrument, decimal(row, "amount"));
       default -> throw new IllegalStateException("Validation accepted event type " + type);
     };
     return new TimedEvent(Formats.instant(row.values().get("occurred_at"), "occurred_at"),

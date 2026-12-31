@@ -10,15 +10,19 @@ import static atlas.ingestion.StrictJson.text;
 import atlas.domain.InvalidInputException;
 import atlas.domain.Policy;
 import atlas.domain.Shocks;
+import atlas.ingestion.BatchValidator.Rules;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One version of a book's policy file. The reconciliation tolerances are deliberately not in it, so a
- * policy cannot be used to wave a break through.
+ * policy cannot be used to wave a break through. A flow above largeFlow, a fraction of the opening value, is pointed
+ * out to the reviewer. Method 1 has no such threshold.
  */
 public record Mandate(
     String id,
@@ -30,7 +34,8 @@ public record Mandate(
     Instant recordedAt,
     Profile profile,
     String valuationPolicyId,
-    Policy policy) {
+    Policy policy,
+    @Nullable BigDecimal largeFlow) {
 
   /** FULL needs an external valuation prepared under the named valuation policy. */
   public enum Profile { POSITIONS_ONLY, FULL }
@@ -38,9 +43,16 @@ public record Mandate(
   private static final Set<String> FIELDS = Set.of("policy_id", "version", "source", "organisation", "book",
       "effective_from", "recorded_at", "profile", "valuation_policy_id", "max_weight", "equity_shock", "usd_shock");
 
-  public static Mandate read(byte[] content) {
+  private static final String LARGE_FLOW = "large_flow";
+  private static final BigDecimal USUAL_LARGE_FLOW = new BigDecimal("0.10");
+
+  public static Mandate read(byte[] content, Rules rules) {
     JsonNode root = StrictJson.parse(content);
-    requireOnly(root, FIELDS, "policy");
+    Set<String> fields = new HashSet<>(FIELDS);
+    if (rules != Rules.ONE) {
+      fields.add(LARGE_FLOW);
+    }
+    requireOnly(root, fields, "policy");
     Profile profile = switch (text(root, "profile", "policy")) {
       case "POSITIONS_ONLY" -> Profile.POSITIONS_ONLY;
       case "FULL" -> Profile.FULL;
@@ -53,7 +65,17 @@ public record Mandate(
         instant(root, "recorded_at", "policy"), profile,
         profile == Profile.FULL ? label(root, "valuation_policy_id") : null,
         new Policy(decimal(root, "max_weight"),
-            new Shocks(decimal(root, "equity_shock"), decimal(root, "usd_shock"))));
+            new Shocks(decimal(root, "equity_shock"), decimal(root, "usd_shock"))),
+        rules == Rules.ONE ? null : largeFlow(root));
+  }
+
+  private static BigDecimal largeFlow(JsonNode root) {
+    if (!root.has(LARGE_FLOW)) {
+      return USUAL_LARGE_FLOW;
+    }
+    BigDecimal limit = decimal(root, LARGE_FLOW);
+    require(limit.signum() > 0 && limit.compareTo(BigDecimal.ONE) <= 0, "policy.large_flow must be above 0 and at most 1");
+    return limit;
   }
 
   private static String label(JsonNode root, String field) {

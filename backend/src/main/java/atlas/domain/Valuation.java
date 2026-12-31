@@ -68,6 +68,11 @@ public record Valuation(
           local.merge(t.instrumentId(), versusClose.subtract(t.fee()), BigDecimal::add);
         }
         case Event.Income i -> local.merge(i.instrumentId(), i.amount(), BigDecimal::add);
+        case Event.CashEntry e -> {
+          if (e.instrumentId() != null) {
+            local.merge(e.instrumentId(), e.amount(), BigDecimal::add);
+          }
+        }
       }
     }
 
@@ -92,6 +97,8 @@ public record Valuation(
         execution.multiply(x1),
         ledger.income().multiply(x1),
         ledger.fees().negate().multiply(x1),
+        ledger.interest().multiply(x1),
+        ledger.taxes().multiply(x1),
         openingUsd.multiply(x1.subtract(x0)));
     return new Valuation(ledger, holdings, openingUsd, closingUsd, x0, x1, attribution);
   }

@@ -1,7 +1,8 @@
 """Compare the packaged Java CLI with the Python reference on generated books, as JSON and as CSV batch sets.
 
 Run from the atlas folder after building the jar. The seed is fixed, so a failure repeats.
-    python3 model-validation/tests/crosscheck_java.py [cases]
+    python3 model-validation/tests/crosscheck_java.py [cases] [method]
+JSON books always use method 1.
 """
 import copy, csv, io, json, os, random, subprocess, sys, tempfile
 from collections import Counter
@@ -18,7 +19,9 @@ from close import run as reference
 JAR = ROOT / "backend/target/atlas.jar"
 JAVA = str(Path(os.environ["JAVA_HOME"]) / "bin/java") if "JAVA_HOME" in os.environ else "java"
 EXAMPLE = json.loads((ROOT / "example/book.json").read_text(encoding="utf-8"))
-NUMERIC = {"expected", "reported", "units"}
+NUMERIC = {"expected", "reported", "units", "amount_usd", "large_flow"}
+METHOD = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+CHOSEN = [] if METHOD == 1 else ["--method", str(METHOD)]
 
 
 def dec(rng, low, high, places):
@@ -48,12 +51,19 @@ def generate(rng, previous=None, end="2025-01-03"):
         assets.append({"id": f"I{n}", "opening_units": plain(held), "prices": [plain(first), plain(last)]})
     events = []
     for n in range(rng.randint(0, 8)):
-        kind = rng.choice(["FLOW", "TRADE", "TRADE", "INCOME"]) if assets else "FLOW"
+        entries = ["FEE", "TAX", "INTEREST"] if METHOD == 2 else []
+        kinds = ["FLOW", "TRADE", "TRADE", "INCOME", *entries] if assets else ["FLOW", *entries]
+        kind = rng.choice(kinds) if len(kinds) > 1 else kinds[0]  # No draw without a choice, so the books stay the same.
         event = {"id": f"e{n}", "type": kind}
         if kind == "FLOW":
             amount = D(dec(rng, -500, 5000, 2))
             event["amount"] = plain(amount)
             change = amount
+        elif kind in entries:
+            change = D(dec(rng, -90, 30, 2)) or D(1)
+            event["amount"] = plain(change)
+            if assets and kind != "INTEREST" and rng.random() < 0.5:
+                event["asset"] = rng.choice(assets)["id"]
         else:
             event["asset"] = rng.choice(assets)["id"]
             if kind == "INCOME":
@@ -81,6 +91,8 @@ def generate(rng, previous=None, end="2025-01-03"):
              opening_cash=plain(opening), reported_cash=plain(cash), assets=assets, events=events,
              max_weight=rng.choice(["0.05", "0.25", "0.5", "1"]),
              equity_shock=dec(rng, -1, 1, 2), usd_shock=rng.choice(["-0.5", "-0.05", "0", "0.1"]))
+    if METHOD == 2 and rng.random() < 0.5:
+        b["large_flow"] = rng.choice(["0.001", "0.05", "1"])
     if previous:
         b.update(start=previous["end"], end=end)
         for rate in ("usd_per_eur", "gbp_per_eur"):
@@ -103,9 +115,9 @@ def generate(rng, previous=None, end="2025-01-03"):
     return b
 
 
-def python(book):
+def python(book, method=1):
     try:
-        r = reference(copy.deepcopy(book))
+        r = reference(copy.deepcopy(book), method)
         return int(r["status"] == "BLOCKED"), r
     except (LookupError, ValueError, ArithmeticError, TypeError):
         return 2, None
@@ -179,7 +191,7 @@ def write_batches(b, folder, rng):
     policy = pin("policy.json", json.dumps(dict(
         owner, policy_id="p", version="1", source="generated", effective_from="2025-01-01",
         recorded_at="2025-01-01T00:00:00Z", profile="POSITIONS_ONLY", max_weight=b["max_weight"],
-        equity_shock=b["equity_shock"], usd_shock=b["usd_shock"])))
+        equity_shock=b["equity_shock"], usd_shock=b["usd_shock"], **{k: b[k] for k in b if k == "large_flow"})))
     listed = [dict(owner, **pin(f"b{n}.csv", csv_text(header, rows)), role=role, session=day, producing_system=system,
                    export_id=str(n), exported_at=f"{morning_after}T01:00:00Z", received_at=f"{morning_after}T02:00:00Z",
                    row_count=len(rows), mapping_version="canonical-1", coverage="COMPLETE")
@@ -197,7 +209,7 @@ def normal(x, key=""):
     if isinstance(x, list):
         return [normal(v) for v in x]
     return D(x) if key in NUMERIC or key.endswith(("_gbp", "_pct")) or key in {
-        "market", "execution", "income", "fees", "currency"} else x
+        "market", "execution", "income", "fees", "currency", "interest", "taxes"} else x
 
 
 def compare(book, folder, name):
@@ -207,11 +219,11 @@ def compare(book, folder, name):
 
 def compare_batches(book, folder, name):
     manifest = write_batches(book, Path(folder) / name, random.Random(name))
-    exit_code, got = cli("close", manifest)
+    exit_code, got = cli("close", *CHOSEN, manifest)
     if exit_code != 2:
         inputs = got.pop("inputs")
         assert len(inputs["batches"]) == 11 and not inputs["excluded_events"], name
-    return agree(book, name, exit_code, got, manifest)
+    return agree(book, name, exit_code, got, manifest, METHOD)
 
 
 def compare_chain(seed, folder):
@@ -221,26 +233,30 @@ def compare_chain(seed, folder):
     for end in ("2025-01-03", "2025-01-06", "2025-01-07", "2025-01-08", "2025-01-10"):
         while True:
             book = generate(rng, books[-1] if books else None, end)
-            if one_dividend_each(book) and python(book)[0] == 0:
+            if one_dividend_each(book) and python(book, METHOD)[0] == 0:
                 break
         books.append(book)
     manifests = [write_batches(b, Path(folder) / f"chain{seed}-{n}", rng) for n, b in enumerate(books)]
-    exit_code, got = cli("replay", *manifests)
+    exit_code, got = cli("replay", *CHOSEN, *manifests)
     assert exit_code == 0 and got["sessions_ready"] == 5, f"chain {seed}: {got}"
     for n, session in enumerate(got["sessions"]):
         report = session["report"]
         assert report.pop("inputs")["opening_book"] == ("VERIFIED" if n else "UNVERIFIED"), f"chain {seed}-{n}"
-        agree(books[n], f"chain {seed}-{n}", 0, report, manifests[n])
+        agree(books[n], f"chain {seed}-{n}", 0, report, manifests[n], METHOD)
 
 
-def agree(book, name, got_exit, got, source):
+def agree(book, name, got_exit, got, source, method=1):
     """Java must match the reference on everything the reference reports."""
-    want_exit, want = python(book)
+    want_exit, want = python(book, method)
     assert got_exit == want_exit, f"{name}: Java exit {got_exit}, Python exit {want_exit}: {got}"
     if want is None:
         assert got["status"] == "INVALID", name
         return "INVALID"
     assert got.pop("external_valuation") == "UNVERIFIED", name
+    if method == 2:
+        # Rates at 13:15 UTC and a close at 16:00 in New York, which is 21:00 UTC on every generated date.
+        assert got.pop("fx_fixing_to_close") == {"opening": "PT7H45M", "closing": "PT7H45M"}, name
+        assert got.pop("evidence") == {"units": "DECLARED", "cash": "DECLARED", "external_valuation": "MISSING"}, name
     assert got.pop("start") == book["start"], name
     assert D(got.pop("max_weight")) == D(book["max_weight"]), name
     shocks = {k: D(v) for k, v in got.pop("shocks").items()}
@@ -282,7 +298,8 @@ def main():
     books = [generate(rng) for _ in range(cases)]
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor() as pool:
         compare(EXAMPLE, folder, "example")
-        outcomes = Counter(pool.map(lambda nb: compare(nb[1], folder, f"case{nb[0]}"), enumerate(books)))
+        as_json = [b for b in books if METHOD == 1 or "large_flow" not in b]
+        outcomes = Counter(pool.map(lambda nb: compare(nb[1], folder, f"case{nb[0]}"), enumerate(as_json)))
         for why, book in stricter().items():
             py, jv = python(book)[0], java(book, folder, "strict")[0]
             assert (py, jv) == (0, 2), f"{why}: Python {py}, Java {jv}"
@@ -291,7 +308,7 @@ def main():
         batch_outcomes = Counter(pool.map(
             lambda nb: compare_batches(nb[1], folder, f"batch{nb[0]}"), enumerate(eligible)))
         chains = len(list(pool.map(lambda seed: compare_chain(seed, folder), range(40))))
-    print(f"{cases} generated books agree: {dict(sorted(outcomes.items()))}")
+    print(f"{len(as_json)} generated books agree: {dict(sorted(outcomes.items()))}")
     print(f"{len(eligible)} of them as CSV batch sets agree: {dict(sorted(batch_outcomes.items()))}")
     print(f"{chains} chains of five linked sessions agree on every session")
 

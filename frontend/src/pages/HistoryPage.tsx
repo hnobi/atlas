@@ -5,6 +5,7 @@ import { useBook } from '../App'
 import { digits, runState, utc, words } from '../format'
 import { keys, useSubject } from '../session'
 import { Answer, Fact, PageTitle, TableBox } from '../ui'
+import { TimingFacts } from './Timing'
 import { Sources } from './Trace'
 
 /** The session is named by any of its runs. Without a choice, the newest is compared with the one before. */
@@ -179,7 +180,8 @@ function Side({ title, run, by }: { title: string; run: Run; by: Changes['before
         <Fact name="Session">
           {run.openingDate} to {run.closingDate}
         </Fact>
-        <Fact name="Knowledge cutoff">{utc(run.knowledgeCutoff)}</Fact>
+        <TimingFacts timing={run.timing} />
+        <Fact name="Calculation method">{run.method}</Fact>
         <Fact name="Files imported by">{by?.importedBy ?? run.submittedBy}</Fact>
         <Fact name="Reason given">{by?.reason ?? 'None'}</Fact>
       </dl>

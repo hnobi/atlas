@@ -1,6 +1,6 @@
 package atlas.adapters.http;
 
-import atlas.adapters.http.Server.SignIn;
+import atlas.adapters.http.ServerSettings.SignIn;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -24,7 +24,8 @@ import tools.jackson.databind.json.JsonMapper;
 class SecurityConfiguration {
   /** Contacts the provider, so a wrong issuer stops the server from starting. */
   @Bean
-  ClientRegistrationRepository clientRegistrations(SignIn signIn) {
+  ClientRegistrationRepository clientRegistrations(ServerSettings settings) {
+    SignIn signIn = settings.signIn();
     ClientRegistration registration = ClientRegistrations.fromIssuerLocation(signIn.issuer())
         .registrationId("atlas")
         .clientId(signIn.clientId())
@@ -39,11 +40,14 @@ class SecurityConfiguration {
     return http
         // The app itself holds no data, so anyone may load it. Everything it shows comes from /v1.
         .authorizeHttpRequests(a -> a
-            .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/books", "/books/**").permitAll()
+            .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/books", "/books/**",
+                "/health/live", "/health/ready").permitAll()
             .anyRequest().authenticated())
         .headers(h -> h
             .contentSecurityPolicy(p -> p.policyDirectives("default-src 'self'; object-src 'none'; "
                 + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"))
+            // Sent only over HTTPS. Other names below the same domain are not ours to decide about.
+            .httpStrictTransportSecurity(s -> s.maxAgeInSeconds(31_536_000).includeSubDomains(false))
             .referrerPolicy(r -> r.policy(ReferrerPolicy.SAME_ORIGIN)))
         .oauth2Login(o -> o.defaultSuccessUrl("/", true))
         .csrf(CsrfConfigurer::spa)

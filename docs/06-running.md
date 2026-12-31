@@ -8,6 +8,8 @@ Every command, from the offline calculators to backup and recovery. Run them fro
 - [CSV batch sets](#csv-batch-sets)
 - [Stored runs](#stored-runs)
 - [HTTP server](#http-server)
+- [Behind HTTPS](#behind-https)
+- [Database accounts](#database-accounts)
 - [Browser app](#browser-app)
 - [Investigating a run](#investigating-a-run)
 - [Approving and publishing](#approving-and-publishing)
@@ -53,9 +55,10 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 (cd backend && ./mvnw clean package)
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar example/book.json; echo "exit $?"
 python3 model-validation/tests/crosscheck_java.py
+python3 model-validation/tests/crosscheck_java.py 300 2   # the same for calculation method 2
 ```
 
-The first command after the export builds and runs the Java tests. The last one compares the built jar with `close.py` on 300 generated books using a fixed seed, first as JSON and then as CSV batch sets. It also replays 40 chains of five linked sessions.
+The first command after the export builds and runs the Java tests. The last two compare the built jar with `close.py` on 300 generated books using a fixed seed, first as JSON and then as CSV batch sets. It also replays 40 chains of five linked sessions.
 
 The report goes to stdout. It records both dates, the limit, the shocks, the input's SHA-256 and the build version. The digest also goes to stderr, including for rejected files. To replay a run, keep the input file and the jar, check that `shasum -a 256` of the file matches `input_sha256` and run it again: the report is byte-identical.
 
@@ -106,7 +109,7 @@ The JVM itself also exits 1 when it cannot start, for example if the jar is miss
 
 All four sets are fabricated around the public prices and rates in [Sources.md](../Sources.md), except that the 6 January prices and rates in `batches-next-day` are invented too. `manifest.json` names every file with its role, session, source, times, SHA-256, row count, mapping and coverage, and pins the calendar and policy files. After editing any of them, update its `sha256` and `row_count`, or the file is refused.
 
-`policy.json` holds the weight limit, the shocks and the profile. `POSITIONS_ONLY` leaves `external_valuation` as `UNVERIFIED`. `FULL` requires an external valuation prepared under `valuation_policy_id`, and any figure more than £0.01 apart blocks the report. The tolerance is fixed in the code, so a policy file cannot loosen it.
+`policy.json` holds the weight limit, the shocks and the profile. `POSITIONS_ONLY` leaves `external_valuation` as `UNVERIFIED`. `FULL` requires an external valuation prepared under `valuation_policy_id`, and any figure more than £0.01 apart blocks the report. The tolerance is fixed in the code, so a policy file cannot loosen it. `large_flow` is a setting of [calculation method 2](#calculation-methods). A policy with it is refused if it takes effect before the first session of that method.
 
 From `validate`, exit 0 means the files are well formed and complete, not that the book reconciles. `close` uses the exit codes above, and its report lists the pinned files and any excluded events under `inputs`.
 
@@ -150,6 +153,10 @@ Whoever supplies the files cannot choose the rules they are checked against. Onl
 
 A book grows from its first run one session at a time, so a session after a gap is refused until the missing ones are calculated.
 
+Each run keeps the number of the method it was calculated with: its rules, formulas and report layout. It is only ever recalculated with that one, whatever Atlas is upgraded to. The history shows it.
+
+The history also shows `knowledge_cutoff`, which the source declares, and what Atlas recorded itself: `ingested_at`, the first arrival of exactly these files, and `calculated_at`. `ingestion_delay` is the time from the cutoff to the arrival, as an ISO 8601 duration, with `ingestion_delay_text` in words. Recalculating or importing the same files again does not change `ingested_at`. A time that is not on record is `null`. The commands that work without a database, such as `atlas close`, receive nothing and show none of this.
+
 Submitting the same inputs again returns the same run. If a correction turns out to be wrong, import the original files again in the browser: they become a new revision that needs its own review. Submitting changed inputs for the same closing session creates the next revision. If an earlier session is corrected, all later runs keep their reports but show `opening_superseded: true` in the history, and submitting them again, oldest first, opens them from the corrected close. Database triggers refuse to update or delete stored inputs and results.
 
 `show` uses the exit codes above. `work` exits 3 if a job failed unexpectedly. The database tests need Docker and run with `verify`, which `package` does not:
@@ -160,7 +167,7 @@ Submitting the same inputs again returns the same run. If a correction turns out
 
 ## HTTP server
 
-Serves the stored runs under `/v1`, with sign-in, a role per book and a background worker. It listens on this machine only. The sign-in server below is for development: it accepts any name without a password. Use fabricated data only.
+Serves the stored runs under `/v1`, with sign-in, a role per book and a background worker. It listens on this machine only. With the single database account used here it warns that this account could change stored results. [Database accounts](#database-accounts) shows how to avoid that. The sign-in server below is for development: it accepts any name without a password. Use fabricated data only.
 
 ```sh
 export ATLAS_DB_URL=jdbc:postgresql://127.0.0.1:55432/atlas ATLAS_DB_USER=atlas ATLAS_DB_PASSWORD=$(openssl rand -hex 16)
@@ -203,6 +210,62 @@ rm -r $JARS; docker stop atlas-db atlas-login
 | `PORTFOLIO_MANAGER` | See the book and its published reports, and nothing else |
 
 `atlas revoke` takes a role away from the next request on. The subject is the `sub` claim that `/v1/me` shows after sign-in. The generated API description is at `/v3/api-docs`.
+
+## Behind HTTPS
+
+These settings are for a hosting platform that ends HTTPS in front of Atlas. Nothing has been hosted yet.
+
+| Setting | Meaning |
+|---|---|
+| `ATLAS_ENVIRONMENT` | `local` if left out. `demo`, `test` and `operational` are hosted |
+| `ATLAS_LISTEN` | `container`, so that the platform can reach Atlas |
+| `PORT` | Used if `ATLAS_PORT` is not set |
+| `ATLAS_OIDC_ISSUER`, `ATLAS_OIDC_CLIENT_ID`, `ATLAS_OIDC_CLIENT_SECRET` | A real sign-in service. Register `https://YOUR-ADDRESS/login/oauth2/code/atlas` there as the return address |
+
+A hosted server:
+
+- does not start with a sign-in service over HTTP or on the same machine, with a development secret, with a database account that could change stored results, or as `operational` on a database that holds `Example organisation`
+- takes from the proxy that the visitor uses HTTPS, and [nothing else](adr/0016-trust-only-the-scheme.md). It must be reachable only through that proxy, on port 443
+- accepts uploads of up to 30 MB
+- writes its log as one JSON object per line. The report of a command or of a refused start goes to standard output as usual
+
+In every environment:
+
+- `/health/live` answers 200 while the server runs. Restart it if this fails.
+- `/health/ready` answers 503 if the database does not answer within a second. Restarting does not help then.
+- After a request to stop, Atlas starts no further run and ends within ten seconds. A run that could not be finished is calculated again when its lease ends, at most five minutes after it began.
+
+## Database accounts
+
+Database triggers refuse to change stored inputs and results, but the account that owns the tables can remove them. Use two accounts: the owner for `atlas migrate`, backup and restore, and another for everything else. The [one-command setup](#everything-with-one-command) does this by itself.
+
+`atlas migrate` creates two roles that cannot sign in, and sets their rights each time it runs:
+
+| Role | May |
+|---|---|
+| `atlas_app` | Read and add rows, and change only what is not history: the state of jobs, incidents and grants, and the counter of a book |
+| `atlas_reader` | Read. For support, for a limited time |
+
+After the first `atlas migrate`, create the account of the server as an administrator of the database:
+
+```sh
+SERVER_PASSWORD=$(openssl rand -hex 16)
+docker exec atlas-db psql -U atlas -c "create role atlas_server login password '$SERVER_PASSWORD' in role atlas_app"
+export ATLAS_DB_USER=atlas_server ATLAS_DB_PASSWORD=$SERVER_PASSWORD      # for atlas serve and every command but migrate
+```
+
+To see the protection, try what the server must not do. PostgreSQL refuses each one with `permission denied` or `must be owner`:
+
+```sh
+as_server() { docker exec -e PGPASSWORD=$SERVER_PASSWORD atlas-db psql -h 127.0.0.1 -U atlas_server atlas -c "$1"; }
+as_server "update run_result set report = ''"
+as_server "delete from run"
+as_server "drop trigger append_only on run_result"
+```
+
+- If `atlas migrate` warns that a role is missing, its account may not create roles. Let an administrator run `create role atlas_app; create role atlas_reader;` and migrate again.
+- If a right is missing while the server runs, the log names the table and the place in the program. The user sees only that something failed.
+- Someone with the account of the server can still read everything and add rows. This protects the past and is no substitute for keeping the password safe.
 
 ## Browser app
 
@@ -293,7 +356,43 @@ The example calendar ended in January 2025, so later sessions in it and the end 
 - **Deadline:** counted from the exchange's close. `PT6H` is six hours. A calendar registered later counts from the next check. Run `atlas schedule` again to change anything else, or `atlas unschedule` to stop.
 - **Alerts:** always written to the log. Set `ATLAS_ALERT_URL` to also send each one as JSON to a web address you control. It contains IDs, the kind and the session, and no names or figures. An alert that is not accepted is sent again.
 - **Health:** `atlas status` prints the queue, latency and incident figures. It exits 1 if someone has to look, including when the schedule itself has not run for five minutes.
-- **Recovery:** `atlas verify` recomputes every digest and recalculates every run. Before resuming on a restored database, stop the server, check `latest_import` and `latest_run` for what was lost since the backup, then point `ATLAS_DB_URL` at it. A backup holds everything Atlas does and is not encrypted, so keep it somewhere protected.
+- **Restore:** `infra/restore.sh` needs the account of the owner. It also brings the copy to the current version and sets the rights again.
+- **Recovery:** `atlas verify` recomputes every digest and recalculates every run with its own method. `DAMAGED` means a file or figure differs. `INCOMPLETE` means nothing differs, but some runs have a method that this version of Atlas does not have, so they could not be checked. Before resuming on a restored database, stop the server, check `latest_import` and `latest_run` for what was lost since the backup, then point `ATLAS_DB_URL` at it. A backup holds everything Atlas does and is not encrypted, so keep it somewhere protected.
+
+## Calculation methods
+
+A method is the set of rules, the calculation and the layout of the report. Each run keeps the one it was made with. A book uses method 1 until you name the first session of method 2. The [business rules](spec/02-business-rules.md) mark what is new in method 2. With the database from [Stored runs](#stored-runs):
+
+```sh
+atlas check-method "Example organisation" "Training mandate" 2             # what method 2 would say about past sessions
+atlas use-method "Example organisation" "Training mandate" 2 2025-01-06    # for sessions that close on or after this date
+```
+
+`check-method` calculates each current run again and stores nothing. A session is `SAME`, `DIFFERS` with the fields that changed, or `REFUSED` with the reasons. Fields that only method 2 has are not listed. It exits 1 if any session differs or is refused. Runs that are invalid or not calculated yet are only counted, and imports that nobody calculated are not checked.
+
+`use-method` cannot be undone. The first session can move to an earlier one, never to a later one. Runs that exist do not change. To calculate a past session with method 2, move the first session to it and import corrected files. Every later session must then be calculated again, so look at `check-method` first.
+
+**Before the first run of method 2 on a database, stop every Atlas process of an earlier release.** A release without methods would calculate such a run with the old rules. Make a backup, because from that run on the earlier release cannot be put back.
+
+Files outside a book use method 1. For the other one, give the option first:
+
+```sh
+"$JAVA_HOME/bin/java" -jar backend/target/atlas.jar close --method 2 example/batches/manifest.json; echo "exit $?"
+```
+
+## Vulnerabilities and API changes
+
+GitHub runs these checks for every pull request and every push to `main`. Both need Docker and stop with an exit code other than 0.
+
+```sh
+docker compose -f infra/compose.yaml build app
+infra/scan.sh atlas-dev
+infra/check-api.sh origin/main
+```
+
+**A finding with a fix:** build again with `--no-cache` for a system package, or raise the version of a library. **Without a fix:** find out whether Atlas can be reached through it. If not, add it to `infra/accepted-findings.json` with the reason and a date at most 90 days away. After that date the check fails again.
+
+**A breaking API change on purpose:** write its two lines from the output as one line into `infra/accepted-api-changes.txt`.
 
 ## Benchmark
 

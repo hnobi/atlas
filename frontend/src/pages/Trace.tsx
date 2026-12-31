@@ -113,7 +113,7 @@ export function InstrumentTrace({ trace }: { trace: Instrument }) {
       </dl>
       <TableBox label="Units from the opening book to the statement">
         <table>
-          <caption>Every fill and dividend, in the order applied. Prices are in USD.</caption>
+          <caption>Every fill, dividend, fee and tax, in the order applied. Prices are in USD.</caption>
           <thead>
             <tr>
               <th scope="col">Entry</th>

@@ -15,7 +15,7 @@ function registerPolicy(content: Buffer) {
   try {
     writeFileSync(join(folder, 'policy.json'), content)
     execFileSync(java, ['-jar', jar, 'register-policy', 'Example organisation', BOOK, join(folder, 'policy.json')], {
-      env: { ...process.env, ATLAS_DB_URL: db, ATLAS_DB_USER: 'atlas', ATLAS_DB_PASSWORD: password },
+      env: { ...process.env, ATLAS_DB_URL: db, ATLAS_DB_USER: 'atlas_server', ATLAS_DB_PASSWORD: password },
     })
   } finally {
     rmSync(folder, { recursive: true })

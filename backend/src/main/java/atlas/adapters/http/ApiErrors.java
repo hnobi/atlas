@@ -3,6 +3,7 @@ package atlas.adapters.http;
 import atlas.application.RefusedException;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.Problem;
+import jakarta.servlet.MultipartConfigElement;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
@@ -18,6 +19,7 @@ import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -37,6 +39,13 @@ final class ApiErrors {
       String traceId, @Nullable List<ProblemView> problems) {}
 
   private static final Logger LOG = LoggerFactory.getLogger(ApiErrors.class);
+  private static final long MEGABYTE = 1024 * 1024;
+
+  private final MultipartConfigElement uploads;
+
+  ApiErrors(MultipartConfigElement uploads) {
+    this.uploads = uploads;
+  }
 
   @ExceptionHandler
   ResponseEntity<ErrorView> refused(RefusedException e) {
@@ -63,6 +72,12 @@ final class ApiErrors {
   @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
   ResponseEntity<ErrorView> unreadable(Exception e) {
     return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "The request has a missing, unknown or malformed value");
+  }
+
+  @ExceptionHandler
+  ResponseEntity<ErrorView> tooLarge(MaxUploadSizeExceededException e) {
+    return error(HttpStatus.CONTENT_TOO_LARGE, "CONTENT_TOO_LARGE", "One upload may have at most "
+        + uploads.getMaxRequestSize() / MEGABYTE + " MB, and one file in it " + uploads.getMaxFileSize() / MEGABYTE + " MB");
   }
 
   @ExceptionHandler

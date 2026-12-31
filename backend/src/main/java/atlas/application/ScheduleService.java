@@ -9,6 +9,8 @@ import atlas.adapters.BookStore.StoredManifest;
 import atlas.adapters.Database;
 import atlas.adapters.ReferenceStore;
 import atlas.adapters.RunStore;
+import atlas.application.RunService.Judged;
+import atlas.application.RunService.Unconfirmed;
 import atlas.adapters.RunStore.BookKey;
 import atlas.adapters.ScheduleStore;
 import atlas.adapters.ScheduleStore.Condition;
@@ -66,9 +68,14 @@ public final class ScheduleService {
 
   private record Inbox(List<Waiting> waiting, List<Condition> wrong) {}
 
-  public record Verified(Stored stored, int runs, List<UUID> unreproducible) {
+  public record Verified(Stored stored, int runs, Unconfirmed unconfirmed) {
+    public boolean damaged() {
+      return stored.damaged() > 0 || !unconfirmed.different().isEmpty();
+    }
+
+    /** Also false if some runs could not be recalculated at all. Nothing is known to be wrong with those. */
     public boolean sound() {
-      return stored.damaged() == 0 && unreproducible.isEmpty();
+      return !damaged() && unconfirmed.unsupported().isEmpty();
     }
   }
 
@@ -235,7 +242,8 @@ public final class ScheduleService {
   private Arrival arrival(Schedule s, Path folder) {
     SourceFile manifest = InputFiles.in(folder).open("manifest.json");
     HashMap<String, SourceFile> files = new HashMap<>();
-    ValidationResult set = BatchValidator.validate(manifest, InputFiles.recording(InputFiles.in(folder), files));
+    ValidationResult set = runs.judge(
+        s.book().bookId(), manifest, InputFiles.recording(InputFiles.in(folder), files), true).set();
     require(set.accepted(), "The set has errors");
     require(set.manifest().organisation().equals(s.organisation()) && set.manifest().book().equals(s.name()),
         "The set is for another book");
@@ -267,8 +275,11 @@ public final class ScheduleService {
       }
       StoredManifest stored = database.inTransaction(
           c -> BookStore.manifest(c, s.book().bookId(), i.manifestId())).orElseThrow();
-      RunManifest set = BatchValidator.validateStored(stored.manifest(), InputFiles.of(stored.files())).manifest();
       try {
+        // The rules may be stricter than when it was imported.
+        Judged judged = runs.judge(s.book().bookId(), stored.manifest(), InputFiles.of(stored.files()), false);
+        require(judged.set().accepted(), "The set has errors");
+        RunManifest set = judged.set().manifest();
         database.inTransaction(c -> {
           BookStore.lock(c, s.book().bookId());
           // What it opens from was never expected. The first session itself may have been removed since.
@@ -276,13 +287,13 @@ public final class ScheduleService {
           boolean older = RunStore.currentCutoff(c, s.book(), set.closingSession())
               .filter(current -> i.knowledgeCutoff().isBefore(current)).isPresent();
           if (!older && (first || RunStore.latestClosing(c, s.book(), set.openingSession()).isPresent())) {
-            RunService.accept(c, s.book(), set, stored, ACTOR, () -> { });
+            runs.accept(c, s.book(), judged, stored, ACTOR, () -> { });
           } else if (!older) {
             References.check(c, s.book(), set); // What it waits for may never come.
           }
           return null;
         });
-      } catch (RefusedException e) {
+      } catch (InvalidInputException | RefusedException e) {
         // It stays among the waiting imports, where calculating it by hand gives the reason.
         if (database.inTransaction(c -> BookStore.newer(c, s.book().bookId())).contains(i.manifestId())) {
           refused.add(new Condition(Kind.IMPORT_REFUSED, i.manifestId().toString(), i.closingSession(), null));
@@ -300,6 +311,6 @@ public final class ScheduleService {
   public Verified verify() {
     Stored stored = database.inTransaction(ScheduleStore::stored);
     List<UUID> finished = database.inTransaction(ScheduleStore::finishedRuns);
-    return new Verified(stored, finished.size(), runs.unreproducible(finished));
+    return new Verified(stored, finished.size(), runs.unconfirmed(finished));
   }
 }

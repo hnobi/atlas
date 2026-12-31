@@ -70,6 +70,7 @@ class ReviewIT extends ApiTestBase {
     String base = path + "/publications/" + published.json().get("id").asText();
     Reply json = reviewer.get(base + "/report.json");
     assertEquals(published.json().get("jsonSha256").asText(), sha256(json.body()));
+    assertEquals(1, JSON.readTree(json.body()).get("calculation_method").asInt());
     assertEquals("75", new BigDecimal(json.json().get("max_weight").asText()).movePointRight(2)
         .stripTrailingZeros().toPlainString());
     assertEquals("28485.16", json.json().get("value").get("closing_gbp").asText());

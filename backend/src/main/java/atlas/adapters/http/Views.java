@@ -24,11 +24,13 @@ import atlas.ingestion.RunManifest;
 import atlas.ingestion.ValidationResult;
 import atlas.report.Comparison.Cell;
 import atlas.report.Comparison.Figure;
+import atlas.report.Timing;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -142,6 +144,20 @@ final class Views {
 
   record RunAcceptedView(UUID id, String statusUrl) {}
 
+  /**
+   * The cutoff is declared by the source. Atlas recorded the other times itself, and one it has no record of is left
+   * out. The delay is an ISO 8601 duration from the cutoff to the arrival of the files, negative if they came first. It
+   * informs only, and does not show what was known at the cutoff.
+   */
+  record TimingView(Instant declaredCutoff, @Nullable Instant ingestedAt, @Nullable String ingestionDelay,
+      @Nullable String ingestionDelayText, @Nullable Instant calculatedAt) {
+    static TimingView of(HistoryEntry run) {
+      Timing t = Timing.of(run);
+      return new TimingView(t.declaredCutoff(), t.ingestedAt(), t.delay() == null ? null : t.delay().toString(),
+          t.delayText(), t.calculatedAt());
+    }
+  }
+
   /** The manifest ID is left out for a run submitted from the command line. */
   record RunRow(UUID id, @Nullable UUID manifestId, LocalDate openingDate, LocalDate closingDate,
       Instant knowledgeCutoff, int revision,
@@ -151,12 +167,12 @@ final class Views {
       @Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review,
       @Nullable UUID supersedes, @Nullable UUID supersededBy, boolean openingSuperseded, boolean openingRejected, boolean rulesReplaced,
       boolean sessionRemoved, Instant recordedAt,
-      String submittedBy) {
+      int method, String submittedBy, TimingView timing) {
     static RunRow of(HistoryEntry r) {
       return new RunRow(r.runId(), r.manifestId(), r.openingSession(), r.closingSession(),
           r.knowledgeCutoff().toInstant(), r.revision(), r.jobState(), r.dataState(), r.riskState(),
           r.reviewState(), r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.openingRejected(), r.rulesReplaced(), r.sessionRemoved(), r.recordedAt().toInstant(),
-          r.submittedBy());
+          r.method(), r.submittedBy(), TimingView.of(r));
     }
   }
 
@@ -174,19 +190,49 @@ final class Views {
       @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk,
       @Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review, @Nullable UUID supersedes,
       @Nullable UUID supersededBy, boolean openingSuperseded, boolean openingRejected, boolean rulesReplaced,
-      boolean sessionRemoved, Instant recordedAt, String submittedBy,
+      boolean sessionRemoved, Instant recordedAt, int method, String submittedBy, TimingView timing,
       @Nullable UUID openedFrom, String currency, @Nullable String openingValue, @Nullable String netFlow,
       @Nullable String closingValue, @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
-      List<ExceptionView> exceptions) {
+      List<ExceptionView> exceptions, List<LargeFlowView> largeFlows, @Nullable EvidenceView evidence,
+      @Nullable RateGapView rateGap) {
     static RunView of(RunDetail detail) {
       HistoryEntry r = detail.run();
       JsonNode report = detail.result() == null ? JSON.createObjectNode() : read(detail.result().report());
       return new RunView(r.runId(), r.openingSession(), r.closingSession(), r.knowledgeCutoff().toInstant(),
           r.revision(), r.jobState(), r.dataState(), r.riskState(), r.reviewState(), r.supersedes(), r.supersededBy(),
-          r.openingSuperseded(), r.openingRejected(), r.rulesReplaced(), r.sessionRemoved(), r.recordedAt().toInstant(), r.submittedBy(), r.previousRunId(),
+          r.openingSuperseded(), r.openingRejected(), r.rulesReplaced(), r.sessionRemoved(), r.recordedAt().toInstant(), r.method(), r.submittedBy(), TimingView.of(r), r.previousRunId(),
           "GBP", text(report, "opening_gbp"),
           text(report, "flow_gbp"), text(report, "closing_gbp"), text(report, "pnl_gbp"),
-          text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()));
+          text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()),
+          Views.largeFlows(report), EvidenceView.of(report.path("evidence")),
+          RateGapView.of(report.path("fx_fixing_to_close")));
+    }
+  }
+
+  /** A contribution or withdrawal above the threshold of the policy. Method 1 has none, so it lists none. */
+  record LargeFlowView(String eventId, String amountUsd, String openingPct) {}
+
+  /** What each check rests on. DECLARED means that the sender names another system and nobody confirmed it. */
+  record EvidenceView(@Schema(allowableValues = {"DECLARED"}) String units,
+      @Schema(allowableValues = {"DECLARED"}) String cash,
+      @Schema(allowableValues = {"MISSING", "SHARED_SOURCE", "DECLARED"}) String externalValuation) {
+    /** Left out for a run of method 1, which does not state it. */
+    static @Nullable EvidenceView of(JsonNode evidence) {
+      return evidence.isMissingNode() ? null
+          : new EvidenceView(text(evidence, "units"), text(evidence, "cash"), text(evidence, "external_valuation"));
+    }
+  }
+
+  /** From the rate fixing to the close of each session, exactly and in words. Negative if the rates came later. */
+  record RateGapView(String opening, String openingText, String closing, String closingText) {
+    /** Left out for a run of method 1, whose rates may come from two fixings. */
+    static @Nullable RateGapView of(JsonNode gap) {
+      return gap.isMissingNode() ? null : new RateGapView(text(gap, "opening"), beforeClose(gap, "opening"),
+          text(gap, "closing"), beforeClose(gap, "closing"));
+    }
+
+    private static String beforeClose(JsonNode gap, String session) {
+      return Timing.words(Duration.parse(text(gap, session)).negated(), "the close");
     }
   }
 
@@ -236,7 +282,8 @@ final class Views {
     }
   }
 
-  record DriversView(String market, String execution, String income, String fees, String currency, String residual) {}
+  record DriversView(String market, String execution, String income, String fees, @Nullable String interest,
+      @Nullable String taxes, String currency, String residual) {}
 
   record NoteView(UUID id, @Schema(allowableValues = {"COMMENT", "ASSIGNMENT"}) String kind, String actor,
       @Nullable String text, @Nullable String assignee, Instant recordedAt) {
@@ -295,10 +342,17 @@ final class Views {
     return views;
   }
 
+  private static List<LargeFlowView> largeFlows(JsonNode report) {
+    List<LargeFlowView> views = new ArrayList<>();
+    report.path("large_flows").forEach(f ->
+        views.add(new LargeFlowView(text(f, "event_id"), text(f, "amount_usd"), text(f, "opening_pct"))));
+    return views;
+  }
+
   static DriversView drivers(JsonNode report) {
     JsonNode d = report.path("drivers_gbp");
     return new DriversView(text(d, "market"), text(d, "execution"), text(d, "income"), text(d, "fees"),
-        text(d, "currency"), text(report, "residual_gbp"));
+        text(d, "interest"), text(d, "taxes"), text(d, "currency"), text(report, report.has("residual_gbp") ? "residual_gbp" : "arithmetic_check_gbp"));
   }
 
   static JsonNode read(String report) {
