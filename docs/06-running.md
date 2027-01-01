@@ -417,7 +417,19 @@ Under **Session files** such an export is now added like any other file. Atlas r
 
 A changed mapping needs a new version and a new activation. Files that wait in a session and were read with the version before have to be taken out and added again. What was imported stays as it is. To go back to an earlier version, activate it again. The operations are listed under [data integration](spec/05-data-integration.md#mapping).
 
-A mapping cannot be switched off without activating another version. **The two people are names that somebody typed.**
+### On a page
+
+Under **Mappings** the same can be done without writing a file. The source has to be registered first.
+
+1. **Write a mapping**: choose the source, the input and a name, then a sample export. Atlas shows its columns and their values.
+2. Say for each Atlas field where it comes from. If the export mixes trades and payments, add a kind of row for each.
+3. The result is below and follows every change. What is not decided yet is listed and stays empty.
+4. **Save** it. Nobody uses this draft.
+5. Another person opens it, reads it as sentences, chooses a sample of their own and enters the evidence. **Activate** only works if every row of that sample could be read.
+
+A mapping is for every book of the organisation. Saving and activating therefore need the Operations role on all of them. To see mappings, the role on one is enough. Samples are not stored, but the name and checksum of the one used to activate are kept with the evidence. To change a mapping, open it and save the next version. What is not saved is lost when the page is closed, and Atlas asks before a link leaves it.
+
+A mapping cannot be switched off without activating another version, and a draft cannot be deleted. **On the command line the two people are names that somebody typed**, and no sample is asked for. On the page they are the people who signed in.
 
 ## Registered sources
 

@@ -53,7 +53,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
 
   public static Reading of(Mapping mapping, SourceFile file) {
     Mapping.Format format = mapping.format();
-    List<CsvRecord> records = records(mapping, file);
+    List<CsvRecord> records = records(mapping.format(), file);
     List<String> header = records.get(format.headerRow() - 1).fields();
     Set<String> used = mapping.used();
     Set<String> needed = new LinkedHashSet<>(mapping.detect());
@@ -103,17 +103,16 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
 
   /** One row of an export with the names of its columns. */
   public static Row original(Mapping mapping, SourceFile file, int number) {
-    List<CsvRecord> records = records(mapping, file);
+    List<CsvRecord> records = records(mapping.format(), file);
     CsvRecord record = records.get(mapping.format().headerRow() + number - 1);
     return new Row(number, record.line(), record.fields(), List.of(), List.of(), null);
   }
 
   public static List<String> columns(Mapping mapping, SourceFile file) {
-    return records(mapping, file).get(mapping.format().headerRow() - 1).fields();
+    return records(mapping.format(), file).get(mapping.format().headerRow() - 1).fields();
   }
 
-  private static List<CsvRecord> records(Mapping mapping, SourceFile file) {
-    Mapping.Format format = mapping.format();
+  static List<CsvRecord> records(Mapping.Format format, SourceFile file) {
     int most = format.headerRow() + Limits.MAX_ROWS;
     List<CsvRecord> records = CsvReader.read(file, format.encoding(), format.delimiter(), most + 1);
     require(records.size() >= format.headerRow(), "The export ends before its header");

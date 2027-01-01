@@ -35,6 +35,12 @@ export type SessionPlace = Schemas['SessionPlaceView']
 export type SessionFile = Schemas['SessionFileView']
 export type Statement = Schemas['DeclarationBody']
 export type NamedValue = Schemas['NamedValue']
+export type Mappings = Schemas['MappingsView']
+export type MappingVersion = Schemas['MappingVersionView']
+export type MappingField = Schemas['FieldView']
+export type MappingTest = Schemas['MappingTestView']
+export type SampleColumn = Schemas['SampleColumnView']
+export type Reading = Schemas['ReadingView']
 type ErrorBody = Schemas['ErrorView']
 
 /** A refusal from the server. Status 0 means no answer arrived, so the outcome is unknown. */
@@ -108,6 +114,13 @@ function fileForm(added: NewFile): FormData {
   if (added.producingSystem) data.append('producingSystem', added.producingSystem)
   if (added.exportedAt) data.append('exportedAt', added.exportedAt)
   if (added.mapping) data.append('mapping', added.mapping)
+  return data
+}
+
+function parts(file: File, texts: Record<string, string>): FormData {
+  const data = new FormData()
+  data.append('file', file, file.name)
+  for (const [name, text] of Object.entries(texts)) data.append(name, text)
   return data
 }
 
@@ -214,6 +227,47 @@ export const api = {
       client.GET('/v1/books/{bookId}/workspaces/{session}/files/{fileId}/reading', {
         params: { path: { bookId, session, fileId } },
         signal,
+      }),
+    ),
+
+  mappings: (bookId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/mappings', { params: { path: { bookId } }, signal })),
+
+  mapping: (bookId: string, name: string, version: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/mappings/{name}/{version}', { params: { path: { bookId, name, version } }, signal })),
+
+  /** Stores nothing. */
+  testMapping: (bookId: string, file: File, definition: string, signal: AbortSignal) =>
+    answer(
+      client.POST('/v1/books/{bookId}/mappings/tests', {
+        params: { path: { bookId }, header: { 'Idempotency-Key': crypto.randomUUID() } },
+        body: { file: '', definition },
+        bodySerializer: () => parts(file, { definition }),
+        signal,
+      }),
+    ),
+
+  saveMapping: (bookId: string, definition: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/mappings', {
+        params: { path: { bookId }, header: { 'Idempotency-Key': crypto.randomUUID() } },
+        body: { definition },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  /** Replaces is the version in use that the person was looking at. */
+  activateMapping: (bookId: string, mapping: MappingVersion, replaces: string | undefined, file: File, evidence: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/mappings/{name}/{version}/activations', {
+        params: {
+          path: { bookId, name: mapping.name, version: mapping.version },
+          header: { 'Idempotency-Key': crypto.randomUUID() },
+          query: { replaces },
+        },
+        body: { file: '', evidence },
+        bodySerializer: () => parts(file, { evidence }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       }),
     ),
 

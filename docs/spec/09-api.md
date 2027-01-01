@@ -35,7 +35,9 @@ Today the file has 34 operations and 58 schemas, and no summary, description, ex
 | `/v1/books/{id}/grants` | List, grant, revoke | Administrator |
 | `/v1/books/{id}/references` | Policies, calendars, FX policies: list, propose, confirm | Administrator |
 | `/v1/sources`, `/v1/sources/{id}/versions` | Register, declare, pause | Administrator |
-| `/v1/sources/{id}/mappings` | Draft, test, activate. So far on the command line | Operations, with a second person |
+| `/v1/books/{id}/mappings` | List, read, save a draft. **Built** | Operations. To save, on every book of the organisation |
+| `…/mappings/tests` | Read an export with a mapping that may not be finished. Stores nothing. **Built** | Operations |
+| `…/mappings/{name}/{version}/activations` | Use a version, if it reads a sample. **Built** | Another person with the same role on every book |
 | `/v1/books/{id}/workspaces`, `…/{session}` | What is being collected, what is missing, check, confirm. **Built** | Operations |
 | `/v1/books/{id}/workspaces/{session}/files` | Upload one file, state its details, take it out. **Built** | Operations |
 | `…/files/{file}/reading` | How an export in another layout was read, row by row. **Built** | Operations |

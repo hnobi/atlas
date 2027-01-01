@@ -74,7 +74,7 @@ All books with status, last ready session, open work and incidents. Built. Adds 
 Dropping a file detects its source, shows the first rows side by side (original and as Atlas reads it), rejected rows with reasons, and columns nobody uses. Uploading a complete `manifest.json` set remains under "More".
 
 ### Mapping editor
-Left: original columns with sample values. Right: Atlas fields with the chosen rule. Below: the result for the sample, updated by the server. A version is saved as draft, tested on at least one file and activated by a second person.
+Left: original columns with sample values. Right: Atlas fields with the chosen rule. Below: the result for the sample, updated by the server. A version is saved as draft, tested on at least one file and activated by a second person. **Built.** That person reads the mapping as sentences, with what differs from the version in use.
 
 ### Performance
 Period picker, linked return, benchmark if configured, table by session with value, flows, P&L, return, revision and status. A break in the chain is shown and explained.

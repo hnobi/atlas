@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { api, ApiError, type NewFile, type Preview, type SessionFile, type SessionFiles, type SessionPlace, type Statement } from '../api/client'
 import { useBook } from '../App'
 import { utc, words } from '../format'
@@ -318,6 +318,9 @@ function NotTaken({ refused, data, busy, onAdd, onDrop }: {
             Use it
           </button>{' '}
         </>
+      )}
+      {code === 'UNKNOWN_COLUMNS' && (
+        <p>If the source sends its files like this, <Link to="../mappings">look at its mappings</Link>.</p>
       )}
       {code === 'MAPPING_UNCLEAR' && (
         <p>

@@ -424,6 +424,8 @@ class ApiIT extends ApiTestBase {
     String run = "/v1/books/{bookId}/runs/{runId}";
     assertEquals(new TreeSet<>(Set.of("/v1/me", "/v1/books", "/v1/books/{bookId}/manifests",
         "/v1/books/{bookId}/manifests/preview", "/v1/books/{bookId}/manifests/{manifestId}",
+        "/v1/books/{bookId}/mappings", "/v1/books/{bookId}/mappings/tests", "/v1/books/{bookId}/mappings/{name}/{version}",
+        "/v1/books/{bookId}/mappings/{name}/{version}/activations",
         "/v1/books/{bookId}/waiting", "/v1/books/{bookId}/workspaces", "/v1/books/{bookId}/workspaces/{session}",
         "/v1/books/{bookId}/workspaces/{session}/files", "/v1/books/{bookId}/workspaces/{session}/files/{fileId}",
         "/v1/books/{bookId}/workspaces/{session}/files/{fileId}/reading", run + "/source-row",
@@ -476,11 +478,11 @@ class ApiIT extends ApiTestBase {
         continue;
       }
       JsonNode schema = get.get("responses").get("200").get("content").elements().next().get("schema");
-      Session who = path.contains("/workspaces") ? operations : analyst; // Collecting files is for Operations.
+      Session who = path.contains("/workspaces") || path.contains("/mappings") ? operations : analyst; // Collecting files is for Operations.
       Reply reply = who.get(path.replace("{bookId}", bookId).replace("{runId}", id).replace("{session}", "2025-01-03")
           .replace("{manifestId}", body.get("manifestId").asText()).replace("{instrumentId}", AAPL)
           .replace("{exceptionId}", "x1").replace("{scenarioId}", scenario).replace("{publicationId}", publication)
-          .replace("{fileId}", mapped)
+          .replace("{fileId}", mapped).replace("{name}", "comma-control-cash").replace("{version}", "1")
           + (path.endsWith("/source-row") ? "?file=activity.csv&row=1" : path.endsWith("/changes") ? "?since=" + id : path.endsWith("/lines") ? "?driver=MARKET" : ""));
       assertEquals(200, reply.status(), path);
       conforms(api, schema, reply.json(), path);
