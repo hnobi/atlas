@@ -70,8 +70,8 @@ export function words(code: string): string {
 
 /** Says where each problem is and never what the cell held, so the file can be sent to the source. */
 export function problemsCsv(problems: Problem[]): string {
-  const rows = problems.map((p) => [p.file, p.row, p.line, p.field, p.code, p.message])
-  return [['file', 'row', 'line', 'column', 'code', 'message'], ...rows]
+  const rows = problems.map((p) => [p.file, p.row, p.line, p.field, p.code, p.message, p.originalRow])
+  return [['file', 'row', 'line', 'column', 'code', 'message', 'row_of_export'], ...rows]
     .map((row) => row.map(cell).join(','))
     .join('\r\n')
     .concat('\r\n')

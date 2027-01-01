@@ -45,13 +45,13 @@ class GeneratedManifestTest {
   private static BatchManifest with(BatchManifest b, Instant exported, Instant received, Integer rows, Integer seen) {
     return new BatchManifest(b.role(), b.organisation(), b.book(), b.session(), b.file(), b.producingSystem(),
         b.exportId(), exported, received, b.sha256(), rows, b.mappingVersion(), b.coverage(), b.completeConfirmedBy(),
-        "Export of " + b.file(), seen);
+        "Export of " + b.file(), seen, null);
   }
 
   private static BatchManifest silent(BatchManifest b, String confirmedBy) {
     return new BatchManifest(b.role(), b.organisation(), b.book(), b.session(), b.file(), b.producingSystem(), null,
         null, b.receivedAt(), b.sha256(), null, b.mappingVersion(), null, confirmedBy, b.originalName(),
-        b.rowsObserved());
+        b.rowsObserved(), b.original());
   }
 
   private static ValidationResult judge(RunManifest set, Rules rules) {

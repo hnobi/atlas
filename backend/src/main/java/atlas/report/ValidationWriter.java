@@ -7,6 +7,8 @@ import atlas.ingestion.ExcludedEvent;
 import atlas.ingestion.Problem;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.ValidationResult;
+import atlas.integration.Mapping;
+import atlas.integration.Reading;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -85,6 +87,36 @@ public final class ValidationWriter {
         .put("source", set.mandate().source())
         .put("profile", set.mandate().profile().name())
         .put("sha256", set.manifest().policySha256());
+  }
+
+  /** How a mapping reads an export. Every row that did not become a canonical one is listed. */
+  public static String reading(Mapping mapping, Reading reading, String sha256) {
+    ObjectNode root = JSON.createObjectNode().put("mapping", mapping.label()).put("source", mapping.source())
+        .put("role", mapping.role().name()).put("original_sha256", sha256)
+        .put("status", reading.rejected().isEmpty() ? "READABLE" : "REJECTED")
+        .put("rows_sent", reading.dataRows()).put("rows_rejected", reading.rejected().size())
+        .put("rows_made", reading.origins().size());
+    if (reading.rejected().isEmpty()) {
+      root.put("canonical_sha256", reading.result().sha256());
+    }
+    ArrayNode unused = root.putArray("unused_columns");
+    reading.unused().forEach(unused::add);
+    ArrayNode rejected = root.putArray("rejected");
+    for (Reading.Row row : reading.rejected()) {
+      for (Reading.Cause cause : row.causes()) {
+        rejected.addObject().put("row", row.number()).put("line", row.line()).put("column", cause.column())
+            .put("message", cause.message());
+      }
+    }
+    ArrayNode skipped = root.putArray("skipped");
+    reading.skipped().forEach(
+        r -> skipped.addObject().put("row", r.number()).put("line", r.line()).put("reason", r.skipped()));
+    ArrayNode rows = root.putArray("preview");
+    reading.rows().stream().filter(r -> !r.results().isEmpty()).limit(PREVIEW_ROWS).forEach(r -> {
+      ArrayNode made = rows.addObject().put("row", r.number()).put("line", r.line()).putArray("made");
+      r.results().forEach(values -> values.forEach(made.addObject()::put));
+    });
+    return ReportWriter.render(root);
   }
 
   private static void writeExcluded(ObjectNode node, ValidationResult set) {

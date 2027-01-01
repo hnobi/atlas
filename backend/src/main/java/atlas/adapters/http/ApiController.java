@@ -23,6 +23,7 @@ import atlas.adapters.http.Views.RunAcceptedView;
 import atlas.adapters.http.Views.RunRow;
 import atlas.adapters.http.Views.RunView;
 import atlas.adapters.http.Views.ScenarioView;
+import atlas.adapters.http.Views.SourceRowView;
 import atlas.adapters.http.Views.IncidentView;
 import atlas.adapters.http.Views.WaitingView;
 import atlas.application.BookService;
@@ -247,6 +248,13 @@ class ApiController {
       @PathVariable UUID runId, @PathVariable String instrumentId) {
     return books.trace(user.getSubject(), bookId, runId).instrumentTrace(instrumentId)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+  }
+
+  /** One row of an input file by its number, and the row of the export it was made from. */
+  @GetMapping("/books/{bookId}/runs/{runId}/source-row")
+  SourceRowView sourceRow(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId,
+      @RequestParam String file, @RequestParam int row) {
+    return SourceRowView.of(books.sourceRow(user.getSubject(), bookId, runId, file, row), row);
   }
 
   @GetMapping("/books/{bookId}/runs/{runId}/risk")

@@ -120,10 +120,10 @@ The [calculation contract](docs/01-product.md#4-worked-close-with-historical-obs
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Java unit | 693 | Calculation, file validation and the command line |
-| PostgreSQL and HTTP | 204 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
-| React components | 54 | Page behaviour and failures |
-| Browser journeys | 12 | The packaged application in Chrome, with accessibility checks |
+| Java unit | 752 | Calculation, file validation and the command line |
+| PostgreSQL and HTTP | 215 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
+| React components | 57 | Page behaviour and failures |
+| Browser journeys | 13 | The packaged application in Chrome, with accessibility checks |
 | Python reference | 18 | The second implementation |
 | Release image | 6 | Which known vulnerabilities stop a build. GitHub also builds, starts and scans the image, and refuses breaking API changes |
 | Google Cloud files | 7 | What would be created, without an account or cost |
@@ -171,7 +171,7 @@ The first measurement took 8.4 s for the bridge. The cause was a repeated search
 
 ## Limitations
 
-- All evidence comes from fabricated files. The first real source will need its own column mapping.
+- All evidence comes from fabricated files. Files in other layouts can be read with a [mapping](docs/06-running.md#files-in-another-layout), but no mapping for a real source exists.
 - It covers one long-only US equity portfolio, reported in sterling, at end of day.
 - An old price relabelled with today's date passes unless an independent valuation is supplied.
 - Stress is one deterministic shock, not a probability estimate.

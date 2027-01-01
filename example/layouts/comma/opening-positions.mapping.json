@@ -1,0 +1,31 @@
+{
+  "mapping_id": "comma-opening-positions",
+  "version": "1",
+  "source": "Fabricated order system",
+  "role": "OPENING_POSITIONS",
+  "format": {
+    "delimiter": ",",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ".",
+    "grouping": ","
+  },
+  "detect": [
+    "As at",
+    "ISIN",
+    "Quantity",
+    "Desk"
+  ],
+  "columns": {
+    "as_of": {
+      "from": "As at",
+      "pattern": "MM/dd/yyyy"
+    },
+    "instrument_id": {
+      "from": "ISIN"
+    },
+    "units": {
+      "from": "Quantity"
+    }
+  }
+}

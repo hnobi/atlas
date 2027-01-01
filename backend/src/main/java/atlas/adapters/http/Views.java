@@ -18,10 +18,12 @@ import atlas.adapters.http.ApiErrors.ProblemView;
 import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
+import atlas.application.BookService.SourceRow;
 import atlas.application.ReviewService.Review;
 import atlas.application.WorkspaceService.Checked;
 import atlas.application.WorkspaceService.Detail;
 import atlas.application.WorkspaceService.Overview;
+import atlas.application.WorkspaceService.ReadExport;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
 import atlas.ingestion.Problem;
@@ -29,6 +31,7 @@ import atlas.ingestion.RunManifest;
 import atlas.ingestion.ValidationResult;
 import atlas.report.Comparison.Cell;
 import atlas.report.Comparison.Figure;
+import atlas.integration.Reading;
 import atlas.report.Timing;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,6 +47,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
@@ -141,11 +145,15 @@ final class Views {
       Instant knowledgeCutoff, String timeZone, String profile, int excludedEvents, List<PreviewBatch> batches,
       List<ProblemView> problems) {
     static PreviewView of(ValidationResult set) {
+      return of(set, Map.of());
+    }
+
+    static PreviewView of(ValidationResult set, Map<String, List<Integer>> origins) {
       RunManifest m = set.manifest();
       return new PreviewView(set.accepted(), m.organisation(), m.book(), m.openingSession(), m.closingSession(),
           m.knowledgeCutoff(), set.calendar().zone().getId(), set.mandate().profile().name(), set.excluded().size(),
           set.batches().stream().map(b -> PreviewBatch.of(set, b)).toList(),
-          set.problems().stream().map(ProblemView::of).toList());
+          set.problems().stream().map(p -> ProblemView.of(p, origins)).toList());
     }
   }
 
@@ -163,16 +171,71 @@ final class Views {
     }
   }
 
+  /** How a file in another layout was read. Not current means that another version of the mapping is active now. */
+  record FileReadingView(String mapping, int rowsSent, int rowsRejected, boolean current) {}
+
+  record MadeRow(List<String> values) {}
+
+  record CauseView(@Nullable String column, String message) {}
+
+  /** Values are in the order of the columns. Skipped is the reason why a row such as a total makes nothing. */
+  record ReadRowView(int row, int line, List<String> cells, List<MadeRow> made, List<CauseView> causes,
+      @Nullable String skipped) {}
+
+  /**
+   * Both kinds of columns are in the order of their files. The rows are the first ones, and after them every one that
+   * was rejected or skipped, up to a limit.
+   */
+  record ReadingView(String mapping, String source, List<String> originalColumns, List<String> unusedColumns,
+      List<String> columns, int rowsSent, int rowsRejected, int rowsSkipped, int rowsMade, List<ReadRowView> rows) {
+    private static final int FIRST = 10;
+    private static final int OTHERS = 100;
+
+    static ReadingView of(ReadExport read) {
+      Reading r = read.reading();
+      List<String> columns = read.mapping().role().columns();
+      List<ReadRowView> rows = Stream.concat(r.rows().stream().limit(FIRST), r.rows().stream().skip(FIRST)
+              .filter(x -> !x.causes().isEmpty() || x.skipped() != null).limit(OTHERS))
+          .map(x -> new ReadRowView(x.number(), x.line(), x.cells(),
+              x.results().stream().map(m -> new MadeRow(columns.stream().map(m::get).toList())).toList(),
+              x.causes().stream().map(c -> new CauseView(c.column(), c.message())).toList(), x.skipped())).toList();
+      return new ReadingView(read.mapping().label(), read.mapping().source(), r.columns(), r.unused(), columns,
+          r.dataRows(), r.rejected().size(), r.skipped().size(), r.origins().size(), rows);
+    }
+  }
+
+  record NamedValue(String column, String value) {}
+
+  /** The row of the export that a row was made from. */
+  record OriginalRowView(@Nullable String file, String mapping, int row, int line, List<NamedValue> values) {}
+
+  /** One row behind a figure. The original is left out if the file arrived as it is. */
+  record SourceRowView(String file, String role, LocalDate session, String producingSystem, int row, int line,
+      List<NamedValue> values, @Nullable OriginalRowView original) {
+    static SourceRowView of(SourceRow r, int row) {
+      BatchManifest m = r.file();
+      return new SourceRowView(m.file(), m.role().name(), m.session(), m.producingSystem(), row, r.line(),
+          r.values().entrySet().stream().map(e -> new NamedValue(e.getKey(), e.getValue())).toList(),
+          r.original() == null ? null : new OriginalRowView(m.originalName(), m.mappingVersion(),
+              r.original().number(), r.original().line(),
+              IntStream.range(0, Math.min(r.originalColumns().size(), r.original().cells().size()))
+                  .mapToObj(i -> new NamedValue(r.originalColumns().get(i), r.original().cells().get(i))).toList()));
+    }
+  }
+
+  record MappingOptionView(String name, String version, String source, String role) {}
+
   /** The source's statements are left out until somebody enters them. */
   record SessionFileView(UUID id, String name, String sha256, String uploadedBy, Instant receivedAt,
       @Nullable Instant arrivedBefore, @Nullable String producingSystem, @Nullable String exportId,
       @Nullable Instant exportedAt, @Nullable Integer rowCount, boolean complete,
-      @Nullable String completeConfirmedBy) {
+      @Nullable String completeConfirmedBy, @Nullable FileReadingView reading) {
     static @Nullable SessionFileView of(@Nullable Used u) {
       return u == null ? null : new SessionFileView(u.file().id(), u.file().name(), u.file().sha256(),
           u.file().uploadedBy(), u.file().receivedAt(), u.file().arrivedBefore(), u.declaration().producingSystem(),
           u.declaration().exportId(), u.declaration().exportedAt(), u.declaration().rowCount(),
-          u.declaration().complete(), u.declaration().completeConfirmedBy());
+          u.declaration().complete(), u.declaration().completeConfirmedBy(), u.read() == null ? null
+              : new FileReadingView(u.read().mapping(), u.read().rowsSent(), u.read().rowsRejected(), u.read().current()));
     }
   }
 
@@ -183,19 +246,21 @@ final class Views {
   record SourceOptionView(String name, List<String> roles) {}
 
   record SessionFilesView(LocalDate openingDate, LocalDate closingDate, String version, boolean ready, boolean checked,
-      List<SessionPlaceView> places, List<SourceOptionView> sources) {
+      List<SessionPlaceView> places, List<SourceOptionView> sources, List<MappingOptionView> mappings) {
     static SessionFilesView of(Detail d) {
       return new SessionFilesView(d.opening(), d.closing(), "\"" + d.version() + "\"", d.ready(), d.checked(),
           d.places().stream().map(p -> new SessionPlaceView(p.slot().role().name(), p.slot().session(),
               p.slot().fileName(), SessionFileView.of(p.used()))).toList(),
           d.sources().stream().map(s -> new SourceOptionView(s.name(), s.roles().stream().map(Enum::name).toList()))
+              .toList(),
+          d.mappings().stream().map(m -> new MappingOptionView(m.name(), m.version(), m.source(), m.role().name()))
               .toList());
     }
   }
 
   record SessionCheckView(String version, PreviewView preview) {
     static SessionCheckView of(Checked c) {
-      return new SessionCheckView("\"" + c.version() + "\"", PreviewView.of(c.set()));
+      return new SessionCheckView("\"" + c.version() + "\"", PreviewView.of(c.set(), c.origins()));
     }
   }
 

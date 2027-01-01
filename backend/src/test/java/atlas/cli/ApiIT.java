@@ -426,6 +426,7 @@ class ApiIT extends ApiTestBase {
         "/v1/books/{bookId}/manifests/preview", "/v1/books/{bookId}/manifests/{manifestId}",
         "/v1/books/{bookId}/waiting", "/v1/books/{bookId}/workspaces", "/v1/books/{bookId}/workspaces/{session}",
         "/v1/books/{bookId}/workspaces/{session}/files", "/v1/books/{bookId}/workspaces/{session}/files/{fileId}",
+        "/v1/books/{bookId}/workspaces/{session}/files/{fileId}/reading", run + "/source-row",
         "/v1/books/{bookId}/workspaces/{session}/checks", "/v1/books/{bookId}/workspaces/{session}/confirmations",
         "/v1/books/{bookId}/runs", run, run + "/report", run + "/holdings", run + "/exceptions", run + "/drivers",
         run + "/inputs", run + "/history", run + "/reviews", run + "/publications",
@@ -461,6 +462,14 @@ class ApiIT extends ApiTestBase {
             "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"activity.csv\"\r\n\r\n"
                 + Files.readString(dir.resolve("activity.csv")) + "\r\n--x--\r\n")));
     assertEquals(201, added.status());
+    atlas("register-source", ORGANISATION, EXAMPLES.resolve("sources/custodian.json").toString(), "Ada");
+    atlas("register-mapping", ORGANISATION, EXAMPLES.resolve("layouts/comma/control-cash.mapping.json").toString(), "Ada");
+    assertEquals(0, atlas("activate-mapping", ORGANISATION, "comma-control-cash", "1", "Invented", "Ben").exit());
+    String mapped = operations.send(operations.mutation(session + "/files", key())
+        .header("Content-Type", "multipart/form-data; boundary=x").POST(BodyPublishers.ofString(
+            "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"cash.csv\"\r\n\r\n"
+                + Files.readString(EXAMPLES.resolve("layouts/comma/control-cash.csv")) + "\r\n--x--\r\n")))
+        .json().get("fileId").asText();
     for (String path : paths) {
       JsonNode get = api.get("paths").get(path).get("get");
       if (get == null || path.contains("/report")) {
@@ -471,7 +480,8 @@ class ApiIT extends ApiTestBase {
       Reply reply = who.get(path.replace("{bookId}", bookId).replace("{runId}", id).replace("{session}", "2025-01-03")
           .replace("{manifestId}", body.get("manifestId").asText()).replace("{instrumentId}", AAPL)
           .replace("{exceptionId}", "x1").replace("{scenarioId}", scenario).replace("{publicationId}", publication)
-          + (path.endsWith("/changes") ? "?since=" + id : path.endsWith("/lines") ? "?driver=MARKET" : ""));
+          .replace("{fileId}", mapped)
+          + (path.endsWith("/source-row") ? "?file=activity.csv&row=1" : path.endsWith("/changes") ? "?since=" + id : path.endsWith("/lines") ? "?driver=MARKET" : ""));
       assertEquals(200, reply.status(), path);
       conforms(api, schema, reply.json(), path);
     }

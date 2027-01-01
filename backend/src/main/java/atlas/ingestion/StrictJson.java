@@ -16,7 +16,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /** Untrusted JSON. Unknown, repeated or missing fields are errors, so nothing is ignored silently. */
-final class StrictJson {
+public final class StrictJson {
   private static final JsonMapper JSON = JsonMapper.builder()
       .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
       .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -24,7 +24,7 @@ final class StrictJson {
 
   private StrictJson() {}
 
-  static JsonNode parse(byte[] content) {
+  public static JsonNode parse(byte[] content) {
     try {
       return JSON.readTree(SourceFile.utf8(content));
     } catch (JsonProcessingException e) {
@@ -34,20 +34,20 @@ final class StrictJson {
     }
   }
 
-  static void requireOnly(JsonNode node, Set<String> allowed, String where) {
+  public static void requireOnly(JsonNode node, Set<String> allowed, String where) {
     require(node != null && node.isObject(), where + " must be an object");
     node.fieldNames().forEachRemaining(
         name -> require(allowed.contains(name), where + " has unexpected field " + name));
   }
 
-  static String text(JsonNode node, String field, String where) {
+  public static String text(JsonNode node, String field, String where) {
     JsonNode value = node.get(field);
     require(value != null && value.isTextual(), where + "." + field + " must be a string");
     return value.textValue();
   }
 
   /** Null if the field is left out. One that is there must say something. */
-  static @Nullable String optionalText(JsonNode node, String field, String where) {
+  public static @Nullable String optionalText(JsonNode node, String field, String where) {
     return node.has(field) ? requireText(text(node, field, where), where + "." + field) : null;
   }
 
@@ -59,7 +59,7 @@ final class StrictJson {
     return Formats.instant(text(node, field, where), where + "." + field);
   }
 
-  static JsonNode array(JsonNode node, String field, String where) {
+  public static JsonNode array(JsonNode node, String field, String where) {
     JsonNode value = node.get(field);
     require(value != null && value.isArray(), where + "." + field + " must be an array");
     return value;

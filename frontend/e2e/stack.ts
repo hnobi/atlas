@@ -98,6 +98,16 @@ export default async function start() {
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST']] as const) {
       atlas('grant', ORGANISATION, 'Collected book', who, role)
     }
+    atlas('register', ORGANISATION, 'Mapped book')
+    register('Mapped book', exampleFor('Mapped book'))
+    atlas('register-source', ORGANISATION, '../example/sources/order-system.json', 'First person')
+    for (const name of ['activity', 'opening-positions', 'opening-cash', 'control-positions', 'control-cash']) {
+      atlas('register-mapping', ORGANISATION, `../example/layouts/semicolon/${name}.mapping.json`, 'First person')
+      atlas('activate-mapping', ORGANISATION, `semicolon-${name}`, '1', 'Invented sample', 'Second person')
+    }
+    for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST']] as const) {
+      atlas('grant', ORGANISATION, 'Mapped book', who, role)
+    }
     atlas('register', ORGANISATION, 'Rejected book')
     register('Rejected book', exampleFor('Rejected book'))
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER']] as const) {

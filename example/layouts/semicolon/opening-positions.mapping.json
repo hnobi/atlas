@@ -1,0 +1,30 @@
+{
+  "mapping_id": "semicolon-opening-positions",
+  "version": "1",
+  "source": "Fabricated order system",
+  "role": "OPENING_POSITIONS",
+  "format": {
+    "delimiter": ";",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ",",
+    "grouping": "."
+  },
+  "detect": [
+    "Security",
+    "Pieces",
+    "Balance day"
+  ],
+  "columns": {
+    "as_of": {
+      "from": "Balance day",
+      "pattern": "dd.MM.yyyy"
+    },
+    "instrument_id": {
+      "from": "Security"
+    },
+    "units": {
+      "from": "Pieces"
+    }
+  }
+}

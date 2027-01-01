@@ -1,0 +1,30 @@
+{
+  "mapping_id": "semicolon-control-positions",
+  "version": "1",
+  "source": "Fabricated custodian",
+  "role": "CONTROL_POSITIONS",
+  "format": {
+    "delimiter": ";",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ",",
+    "grouping": "."
+  },
+  "detect": [
+    "Custody day",
+    "Paper",
+    "Held"
+  ],
+  "columns": {
+    "as_of": {
+      "from": "Custody day",
+      "pattern": "dd.MM.yyyy"
+    },
+    "instrument_id": {
+      "from": "Paper"
+    },
+    "units": {
+      "from": "Held"
+    }
+  }
+}

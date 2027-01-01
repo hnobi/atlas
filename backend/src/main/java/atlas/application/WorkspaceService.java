@@ -10,6 +10,8 @@ import atlas.adapters.BookStore;
 import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.BookStore.RequestKey;
 import atlas.adapters.Database;
+import atlas.adapters.MappingStore;
+import atlas.adapters.MappingStore.Entry;
 import atlas.adapters.ReferenceStore;
 import atlas.adapters.ReferenceStore.Kind;
 import atlas.adapters.ReferenceStore.Reference;
@@ -32,6 +34,8 @@ import atlas.ingestion.Slot;
 import atlas.ingestion.SourceDeclaration;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
+import atlas.integration.Mapping;
+import atlas.integration.Reading;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -63,16 +67,21 @@ public final class WorkspaceService {
 
   public record Place(Slot slot, @Nullable Used used) {}
 
-  /** The version goes back with every change. It is ready once each place has a file, its source and somebody who
-   * says that it is complete. */
+  /** The version goes back with every change. It is ready once each place has a file that could be read, its source and
+   * somebody who says that it is complete. */
   public record Detail(LocalDate opening, LocalDate closing, String version, boolean ready, boolean checked,
-      List<Place> places, List<SourceDeclaration> sources) {}
+      List<Place> places, List<SourceDeclaration> sources, List<Mapping> mappings) {}
 
-  /** The slot is null if Atlas should find out. Replaces names the file that is there now. */
+  /** Slot and mapping are null if Atlas should find out. Replaces names the file that is there now. */
   public record Upload(String name, SourceFile file, @Nullable Slot slot, @Nullable UUID replaces,
-      @Nullable String producingSystem, @Nullable Instant exportedAt) {}
+      @Nullable String producingSystem, @Nullable Instant exportedAt, @Nullable String mapping) {}
 
-  public record Checked(String version, ValidationResult set) {}
+  /** The origins are the rows of the exports that the rows of each file were made from, if it was made from one. */
+  public record Checked(String version, ValidationResult set, Map<String, List<Integer>> origins) {}
+
+  public record ReadExport(Mapping mapping, Reading reading) {}
+
+  private record Mapped(Entry entry, Reading reading) {}
 
   private record Session(LocalDate opening, LocalDate closing, List<Slot> slots) {}
 
@@ -109,14 +118,17 @@ public final class WorkspaceService {
     require(name.length() <= MAX_NAME, "A file name may have at most " + MAX_NAME + " characters");
     Declaration stated = checked(new Declaration(upload.producingSystem(), null, upload.exportedAt(), null, false, null));
     String payload = digest(closing + " " + upload.file().sha256() + " " + name + " " + upload.slot() + " "
-        + upload.replaces() + " " + stated);
+        + upload.replaces() + " " + stated + (upload.mapping() == null ? "" : " " + upload.mapping()));
     return books.once(new RequestKey(bookId, actor, "UPLOAD", key), payload, Action.IMPORT, (c, book, revision) -> {
       Session session = session(c, bookId, closing);
-      Slot slot = place(upload, session);
+      Mapped mapped = mapped(c, book, upload);
+      Slot slot = place(mapped == null ? upload.file() : mapped.reading().result(), upload.slot(), session);
       Workspace workspace = WorkspaceStore.open(c, bookId, closing).orElse(null);
       List<Used> files = workspace == null ? List.of() : workspace.files();
       Used there = files.stream().filter(u -> u.slot().equals(slot)).findFirst().orElse(null);
-      if (there != null && there.file().sha256().equals(upload.file().sha256())) {
+      if (there != null && there.file().sha256().equals(upload.file().sha256())
+          && Objects.equals(there.read() == null ? null : there.read().mapping(),
+              mapped == null ? null : mapped.entry().mapping().label())) {
         return there.file().id();
       }
       if (!Objects.equals(there == null ? null : there.file().id(), upload.replaces())) {
@@ -134,7 +146,11 @@ public final class WorkspaceService {
       if (there != null) {
         WorkspaceStore.remove(c, there.file().id());
       }
-      WorkspaceStore.use(c, book.key(), id, slot, file, stated);
+      if (mapped != null) {
+        MappingStore.record(c, book.key(), file, mapped.entry(), mapped.reading());
+      }
+      WorkspaceStore.use(c, book.key(), id, slot, file, mapped == null ? stated : new Declaration(
+          mapped.entry().mapping().source(), null, stated.exportedAt(), null, false, null));
       WorkspaceStore.changed(c, id);
       return file;
     });
@@ -149,6 +165,9 @@ public final class WorkspaceService {
     Declaration d = checked(declaration);
     require(!confirmed || !d.complete(), "Either the source states that a file is complete, or a person confirms it");
     return change(actor, bookId, closing, version, file, (c, used) -> {
+      require(used.read() == null || used.read().source().equalsIgnoreCase(d.producingSystem()),
+          "This file was read as an export of " + (used.read() == null ? "" : used.read().source())
+              + ". Take it out if it comes from elsewhere");
       String before = used.declaration().completeConfirmedBy();
       String by = !confirmed ? null : before == null ? actor : before;
       WorkspaceStore.declare(c, file, new Declaration(
@@ -159,6 +178,22 @@ public final class WorkspaceService {
   /** Takes a file out of the session. It stays stored, because it arrived. */
   public Detail remove(String actor, UUID bookId, LocalDate closing, UUID file, String version) {
     return change(actor, bookId, closing, version, file, (c, used) -> WorkspaceStore.remove(c, file));
+  }
+
+  /** How Atlas reads an export in another layout, row by row. */
+  public ReadExport reading(String actor, UUID bookId, LocalDate closing, UUID file) {
+    record Stored(Mapping mapping, SourceFile export) {}
+    Stored stored = database.inTransaction(c -> {
+      GrantedBook book = authorise(c, actor, bookId, Action.IMPORT);
+      Used used = WorkspaceStore.open(c, bookId, closing).stream().flatMap(w -> w.files().stream())
+          .filter(u -> u.file().id().equals(file) && u.read() != null).findFirst().orElseThrow(
+              () -> new RefusedException(RefusedException.Kind.NOT_FOUND, "NOT_FOUND",
+                  "This session has no such file in another layout"));
+      return new Stored(
+          Mapping.read(MappingStore.content(c, book.organisationId(), used.read().mappingSha256()).orElseThrow()),
+          MappingStore.content(c, book.organisationId(), used.file().sha256()).orElseThrow());
+    });
+    return new ReadExport(stored.mapping(), Reading.of(stored.mapping(), stored.export()));
   }
 
   /**
@@ -177,7 +212,17 @@ public final class WorkspaceService {
       WorkspaceStore.checked(c, w.id(), cutoff, made.manifest().sha256());
       return new Draft(current(c, bookId, closing, null), made.manifest(), made.files());
     });
-    return new Checked(version(draft.workspace()), books.check(actor, bookId, draft.manifest(), draft.files()));
+    Map<String, List<Integer>> origins = new HashMap<>();
+    database.inTransaction(c -> {
+      for (Used u : draft.workspace().files()) {
+        if (u.read() != null) {
+          origins.put(u.slot().fileName(), MappingStore.origins(c, u.file().id()));
+        }
+      }
+      return null;
+    });
+    return new Checked(
+        version(draft.workspace()), books.check(actor, bookId, draft.manifest(), draft.files()), origins);
   }
 
   /** Imports what was checked and returns the manifest ID. After that the session can be collected again. */
@@ -234,9 +279,10 @@ public final class WorkspaceService {
     List<Place> places = new ArrayList<>(session.slots().stream().map(s -> new Place(s, used.remove(s))).toList());
     used.values().forEach(u -> places.add(new Place(u.slot(), u))); // The rules changed, and it has to be taken out.
     return new Detail(session.opening(), closing, w == null ? "new" : version(w),
-        used.isEmpty() && places.stream().allMatch(p -> p.used() != null && p.used().declaration().isEnough()),
+        used.isEmpty() && places.stream().allMatch(p -> p.used() != null && p.used().isReady()),
         w != null && w.cutoff() != null, places,
-        SourceStore.latest(c, book.organisationId()).stream().map(SourceStore.Latest::declaration).toList());
+        SourceStore.latest(c, book.organisationId()).stream().map(SourceStore.Latest::declaration).toList(),
+        active(c, book).stream().map(Entry::mapping).toList());
   }
 
   private static Session session(Connection c, UUID bookId, LocalDate closing) throws SQLException {
@@ -254,16 +300,46 @@ public final class WorkspaceService {
         () -> rejected("POLICY_NOT_REGISTERED", "No registered policy applies to this session"));
   }
 
-  private static Slot place(Upload upload, Session session) {
-    Slot.Found found = Slot.find(upload.file(), session.slots());
+  private static List<Entry> active(Connection c, GrantedBook book) throws SQLException {
+    return MappingStore.all(c, book.organisationId()).stream().filter(Entry::active).toList();
+  }
+
+  /** Null for a file with the canonical columns, which needs no mapping. */
+  private static @Nullable Mapped mapped(Connection c, GrantedBook book, Upload upload) throws SQLException {
+    if (upload.mapping() == null && Slot.find(upload.file(), List.of()).knownColumns()) {
+      return null;
+    }
+    List<Entry> fitting = active(c, book).stream()
+        .filter(e -> upload.mapping() == null || e.mapping().name().equals(upload.mapping()))
+        .filter(e -> e.mapping().fits(upload.file())).toList();
+    if (fitting.isEmpty()) {
+      throw rejected("UNKNOWN_COLUMNS", "This is not a CSV file with the columns of an Atlas file or of an active mapping");
+    }
+    List<Entry> ofSource = fitting.stream().filter(e -> upload.producingSystem() == null
+        || e.mapping().source().equalsIgnoreCase(upload.producingSystem())).toList();
+    if (ofSource.isEmpty()) {
+      throw rejected("WRONG_SOURCE", "This file has the columns of an export of "
+          + String.join(" or ", fitting.stream().map(e -> e.mapping().source()).distinct().toList())
+          + ", and not of the source given");
+    }
+    if (ofSource.size() > 1) {
+      throw rejected("MAPPING_UNCLEAR", "Several mappings fit this file: "
+          + String.join(", ", ofSource.stream().map(e -> e.mapping().name()).toList()));
+    }
+    Entry entry = ofSource.getFirst();
+    return new Mapped(entry, Reading.of(entry.mapping(), upload.file()));
+  }
+
+  private static Slot place(SourceFile file, @Nullable Slot wanted, Session session) {
+    Slot.Found found = Slot.find(file, session.slots());
     if (!found.knownColumns()) {
       throw rejected("UNKNOWN_COLUMNS", "This is not a CSV file with the columns of an Atlas file");
     }
-    if (upload.slot() != null && found.slots().contains(upload.slot())) {
-      return upload.slot();
+    if (wanted != null && found.slots().contains(wanted)) {
+      return wanted;
     }
-    if (upload.slot() != null) {
-      throw rejected("WRONG_PLACE", "This file is not for " + text(upload.slot())
+    if (wanted != null) {
+      throw rejected("WRONG_PLACE", "This file is not for " + text(wanted)
           + (found.date() == null ? "" : ". Its first row is dated " + found.date()));
     }
     if (found.slots().isEmpty()) {
@@ -336,7 +412,8 @@ public final class WorkspaceService {
   private static Draft draft(Connection c, GrantedBook book, LocalDate closing, Workspace w, Instant cutoff)
       throws SQLException {
     if (!detail(c, book, closing).ready()) {
-      throw rejected("SESSION_INCOMPLETE", "A file is missing, or nobody has said where one comes from and that it is complete");
+      throw rejected("SESSION_INCOMPLETE", "A file is missing or could not be read in full, or nobody has said where one "
+          + "comes from and that it is complete");
     }
     LocalDate opening = session(c, book.id(), closing).opening();
     Reference calendar = ReferenceStore.all(c, book.id(), Kind.CALENDAR).getLast();
@@ -349,12 +426,14 @@ public final class WorkspaceService {
     w.files().stream().sorted(Comparator.comparing((Used u) -> u.slot().role()).thenComparing(u -> u.slot().session()))
         .forEach(u -> {
           Declaration d = u.declaration();
-          files.put(u.slot().fileName(), contents.get(u.file().sha256()));
+          SourceFile content = contents.get(u.canonicalSha256());
+          files.put(u.slot().fileName(), content);
           batches.add(new BatchManifest(u.slot().role(), book.organisation(), book.name(), u.slot().session(),
               u.slot().fileName(), d.producingSystem(), d.exportId(), d.exportedAt(), u.file().receivedAt(),
-              u.file().sha256(), d.rowCount(), BatchValidator.CANONICAL_MAPPING, d.complete() ? "COMPLETE" : null,
+              content.sha256(), d.rowCount(), u.read() == null ? BatchValidator.CANONICAL_MAPPING : u.read().mapping(), d.complete() ? "COMPLETE" : null,
               d.completeConfirmedBy(), u.file().name(),
-              BatchValidator.countRows(contents.get(u.file().sha256()))));
+              BatchValidator.countRows(content), u.read() == null ? null : new BatchManifest.Original(
+                  u.file().sha256(), u.read().rowsSent(), u.read().mappingSha256())));
         });
     return new Draft(w, new RunManifest(RunManifest.GENERATED, book.organisation(), book.name(), opening, closing, cutoff, "calendar.json",
         calendar.file().sha256(), "policy.json", policySha256, batches).write(), files);

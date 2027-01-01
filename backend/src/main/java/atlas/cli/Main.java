@@ -2,6 +2,7 @@ package atlas.cli;
 
 import atlas.application.BatchSession;
 import atlas.application.Build;
+import atlas.application.MappingService;
 import atlas.application.Method;
 import atlas.application.Methods;
 import atlas.application.Outcome;
@@ -15,6 +16,8 @@ import atlas.ingestion.CloseInput;
 import atlas.ingestion.InputFiles;
 import atlas.ingestion.JsonBookReader;
 import atlas.ingestion.SourceFile;
+import atlas.integration.Mapping;
+import atlas.integration.Reading;
 import atlas.ingestion.ValidationResult;
 import atlas.report.ReportWriter;
 import atlas.report.ValidationWriter;
@@ -31,8 +34,9 @@ import java.util.function.Consumer;
 /** Calculates a book file or validates a batch set. Reports go to stdout, the input digest to stderr. */
 public final class Main {
   private static final String USAGE = "Usage: atlas <book.json>, atlas validate [--preview] <manifest.json>"
-      + ", atlas close <manifest.json> or atlas replay <manifest.json> <manifest.json>...."
-      + " The last three take --method 2 as their first option and otherwise use method 1. "
+      + ""
+      + ", atlas preview-mapping <mapping.json> <export.csv>, atlas close <manifest.json> or atlas replay <manifest.json> <manifest.json>...."
+      + " Validate, close and replay take --method 2 as their first option and otherwise use method 1. "
       + StoreCommands.USAGE;
 
   static final int READY = 0;
@@ -91,6 +95,7 @@ public final class Main {
     return switch (args.length == 0 ? "" : args[0]) {
       case "validate" -> validate(method, rest, out, err);
       case "close" -> closeBatches(method, rest, out, err);
+      case "preview-mapping" -> previewMapping(rest, out, err);
       case "replay" -> replay(method, rest, out, err);
       default -> {
         require(args.length == 1);
@@ -118,6 +123,17 @@ public final class Main {
         method.validate(manifest, InputFiles.in(path.toAbsolutePath().getParent()), true);
     out.print(ValidationWriter.report(result, manifest.sha256(), Build.version(), preview));
     return result.accepted() ? READY : INVALID;
+  }
+
+  /** Shows how a mapping reads an export. Nothing is stored, and no database is needed. */
+  private static int previewMapping(List<String> args, PrintStream out, PrintStream err) {
+    require(args.size() == 2);
+    Mapping mapping = MappingService.read(path(args.getFirst()));
+    SourceFile export = SourceFile.read(path(args.getLast()));
+    logDigest(err).accept(export.sha256());
+    Reading reading = Reading.of(mapping, export);
+    out.print(ValidationWriter.reading(mapping, reading, export.sha256()));
+    return reading.rejected().isEmpty() ? READY : INVALID;
   }
 
   /** Calculates only an accepted set. Otherwise the output is the validation report, with no figures. */

@@ -11,6 +11,7 @@ import atlas.adapters.Database;
 import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.InvestigationStore.Scenario;
 import atlas.adapters.InvestigationStore;
+import atlas.adapters.MappingStore;
 import atlas.adapters.ReviewStore.Access;
 import atlas.adapters.ReviewStore;
 import atlas.adapters.RunStore.HistoryEntry;
@@ -28,11 +29,15 @@ import atlas.application.RunService.Judged;
 import atlas.domain.ClosingBook;
 import atlas.domain.InvalidInputException;
 import atlas.domain.Shocks;
+import atlas.ingestion.BatchManifest;
+import atlas.ingestion.BatchRow;
 import atlas.ingestion.BatchValidator;
 import atlas.ingestion.InputFiles;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
+import atlas.integration.Mapping;
+import atlas.integration.Reading;
 import atlas.report.Comparison.Cell;
 import atlas.report.Comparison.Figure;
 import atlas.report.Comparison;
@@ -54,6 +59,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What a signed-in person can do with a book. Every method checks current grants in the database first, so a
@@ -292,6 +298,35 @@ public final class BookService {
     figures(actor, bookId, runId);
     Evidence evidence = calculations.evidence(runId);
     return new Trace(evidence.set(), evidence.result());
+  }
+
+  /**
+   * One row of a run's input, and the row of the export it was made from. Both of the last are null if the file arrived
+   * as it is.
+   */
+  public record SourceRow(BatchManifest file, int line, Map<String, String> values, @Nullable Mapping mapping,
+      Reading.@Nullable Row original, List<String> originalColumns) {}
+
+  public SourceRow sourceRow(String actor, UUID bookId, UUID runId, String file, int row) {
+    figures(actor, bookId, runId);
+    return database.inTransaction(c -> {
+      UUID organisation = find(c, actor, bookId).organisationId();
+      BatchManifest batch = SourceStore.manifest(c, runId).batches().stream().filter(b -> b.file().equals(file))
+          .findFirst().orElseThrow(BookService::notFound);
+      BatchRow read = BatchValidator.row(MappingStore.content(c, organisation, batch.sha256()).orElseThrow(), row)
+          .orElseThrow(BookService::notFound);
+      if (batch.original() == null) {
+        return new SourceRow(batch, read.line(), read.values(), null, null, List.of());
+      }
+      String export = batch.original().sha256();
+      String rules = batch.original().mappingSha256();
+      int origin = MappingStore.origin(c, bookId, export, rules, batch.sha256(), row)
+          .orElseThrow(() -> new IllegalStateException("A mapped file has no lineage"));
+      Mapping mapping = Mapping.read(MappingStore.content(c, organisation, rules).orElseThrow());
+      SourceFile sent = MappingStore.content(c, organisation, export).orElseThrow();
+      return new SourceRow(batch, read.line(), read.values(), mapping, Reading.original(mapping, sent, origin),
+          Reading.columns(mapping, sent));
+    });
   }
 
   /** The changes from one run to another for the same closing session. */

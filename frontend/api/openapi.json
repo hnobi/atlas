@@ -1808,6 +1808,66 @@
         "tags" : [ "api-controller" ]
       }
     },
+    "/v1/books/{bookId}/runs/{runId}/source-row" : {
+      "get" : {
+        "operationId" : "sourceRow",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "runId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "query",
+          "name" : "file",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "row",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SourceRowView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "api-controller" ]
+      }
+    },
     "/v1/books/{bookId}/waiting" : {
       "get" : {
         "operationId" : "waiting",
@@ -2119,6 +2179,9 @@
                     "type" : "string",
                     "format" : "binary"
                   },
+                  "mapping" : {
+                    "type" : "string"
+                  },
                   "producingSystem" : {
                     "type" : "string"
                   }
@@ -2262,6 +2325,59 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/SessionFilesView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/workspaces/{session}/files/{fileId}/reading" : {
+      "get" : {
+        "operationId" : "reading",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "session",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "path",
+          "name" : "fileId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReadingView"
                 }
               }
             },
@@ -2474,6 +2590,18 @@
           }
         },
         "required" : [ "balance", "calculation", "effect", "eventId", "occurredAt", "source", "type" ]
+      },
+      "CauseView" : {
+        "type" : "object",
+        "properties" : {
+          "column" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "message" ]
       },
       "Cell" : {
         "type" : "object",
@@ -2807,6 +2935,26 @@
         },
         "required" : [ "fileId" ]
       },
+      "FileReadingView" : {
+        "type" : "object",
+        "properties" : {
+          "current" : {
+            "type" : "boolean"
+          },
+          "mapping" : {
+            "type" : "string"
+          },
+          "rowsRejected" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "rowsSent" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "current", "mapping", "rowsRejected", "rowsSent" ]
+      },
       "Holding" : {
         "type" : "object",
         "properties" : {
@@ -3062,6 +3210,18 @@
         },
         "required" : [ "calculation", "gbp", "label", "sources" ]
       },
+      "MadeRow" : {
+        "type" : "object",
+        "properties" : {
+          "values" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "values" ]
+      },
       "ManifestView" : {
         "type" : "object",
         "properties" : {
@@ -3071,6 +3231,24 @@
           }
         },
         "required" : [ "manifestId" ]
+      },
+      "MappingOptionView" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "role" : {
+            "type" : "string"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "name", "role", "source", "version" ]
       },
       "MeView" : {
         "type" : "object",
@@ -3091,6 +3269,18 @@
             "type" : "string"
           }
         }
+      },
+      "NamedValue" : {
+        "type" : "object",
+        "properties" : {
+          "column" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "column", "value" ]
       },
       "NoteAddedView" : {
         "type" : "object",
@@ -3142,6 +3332,32 @@
           }
         },
         "required" : [ "closingDate", "files" ]
+      },
+      "OriginalRowView" : {
+        "type" : "object",
+        "properties" : {
+          "file" : {
+            "type" : "string"
+          },
+          "line" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "mapping" : {
+            "type" : "string"
+          },
+          "row" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "values" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/NamedValue"
+            }
+          }
+        },
+        "required" : [ "line", "mapping", "row", "values" ]
       },
       "PageViewBookView" : {
         "type" : "object",
@@ -3411,6 +3627,10 @@
           "message" : {
             "type" : "string"
           },
+          "originalRow" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
           "row" : {
             "type" : "integer",
             "format" : "int32"
@@ -3549,6 +3769,93 @@
           }
         },
         "required" : [ "closing", "closingText", "opening", "openingText" ]
+      },
+      "ReadRowView" : {
+        "type" : "object",
+        "properties" : {
+          "causes" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CauseView"
+            }
+          },
+          "cells" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "line" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "made" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MadeRow"
+            }
+          },
+          "row" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "skipped" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "causes", "cells", "line", "made", "row" ]
+      },
+      "ReadingView" : {
+        "type" : "object",
+        "properties" : {
+          "columns" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "mapping" : {
+            "type" : "string"
+          },
+          "originalColumns" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "rows" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ReadRowView"
+            }
+          },
+          "rowsMade" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "rowsRejected" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "rowsSent" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "rowsSkipped" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "unusedColumns" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "columns", "mapping", "originalColumns", "rows", "rowsMade", "rowsRejected", "rowsSent", "rowsSkipped", "source", "unusedColumns" ]
       },
       "ReasonView" : {
         "type" : "object",
@@ -4036,6 +4343,9 @@
           "producingSystem" : {
             "type" : "string"
           },
+          "reading" : {
+            "$ref" : "#/components/schemas/FileReadingView"
+          },
           "receivedAt" : {
             "type" : "string",
             "format" : "date-time"
@@ -4063,6 +4373,12 @@
             "type" : "string",
             "format" : "date"
           },
+          "mappings" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingOptionView"
+            }
+          },
           "openingDate" : {
             "type" : "string",
             "format" : "date"
@@ -4086,7 +4402,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "checked", "closingDate", "openingDate", "places", "ready", "sources", "version" ]
+        "required" : [ "checked", "closingDate", "mappings", "openingDate", "places", "ready", "sources", "version" ]
       },
       "SessionPlaceView" : {
         "type" : "object",
@@ -4155,6 +4471,42 @@
           }
         },
         "required" : [ "name", "roles" ]
+      },
+      "SourceRowView" : {
+        "type" : "object",
+        "properties" : {
+          "file" : {
+            "type" : "string"
+          },
+          "line" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "original" : {
+            "$ref" : "#/components/schemas/OriginalRowView"
+          },
+          "producingSystem" : {
+            "type" : "string"
+          },
+          "role" : {
+            "type" : "string"
+          },
+          "row" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "values" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/NamedValue"
+            }
+          }
+        },
+        "required" : [ "file", "line", "producingSystem", "role", "row", "session", "values" ]
       },
       "Stated" : {
         "type" : "object",

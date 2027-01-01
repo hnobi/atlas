@@ -83,7 +83,7 @@ Period picker, linked return, benchmark if configured, table by session with val
 Exposure by currency, sector, country and issuer, limits with their history, volatility, VaR and drawdown with number of observations, scenarios. Unavailable measures show what is missing.
 
 ### Run
-Value and P&L, holdings, exceptions, risk and review, as built. Adds the evidence level of each check, carried prices and rates, and the original file's row beside the canonical one.
+Value and P&L, holdings, exceptions, risk and review, as built. Adds the evidence level of each check, carried prices and rates. Every source row leads to the row of the original export, **built**.
 
 ### Reference and administration
 Instruments with their identifiers over time. Prices and rates by session with gaps, stale values and corrections. Books, mandates with both versions side by side before confirming, calendars, sources, people, audit.

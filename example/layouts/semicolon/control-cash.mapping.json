@@ -1,0 +1,36 @@
+{
+  "mapping_id": "semicolon-control-cash",
+  "version": "1",
+  "source": "Fabricated custodian",
+  "role": "CONTROL_CASH",
+  "format": {
+    "delimiter": ";",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ",",
+    "grouping": "."
+  },
+  "detect": [
+    "Custody day",
+    "Account money",
+    "Booked"
+  ],
+  "columns": {
+    "as_of": {
+      "from": "Custody day",
+      "pattern": "dd.MM.yyyy"
+    },
+    "currency": {
+      "from": "Account money",
+      "values": {
+        "US dollar": "USD"
+      }
+    },
+    "amount": {
+      "from": "Booked"
+    },
+    "basis": {
+      "constant": "TRADE_DATE"
+    }
+  }
+}

@@ -946,3 +946,85 @@ test('a reviewer sees what the sources did not state', async () => {
     'That it is complete. olga confirmed it instead: Control cash 2025-01-03.',
   ])
 })
+
+test('an export in another layout shows what was sent beside what was read, and holds the session back', async () => {
+  const workspace = '/v1/books/a/workspaces'
+  const file = {
+    id: 'f1', name: 'Download.csv', sha256: 'x', uploadedBy: 'olga', receivedAt: '2025-01-04T08:00:00Z',
+    producingSystem: 'Broker', complete: true, reading: { mapping: 'broker/1', rowsSent: 3, rowsRejected: 1, current: true },
+  }
+  const session = {
+    openingDate: '2025-01-02', closingDate: '2025-01-03', version: '"v1"', ready: false, checked: false, sources: [], mappings: [],
+    places: [{ role: 'ACTIVITY', session: '2025-01-03', importName: 'activity-2025-01-03.csv', file }],
+  }
+  const server = serve({
+    'GET /v1/books': { items: [book('a', ['OPERATIONS'])] }, [`GET ${workspace}`]: { open: [] }, [`GET ${workspace}/2025-01-03`]: session,
+    [`GET ${workspace}/2025-01-03/files/f1/reading`]: {
+      mapping: 'broker/1', source: 'Broker', originalColumns: ['Side', 'Charge', 'Note'], unusedColumns: ['Charge'],
+      columns: ['type', 'amount'], rowsSent: 3, rowsRejected: 1, rowsSkipped: 1, rowsMade: 3,
+      rows: [
+        { row: 1, line: 2, cells: ['Div', '', 'n'], made: [{ values: ['INCOME', '10'] }, { values: ['TAX', '-3'] }], causes: [] },
+        { row: 2, line: 3, cells: ['Spin', '7', ''], made: [], causes: [{ column: 'Side', message: 'No rule covers it' }] },
+        { row: 3, line: 4, cells: ['Total'], made: [], causes: [], skipped: 'Total' },
+      ],
+    },
+  })
+  open('/books/a/data?session=2025-01-03')
+  const rows = within(await screen.findByRole('table', { name: /first rows, and all that were rejected/ })).getAllByRole('row')
+  expect(rows[1]!.textContent).toBe('2Side DivNote ntype INCOMEamount 10type TAXamount -3')
+  expect(rows[2]!.textContent).toBe('3Side SpinCharge 7Rejected. Side: No rule covers it.')
+  expect(rows[3]!.textContent).toBe('4TotalPassed over: Total')
+  expect(screen.getByText('Columns that nobody uses: Charge.')).toBeTruthy()
+  expect(screen.getByText('1 of 3 rows could not be read.')).toBeTruthy()
+  expect(screen.getByText('1 file could not be read in full.')).toBeTruthy()
+  expect(screen.getByText('Rows rejected')).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Check this session' }) as HTMLButtonElement).disabled).toBe(true)
+  const source = within(screen.getByRole('form', { name: 'Activity, 2025-01-03', hidden: true })).getByLabelText('Source') as HTMLInputElement
+  expect(source.readOnly).toBe(true)
+  expect(server.requests.filter((r) => r.url.endsWith('/reading'))).toHaveLength(1)
+})
+
+test('a file that fits several mappings waits for a person to choose one', async () => {
+  const workspace = '/v1/books/a/workspaces'
+  const append = vi.spyOn(FormData.prototype, 'append')
+  let posts = 0
+  serve({
+    'GET /v1/books': { items: [book('a', ['OPERATIONS'])] }, [`GET ${workspace}`]: { open: [] },
+    [`GET ${workspace}/2025-01-03`]: {
+      openingDate: '2025-01-02', closingDate: '2025-01-03', version: '"v1"', ready: false, checked: false, sources: [],
+      mappings: ['one', 'two', 'other'].map((name) => ({ name, version: '1', source: 'Broker', role: 'ACTIVITY' })),
+      places: [{ role: 'ACTIVITY', session: '2025-01-03', importName: 'activity-2025-01-03.csv' }],
+    },
+    [`POST ${workspace}/2025-01-03/files`]: () => {
+      posts += 1
+      return posts === 1
+        ? json({ code: 'MAPPING_UNCLEAR', message: 'Several mappings fit this file: one, two', traceId: 't' }, 422)
+        : json({ fileId: 'f' }, 201)
+    },
+  })
+  open('/books/a/data?session=2025-01-03')
+  await userEvent.upload(await screen.findByLabelText('CSV files'), new File(['x'], 'x.csv'))
+  const refused = within(await screen.findByRole('region', { name: 'Not added: x.csv' }))
+  expect(refused.queryByRole('button', { name: /^other/ })).toBeNull()
+  await userEvent.click(refused.getByRole('button', { name: 'two, activity of Broker' }))
+  await waitFor(() => expect(posts).toBe(2))
+  expect(append.mock.calls.filter(([name]) => name === 'mapping')).toEqual([['mapping', 'two']])
+  append.mockRestore()
+})
+
+test('a row behind a figure leads to the row of the export it was made from', async () => {
+  serve({
+    ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge,
+    [at('r1/source-row')]: (r: Request) => json(new URL(r.url).searchParams.get('row') === '2' ? {
+      file: 'activity.csv', role: 'ACTIVITY', session: '2025-01-03', producingSystem: 'Broker', row: 2, line: 3,
+      values: [{ column: 'units', value: '-5' }, { column: 'amount', value: '' }],
+      original: { file: 'Download.csv', mapping: 'broker/1', row: 4, line: 9, values: [{ column: 'Side', value: 'Sell' }] },
+    } : {}),
+  })
+  open('/books/a/runs/r1/source?file=activity.csv&row=2')
+  expect(await screen.findByRole('row', { name: 'Side Sell' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'As it was sent: Download.csv, line 9' })).toBeTruthy()
+  expect(screen.getByRole('row', { name: 'units -5' })).toBeTruthy()
+  expect(screen.getByRole('row', { name: 'amount Empty' })).toBeTruthy()
+  expect(screen.getByText(/with the mapping broker\/1/)).toBeTruthy()
+})

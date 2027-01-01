@@ -384,7 +384,7 @@ Files outside a book use method 1. For the other one, give the option first:
 
 ## Loading a session without a manifest
 
-Operations can collect the files of a session in the browser, under **Session files**. Choose the closing session and add the CSV files in any order, also on different days. They need the [Atlas columns](02-data.md). `manifest.json`, policy and calendar are not needed.
+Operations can collect the files of a session in the browser, under **Session files**. Choose the closing session and add the CSV files in any order, also on different days. They need the [Atlas columns](02-data.md) or an active [mapping](#files-in-another-layout). `manifest.json`, policy and calendar are not needed.
 
 1. Atlas tells from the columns and the first date what each file is. If it cannot, it asks. A file for another session is refused.
 2. Enter where each file comes from and what its source states: export ID, export time, row count and that it is complete. Leave empty what it does not state. If it does not say that the file is complete, check it yourself and confirm it with your name. Atlas never fills in what it counted, because then the comparison would always pass. The reviewer and the published report are told what was not stated.
@@ -394,6 +394,30 @@ Operations can collect the files of a session in the browser, under **Session fi
 The policy and calendar are the registered ones that apply. The time of receipt is the one Atlas saw. A file that is replaced or taken out stays stored, because it arrived. One person may upload 500 files and 500 MB within 24 hours. A complete set with its `manifest.json` can still be loaded under **Import**.
 
 Atlas writes the manifest itself, as [version 2](adr/0022-generated-manifest.md). The release before this one cannot read it. After going back to that release, sets that were collected in the browser in the meantime cannot be calculated or opened until Atlas is updated again.
+
+## Files in another layout
+
+A mapping says how to read one kind of export of a registered source. `example/layouts` has two invented layouts of the same five files, with their mappings. Both give exactly the files in `example/batches`. They are not the format of any real broker or bank.
+
+Try a mapping on an export first. This needs no database and stores nothing:
+
+```sh
+atlas preview-mapping example/layouts/semicolon/activity.mapping.json example/layouts/semicolon/activity.csv
+```
+
+It lists rejected rows, rows that were passed over, columns that nobody uses and the first results. The exit code is 2 if a row was rejected. Then one person registers the mapping, after its source, and another activates it:
+
+```sh
+atlas register-mapping "Example organisation" example/layouts/semicolon/activity.mapping.json "First person"
+atlas activate-mapping "Example organisation" semicolon-activity 1 "Which authorised sample, and where its notes are" "Second person"
+atlas mappings "Example organisation"
+```
+
+Under **Session files** such an export is now added like any other file. Atlas recognises it by its columns, and asks if several mappings fit. **Files in another layout** shows each row as it was sent beside what Atlas made of it. If a row is rejected, the session waits until the export or the mapping is corrected. In a run, every source row leads to the row that was sent.
+
+A changed mapping needs a new version and a new activation. Files that wait in a session and were read with the version before have to be taken out and added again. What was imported stays as it is. To go back to an earlier version, activate it again. The operations are listed under [data integration](spec/05-data-integration.md#mapping).
+
+A mapping cannot be switched off without activating another version. **The two people are names that somebody typed.**
 
 ## Registered sources
 

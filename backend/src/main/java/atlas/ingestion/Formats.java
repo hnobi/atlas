@@ -21,13 +21,13 @@ public final class Formats {
 
   private Formats() {}
 
-  static BigDecimal decimal(String value, String what) {
+  public static BigDecimal decimal(String value, String what) {
     require(DECIMAL.matcher(value).matches(),
         what + " must be a decimal with at most 18 integral digits and 12 decimal places");
     return new BigDecimal(value);
   }
 
-  static LocalDate date(String value, String what) {
+  public static LocalDate date(String value, String what) {
     require(DATE.matcher(value).matches(), what + " must be YYYY-MM-DD");
     try {
       LocalDate date = LocalDate.parse(value);

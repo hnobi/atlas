@@ -6,6 +6,7 @@ import static atlas.domain.InvalidInputException.require;
 import atlas.adapters.WorkspaceStore.Declaration;
 import atlas.adapters.http.Views.FileAddedView;
 import atlas.adapters.http.Views.ManifestView;
+import atlas.adapters.http.Views.ReadingView;
 import atlas.adapters.http.Views.SessionCheckView;
 import atlas.adapters.http.Views.SessionFilesView;
 import atlas.adapters.http.Views.SessionsView;
@@ -72,21 +73,31 @@ class WorkspaceController {
     return answer(workspaces.detail(user.getSubject(), bookId, session));
   }
 
-  /** Name the role and its session only if the file does not tell. Name the file it replaces if there is one. */
+  /**
+   * Name the role and its session only if the file does not tell, and the mapping only if several fit. Name the file it
+   * replaces if there is one. A file with rows that its mapping cannot read is taken, and the session waits.
+   */
   @PostMapping(path = "/{session}/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   @ResponseStatus(HttpStatus.CREATED)
   FileAddedView upload(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
       @PathVariable LocalDate session, @RequestHeader("Idempotency-Key") String key, @RequestPart MultipartFile file,
       @RequestParam(required = false) Role role, @RequestParam(required = false) LocalDate roleSession,
       @RequestParam(required = false) UUID replaces, @RequestPart(required = false) String producingSystem,
-      @RequestPart(required = false) String exportedAt) throws IOException {
+      @RequestPart(required = false) String exportedAt, @RequestPart(required = false) String mapping) throws IOException {
     require((role == null) == (roleSession == null), "role and roleSession belong together");
     String name = file.getOriginalFilename();
     require(name != null, "The file needs a name");
     return new FileAddedView(workspaces.upload(user.getSubject(), bookId, session, checked(key),
         new Upload(name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1),
             SourceFile.of(file.getBytes()), role == null ? null : new Slot(role, roleSession), replaces,
-            producingSystem, time(exportedAt))));
+            producingSystem, time(exportedAt), mapping)));
+  }
+
+  /** How Atlas reads a file in another layout: its rows as they are, and what was made of them. */
+  @GetMapping("/{session}/files/{fileId}/reading")
+  ReadingView reading(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @PathVariable LocalDate session, @PathVariable UUID fileId) {
+    return ReadingView.of(workspaces.reading(user.getSubject(), bookId, session, fileId));
   }
 
   @PutMapping(path = "/{session}/files/{fileId}", consumes = MediaType.APPLICATION_JSON_VALUE)
