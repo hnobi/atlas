@@ -76,3 +76,10 @@ tr:target > * { background: #eaf3f6; }
 @media print { header, nav, .filters, button { display: none; } body { background: #fff; } }
 .statement { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 16px; align-items: end; padding: 4px 0 12px; border-bottom: 1px solid var(--line); } .statement fieldset { grid-column: 1 / -1; } .statement .check { margin: 6px 0; } .statement button { justify-self: start; }
 .pairs { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; min-width: 260px; } .pairs + .pairs { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.wraps { white-space: normal; } .code { max-height: 420px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.mapper { display: grid; gap: 0 28px; } .mapper > section { min-width: 0; } .narrow-only { display: none; }
+@media (min-width: 1000px) { .mapper { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; } .mapper > section:first-child { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; } }
+@media (max-width: 700px) { .narrow-only { display: block; } }
+.mapper fieldset { min-width: 0; } .mapper .rule > p { margin: 4px 0; } .mapper .rule .statement { border-bottom: 0; padding-bottom: 0; }
+.ticks { display: flex; flex-wrap: wrap; gap: 0 18px; max-height: 240px; overflow: auto; } .ticks .check { margin: 6px 0; } .ticks label { overflow-wrap: anywhere; min-width: 0; }
+.kind { margin: 0 0 20px; padding: 4px 16px 16px; border: 2px solid var(--line); border-radius: 8px; } .kind h4 { margin: 10px 0; font-size: 15px; }

@@ -194,6 +194,14 @@ public final class BookStore {
     return List.copyOf(books.values());
   }
 
+  /** Whether the person has the Operations role on every book of the organisation. */
+  public static boolean operatesAll(Connection c, UUID organisation, String subject) throws SQLException {
+    return one(c, """
+        select 1 from book b where b.organisation_id = ? and not exists (select 1 from book_grant g
+          where g.book_id = b.id and g.subject_id = ? and g.role = 'OPERATIONS' and g.revoked_at is null) limit 1""",
+        r -> true, organisation, subject).isEmpty();
+  }
+
   /** Locks the book until the transaction ends and returns its current revision. */
   public static long lock(Connection c, UUID bookId) throws SQLException {
     return one(c, "select revision from book where id = ? for update", r -> r.getLong("revision"), bookId)

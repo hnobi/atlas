@@ -52,6 +52,11 @@ public record Mapping(String name, String version, String source, Role role, For
    */
   record Rule(@Nullable Match when, @Nullable String unlessZero, Map<String, Cell> columns) {}
 
+  public enum Kind { TEXT, NUMBER, DATE, TIME, EVENT_ID, SEQUENCE }
+
+  /** What can be said about a canonical column. Choices are the values Atlas knows there, or empty for any text. */
+  public record Field(String name, Kind kind, List<String> choices) {}
+
   public Mapping {
     detect = List.copyOf(detect);
     rules = List.copyOf(rules);
@@ -71,6 +76,13 @@ public record Mapping(String name, String version, String source, Role role, For
     Map<String, Cell> shared = root.has("columns") ? cells(root.get("columns"), role, "mapping.columns") : Map.of();
     return new Mapping(name, version, requireText(text(root, "source", "mapping"), "mapping.source"), role, format,
         detect, rules(root, role, shared));
+  }
+
+  public static List<Field> fields(Role role) {
+    return role.columns().stream().map(c -> new Field(c, c.equals("event_id") ? Kind.EVENT_ID
+        : c.equals("sequence") ? Kind.SEQUENCE : Cell.NUMBERS.contains(c) ? Kind.NUMBER
+        : Cell.DATES.contains(c) ? Kind.DATE : Cell.TIMES.contains(c) ? Kind.TIME : Kind.TEXT,
+        Cell.CHOICES.getOrDefault(c, List.of()))).toList();
   }
 
   /** What a manifest calls it. */
@@ -106,7 +118,7 @@ public record Mapping(String name, String version, String source, Role role, For
     return used;
   }
 
-  private static Format format(JsonNode node) {
+  static Format format(JsonNode node) {
     String where = "mapping.format";
     requireOnly(node, Set.of("delimiter", "encoding", "header_row", "decimal", "grouping", "footer"), where);
     String encoding = text(node, "encoding", where);

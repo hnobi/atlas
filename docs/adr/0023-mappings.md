@@ -31,6 +31,8 @@ A **mapping** is a JSON file that says how to read one kind of export of one sou
 
 ## Consequences
 
-- The names of the two people are typed on the command line. Atlas records them and cannot check them.
+- On the command line the names of the two people are typed. Atlas records them and cannot check them. On the page they are the people who signed in.
+- A mapping reads the files of every book of its organisation, while roles are given per book. Changing one on the page therefore needs the Operations role on all of them.
+- On the page, activating needs a sample that is read without a rejected row. Its checksum is kept and the sample is not, because it may hold private records.
 - One export used for both the ledger and its control is refused, also if two mappings make different files from it.
 - The release before this one cannot read a manifest that names an original. After going back to it, those sets wait until Atlas is updated again. Nothing is lost.

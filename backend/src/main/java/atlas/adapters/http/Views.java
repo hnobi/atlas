@@ -7,6 +7,7 @@ import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.InvestigationStore.Scenario;
+import atlas.adapters.MappingStore;
 import atlas.adapters.ReviewStore.EarlierRejection;
 import atlas.adapters.ReviewStore.Publication;
 import atlas.adapters.RunStore.HistoryEntry;
@@ -19,6 +20,7 @@ import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
 import atlas.application.BookService.SourceRow;
+import atlas.application.MappingService;
 import atlas.application.ReviewService.Review;
 import atlas.application.WorkspaceService.Checked;
 import atlas.application.WorkspaceService.Detail;
@@ -27,8 +29,10 @@ import atlas.application.WorkspaceService.ReadExport;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
 import atlas.ingestion.Problem;
+import atlas.ingestion.Role;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.ValidationResult;
+import atlas.integration.Mapping;
 import atlas.report.Comparison.Cell;
 import atlas.report.Comparison.Figure;
 import atlas.integration.Reading;
@@ -42,6 +46,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -255,6 +260,47 @@ final class Views {
               .toList(),
           d.mappings().stream().map(m -> new MappingOptionView(m.name(), m.version(), m.source(), m.role().name()))
               .toList());
+    }
+  }
+
+  /** A version that was never activated is a draft. */
+  record MappingVersionView(String name, String version, String source, String role, String editedBy, Instant editedAt,
+      @Nullable String activatedBy, @Nullable Instant activatedAt, @Nullable String evidence, boolean active) {
+    static MappingVersionView of(MappingStore.Entry e) {
+      return new MappingVersionView(e.mapping().name(), e.mapping().version(), e.mapping().source(),
+          e.mapping().role().name(), e.editedBy(), e.editedAt(), e.activatedBy(), e.activatedAt(), e.evidence(), e.active());
+    }
+  }
+
+  /** Choices are the values that Atlas knows for this column, or empty if it takes any text. */
+  record FieldView(String name, @Schema(allowableValues = {"TEXT", "NUMBER", "DATE", "TIME", "EVENT_ID", "SEQUENCE"}) String kind,
+      List<String> choices) {}
+
+  record InputView(String role, List<FieldView> fields) {}
+
+  /** May change is false if the person does not have the Operations role on every book of the organisation. */
+  record MappingsView(List<MappingVersionView> items, List<SourceOptionView> sources, List<InputView> inputs,
+      boolean mayChange) {
+    static MappingsView of(MappingService.Listing l) {
+      return new MappingsView(l.entries().stream().map(MappingVersionView::of).toList(),
+          l.sources().stream().map(s -> new SourceOptionView(s.name(), s.roles().stream().map(Enum::name).toList())).toList(),
+          Arrays.stream(Role.values()).map(r -> new InputView(r.name(), Mapping.fields(r).stream()
+              .map(f -> new FieldView(f.name(), f.kind().name(), f.choices())).toList())).toList(), l.mayChange());
+    }
+  }
+
+  /** The definition is the JSON text as it was saved. */
+  record MappingView(MappingVersionView version, String definition, boolean mayChange) {}
+
+  /** Different values in the order of the export, and whether there are more of them. */
+  record SampleColumnView(String name, List<String> values, boolean more) {}
+
+  /** The problem says why the mapping cannot be used yet. If there is none, the reading says what it made. */
+  record MappingTestView(List<SampleColumnView> columns, int rows, @Nullable String problem, @Nullable ReadingView reading) {
+    static MappingTestView of(MappingService.Tested t) {
+      return new MappingTestView(t.sample().columns().stream()
+          .map(c -> new SampleColumnView(c.name(), c.values(), c.more())).toList(), t.sample().rows(), t.problem(),
+          t.read() == null ? null : ReadingView.of(t.read()));
     }
   }
 

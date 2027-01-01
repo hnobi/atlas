@@ -1028,3 +1028,107 @@ test('a row behind a figure leads to the row of the export it was made from', as
   expect(screen.getByRole('row', { name: 'amount Empty' })).toBeTruthy()
   expect(screen.getByText(/with the mapping broker\/1/)).toBeTruthy()
 })
+
+const version = (v: string, extra = {}) => ({
+  name: 'cash', version: v, source: 'Bank', role: 'OPENING_CASH', editedBy: 'olga', editedAt: '2025-01-04T08:00:00Z', active: false, ...extra,
+})
+const cashFields = [
+  { name: 'as_of', kind: 'DATE', choices: [] }, { name: 'currency', kind: 'TEXT', choices: [] },
+  { name: 'amount', kind: 'NUMBER', choices: [] }, { name: 'basis', kind: 'TEXT', choices: ['TRADE_DATE', 'SETTLED'] },
+]
+const mappingList = (items: unknown[], mayChange = true) => ({
+  items, mayChange, sources: [{ name: 'Bank', roles: ['OPENING_CASH'] }], inputs: [{ role: 'OPENING_CASH', fields: cashFields }],
+})
+const cashMapping = (pattern = 'yyyy-MM-dd') => JSON.stringify({
+  mapping_id: 'cash', version: '1', source: 'Bank', role: 'OPENING_CASH', detect: ['Day'],
+  format: { delimiter: ',', encoding: 'UTF-8', header_row: 1, decimal: '.' },
+  columns: { as_of: { from: 'Day', pattern }, currency: { constant: 'USD' }, amount: { from: 'Balance' }, basis: { constant: 'TRADE_DATE' } },
+})
+const sampleColumns = [{ name: 'Day', values: ['2025-01-03'], more: false }, { name: 'Balance', values: ['5'], more: false }]
+const readingOf = (rejected = 0) => ({
+  mapping: 'cash/1', source: 'Bank', originalColumns: ['Day', 'Balance'], unusedColumns: [], columns: cashFields.map((f) => f.name),
+  rowsSent: 2, rowsRejected: rejected, rowsSkipped: 0, rowsMade: 2 - rejected, rows: [],
+})
+const operations = { 'GET /v1/me': { subject: 'olga' }, 'GET /v1/books': { items: [book('a', ['OPERATIONS'])] } }
+const exportFile = () => new File(['Day,Balance'], 'cash.csv')
+
+test('the author cannot activate a mapping, and another person only with a sample that is read in full', async () => {
+  const server = serve({
+    ...operations,
+    'GET /v1/books/a/mappings': mappingList([version('2'), version('1', { active: true, activatedBy: 'ana', activatedAt: '2025-01-04T09:00:00Z' })]),
+    'GET /v1/books/a/mappings/cash/2': { version: version('2'), definition: cashMapping('dd/MM/yyyy'), mayChange: true },
+    'GET /v1/books/a/mappings/cash/1': { version: version('1'), definition: cashMapping(), mayChange: true },
+    'POST /v1/books/a/mappings/tests': { columns: sampleColumns, rows: 1, reading: readingOf(1) },
+    'POST /v1/books/a/mappings/cash/2/activations': () => Promise.resolve(json({ code: 'MAPPING_CHANGED', message: 'Another version has been activated since you looked', traceId: 't' }, 412)),
+  })
+  open('/books/a/mappings/cash/2')
+  await screen.findByText('You wrote this version, so somebody else has to activate it.')
+  const changed = await screen.findByRole('row', { name: 'As of Column Day, written as dd/MM/yyyy Column Day, written as yyyy-MM-dd' })
+  expect(changed.className).toBe('selected')
+  expect(screen.queryByRole('button', { name: /^Activate/ })).toBeNull()
+  cleanup()
+
+  server.all['GET /v1/me'] = { subject: 'oscar' }
+  open('/books/a/mappings/cash/2')
+  await userEvent.type(await screen.findByLabelText('Evidence'), 'Note 4')
+  const button = screen.getByRole('button', { name: 'Activate version 2' }) as HTMLButtonElement
+  expect(button.disabled).toBe(true)
+  await userEvent.upload(screen.getByLabelText('Sample export'), exportFile())
+  await screen.findByText('The mapping cannot be activated with this sample.')
+  expect(button.disabled).toBe(true)
+  server.all['POST /v1/books/a/mappings/tests'] = { columns: sampleColumns, rows: 1, reading: readingOf() }
+  await userEvent.upload(screen.getByLabelText('Sample export'), exportFile())
+  await waitFor(() => expect(button.disabled).toBe(false))
+  await userEvent.click(button)
+  await waitFor(() => expect(server.requests.some((r) => r.url.endsWith('/activations?replaces=1'))).toBe(true))
+})
+
+test('without the role on every book mappings can be read and not changed', async () => {
+  serve({ ...operations, 'GET /v1/books/a/mappings': mappingList([version('1')], false),
+    'GET /v1/books/a/mappings/cash/1': { version: version('1', { editedBy: 'ana' }), definition: cashMapping(), mayChange: false } })
+  open('/books/a/mappings')
+  await userEvent.click(await screen.findByRole('link', { name: 'cash, version 1' }))
+  await screen.findByText(/needs the Operations role on all of them/)
+  expect(screen.queryByRole('link', { name: /Change it/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Activate/ })).toBeNull()
+  cleanup()
+  open('/books/a/mappings/new')
+  await screen.findByText(/needs the Operations role on all of them/)
+  expect(screen.queryByLabelText('Sample export')).toBeNull()
+})
+
+test('a result for an older rule is hidden, and a taken version becomes the next one', async () => {
+  let answer = (_: Response) => {}
+  const server = serve({
+    ...operations,
+    'GET /v1/books/a/mappings': mappingList([version('1')]),
+    'GET /v1/books/a/mappings/cash/1': { version: version('1'), definition: cashMapping(), mayChange: true },
+    'POST /v1/books/a/mappings/tests': { columns: sampleColumns, rows: 1, reading: readingOf() },
+    'POST /v1/books/a/mappings': () => {
+      server.all['GET /v1/books/a/mappings'] = mappingList([version('2', { editedBy: 'ana' }), version('1')])
+      return Promise.resolve(json({ code: 'VERSION_TAKEN', message: 'Somebody has saved this version in the meantime', traceId: 't' }, 409))
+    },
+  })
+  open('/books/a/mappings/cash/1/change')
+  const save = await screen.findByRole('button', { name: 'Save version 2' }) as HTMLButtonElement
+  await screen.findByText('Nothing has changed.')
+  await userEvent.upload(screen.getByLabelText('Sample export'), exportFile())
+  await screen.findByText(/2 rows sent, 2 made/)
+  expect(save.disabled).toBe(true)
+  server.all['POST /v1/books/a/mappings/tests'] = () => new Promise<Response>((resolve) => (answer = resolve))
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Amount: sign' }), 'NEGATIVE')
+  expect(screen.queryByText(/2 rows sent, 2 made/)).toBeNull()
+  expect(save.disabled).toBe(true)
+  await new Promise((r) => setTimeout(r, 600))
+  answer(json({ columns: sampleColumns, rows: 1, reading: readingOf(1) }))
+  await screen.findByText('1 of 2 rows could not be read.')
+  await userEvent.click(save)
+  await screen.findByRole('button', { name: 'Save version 3' })
+  await screen.findByRole('link', { name: 'Open the version that is there now' })
+
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  await userEvent.click(screen.getByRole('link', { name: 'Import' }))
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(screen.getByRole('heading', { name: 'Change cash' })).toBeTruthy()
+})

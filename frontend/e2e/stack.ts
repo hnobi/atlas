@@ -108,6 +108,15 @@ export default async function start() {
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST']] as const) {
       atlas('grant', ORGANISATION, 'Mapped book', who, role)
     }
+    // Changing a mapping needs the role on every book of an organisation, so these two have one of their own.
+    atlas('register', 'Second organisation', 'Edited book')
+    for (const kind of ['policy', 'calendar']) {
+      const file = join(references, 'file.json')
+      writeFileSync(file, String(exampleFor('Edited book').find((f) => f.name === `${kind}.json`)!.buffer).replaceAll(ORGANISATION, 'Second organisation'))
+      atlas(`register-${kind}`, 'Second organisation', 'Edited book', file)
+    }
+    atlas('register-source', 'Second organisation', '../example/sources/order-system.json', 'First person')
+    for (const who of ['mia', 'noor']) atlas('grant', 'Second organisation', 'Edited book', who, 'OPERATIONS')
     atlas('register', ORGANISATION, 'Rejected book')
     register('Rejected book', exampleFor('Rejected book'))
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER']] as const) {

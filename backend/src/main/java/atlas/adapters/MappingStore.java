@@ -12,6 +12,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,10 +23,10 @@ import org.jspecify.annotations.Nullable;
 public final class MappingStore {
   /** One version. The activation is null if nobody has activated this version. */
   public record Entry(long id, Mapping mapping, String sha256, String editedBy, @Nullable String activatedBy,
-      @Nullable String evidence, @Nullable Instant activatedAt, boolean active) {}
+      @Nullable String evidence, @Nullable Instant activatedAt, boolean active, Instant editedAt) {}
 
   private static final String ENTRIES = """
-      select v.id, v.sha256, v.edited_by, f.content, a.activated_by, a.evidence, a.activated_at,
+      select v.id, v.sha256, v.edited_by, v.edited_at, f.content, a.activated_by, a.evidence, a.activated_at,
         v.id is not distinct from (select k.mapping_version_id from mapping_activation k
           join mapping_version w on w.id = k.mapping_version_id
           where w.organisation_id = v.organisation_id and w.name = v.name order by k.id desc limit 1) as active
@@ -43,8 +44,19 @@ public final class MappingStore {
       OffsetDateTime at = r.getObject("activated_at", OffsetDateTime.class);
       return new Entry(r.getLong("id"), Mapping.read(new SourceFile(r.getBytes("content"), r.getString("sha256"))),
           r.getString("sha256"), r.getString("edited_by"), r.getString("activated_by"), r.getString("evidence"),
-          at == null ? null : at.toInstant(), r.getBoolean("active"));
+          at == null ? null : at.toInstant(), r.getBoolean("active"),
+          r.getObject("edited_at", OffsetDateTime.class).toInstant());
     }, organisation);
+  }
+
+  /** Two people may save or activate at once. The second waits, and then sees what the first did. */
+  public static void lock(Connection c, UUID organisation) throws SQLException {
+    one(c, "select pg_advisory_xact_lock(hashtextextended('mapping ' || ?, 0))", r -> true, organisation.toString());
+  }
+
+  public static int savedSince(Connection c, UUID organisation, String person, Instant since) throws SQLException {
+    return one(c, "select count(*) as n from mapping_version where organisation_id = ? and edited_by = ? and edited_at > ?",
+        r -> r.getInt("n"), organisation, person, since.atOffset(ZoneOffset.UTC)).orElseThrow();
   }
 
   /** The source has to be registered. */
