@@ -77,20 +77,22 @@ public final class MappingStore {
   }
 
   /** Keeps what was made of an export. A canonical file is only stored if every row could be read. */
-  public static void record(Connection c, BookKey book, UUID rawFile, Entry entry, Reading reading)
+  public static void record(Connection c, BookKey book, UUID rawFile, Entry entry, Reading reading, long instrumentsAsOf)
       throws SQLException {
     int rejected = reading.rejected().size();
     if (rejected == 0) {
       RunStore.storeFiles(c, book.organisationId(), reading.result(), Map.of());
     }
-    execute(c, "insert into lineage (organisation_id, raw_file_id, mapping_version_id, sha256, rows_sent, rows_rejected, "
-        + "origins) values (?, ?, ?, ?, ?, ?, ?)", book.organisationId(), rawFile, entry.id(),
+    long id = one(c, "insert into lineage (organisation_id, raw_file_id, mapping_version_id, sha256, rows_sent, "
+        + "rows_rejected, origins, instruments_as_of) values (?, ?, ?, ?, ?, ?, ?, ?) returning id",
+        r -> r.getLong("id"), book.organisationId(), rawFile, entry.id(),
         rejected == 0 ? reading.result().sha256() : null, reading.dataRows(), rejected,
-        c.createArrayOf("integer", reading.origins().toArray()));
+        c.createArrayOf("integer", reading.origins().toArray()), instrumentsAsOf).orElseThrow();
+    InstrumentStore.record(c, book.organisationId(), id, reading);
   }
 
   public static List<Integer> origins(Connection c, UUID rawFile) throws SQLException {
-    return one(c, "select origins from lineage where raw_file_id = ?",
+    return one(c, "select origins from lineage where raw_file_id = ? order by id desc limit 1",
         r -> List.of((Integer[]) r.getArray("origins").getArray()), rawFile).orElseThrow();
   }
 

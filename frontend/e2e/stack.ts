@@ -121,6 +121,16 @@ export default async function start() {
     atlas('collect-rates', 'Second organisation', '2024-12-20')
     docker('exec', `${id}-db`, 'psql', '-qU', 'atlas', '-v', 'ON_ERROR_STOP=1', '-c', recordedRates())
     atlas('stop-rates', 'Second organisation')
+    atlas('register', 'Third organisation', 'Named book')
+    for (const kind of ['policy', 'calendar']) {
+      const file = join(references, 'file.json')
+      writeFileSync(file, String(exampleFor('Named book').find((f) => f.name === `${kind}.json`)!.buffer).replaceAll(ORGANISATION, 'Third organisation'))
+      atlas(`register-${kind}`, 'Third organisation', 'Named book', file)
+    }
+    atlas('register-source', 'Third organisation', '../example/sources/custodian.json', 'First person')
+    atlas('register-mapping', 'Third organisation', '../example/layouts/semicolon/control-positions.mapping.json', 'First person')
+    atlas('activate-mapping', 'Third organisation', 'semicolon-control-positions', '1', 'Invented sample', 'Second person')
+    for (const who of ['mia', 'noor']) atlas('grant', 'Third organisation', 'Named book', who, 'OPERATIONS')
     atlas('register', ORGANISATION, 'Rejected book')
     register('Rejected book', exampleFor('Rejected book'))
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER']] as const) {

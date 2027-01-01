@@ -44,6 +44,13 @@ export type Reading = Schemas['ReadingView']
 export type RateIncident = Schemas['RateIncidentView']
 export type RateDay = Schemas['RateDayView']
 export type Rates = Schemas['RatesView']
+export type InstrumentIncident = Schemas['InstrumentIncidentView']
+export type Instruments = Schemas['InstrumentsView']
+export type InstrumentItem = Schemas['InstrumentItemView']
+export type InstrumentVersion = Schemas['InstrumentVersionView']
+export type InstrumentHistory = Schemas['InstrumentView']
+export type InstrumentBody = Schemas['InstrumentBody']
+export type UnknownInstrument = Schemas['UnknownInstrumentView']
 type ErrorBody = Schemas['ErrorView']
 
 /** A refusal from the server. Status 0 means no answer arrived, so the outcome is unknown. */
@@ -230,6 +237,39 @@ export const api = {
       client.GET('/v1/books/{bookId}/workspaces/{session}/files/{fileId}/reading', {
         params: { path: { bookId, session, fileId } },
         signal,
+      }),
+    ),
+
+  /** With the mapping and the instruments of today. The file stays as it arrived. */
+  readAgain: (bookId: string, session: string, fileId: string, version: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/workspaces/{session}/files/{fileId}/reading', {
+        params: { path: { bookId, session, fileId }, header: { 'Idempotency-Key': crypto.randomUUID(), 'If-Match': version } },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  instruments: (bookId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/instruments', { params: { path: { bookId } }, signal })),
+
+  knownInstrument: (bookId: string, instrumentId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/instruments/{instrumentId}', { params: { path: { bookId, instrumentId } }, signal })),
+
+  proposeInstrument: (bookId: string, body: InstrumentBody) =>
+    answer(
+      client.POST('/v1/books/{bookId}/instruments', {
+        params: { path: { bookId }, header: { 'Idempotency-Key': crypto.randomUUID() } },
+        body,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  confirmInstrument: (bookId: string, instrumentId: string, version: number, evidence: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/instruments/{instrumentId}/{version}/confirmations', {
+        params: { path: { bookId, instrumentId, version }, header: { 'Idempotency-Key': crypto.randomUUID() } },
+        body: { evidence },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       }),
     ),
 

@@ -13,6 +13,7 @@ Every command, from the offline calculators to backup and recovery. Run them fro
 - [Browser app](#browser-app)
 - [Investigating a run](#investigating-a-run)
 - [Approving and publishing](#approving-and-publishing)
+- [Instruments](#instruments)
 - [Exchange rates](#exchange-rates)
 - [Schedule, alerts and recovery](#schedule-alerts-and-recovery)
 - [Benchmark](#benchmark)
@@ -416,7 +417,7 @@ atlas mappings "Example organisation"
 
 Under **Session files** such an export is now added like any other file. Atlas recognises it by its columns, and asks if several mappings fit. **Files in another layout** shows each row as it was sent beside what Atlas made of it. If a row is rejected, the session waits until the export or the mapping is corrected. In a run, every source row leads to the row that was sent.
 
-A changed mapping needs a new version and a new activation. Files that wait in a session and were read with the version before have to be taken out and added again. What was imported stays as it is. To go back to an earlier version, activate it again. The operations are listed under [data integration](spec/05-data-integration.md#mapping).
+A changed mapping needs a new version and a new activation. Files that wait in a session and were read with the version before have to be read again with **Read again** under **Session files**. What was imported stays as it is. To go back to an earlier version, activate it again. The operations are listed under [data integration](spec/05-data-integration.md#mapping).
 
 ### On a page
 
@@ -431,6 +432,30 @@ Under **Mappings** the same can be done without writing a file. The source has t
 A mapping is for every book of the organisation. Saving and activating therefore need the Operations role on all of them. To see mappings, the role on one is enough. Samples are not stored, but the name and checksum of the one used to activate are kept with the evidence. To change a mapping, open it and save the next version. What is not saved is lost when the page is closed, and Atlas asks before a link leaves it.
 
 A mapping cannot be switched off without activating another version, and a draft cannot be deleted. **On the command line the two people are names that somebody typed**, and no sample is asked for. On the page they are the people who signed in.
+
+## Instruments
+
+One file calls a share by its ISIN, another by its ticker. Under **Instruments** Operations says which names belong together, so that they are one holding.
+
+1. **Propose an instrument**: its ID in Atlas, where it trades, and each name with its first and last day. If files with the Atlas columns already use an ID, take that one. It never changes.
+2. Another person opens it, compares it with evidence and confirms it.
+3. In the mapping of the export, set **Instrument id** to **Looked up by its name in the export**. Say whether the column holds an ISIN, a ticker, a FIGI or a code of the source. A ticker also needs its exchange.
+
+| Situation | What happens |
+|---|---|
+| A name is unknown | The row is rejected, and the name is listed under **Instruments**. Say which instrument it is, have it confirmed, then **Read again** under **Session files** |
+| A ticker changes | Propose a change: end the old name, and add the new one from the next day. The holding stays the same |
+| A ticker is used by another company later | Two instruments may have the same name at different times. The date of the row decides |
+| Two instruments have the name at the same time | Refused when it is proposed or confirmed |
+| A price is found by its ISIN | Refused. A price needs its exchange |
+| An instrument changes while a file waits | The file has to be read again. Finished imports and reports stay as they are |
+
+- **Rights:** instruments are for every book of the organisation, so changing them needs the Operations role on all of them.
+- **Incidents:** a scheduled book gets one for each unknown name in an open session.
+- **Limits:** files with the Atlas columns are not looked up, and every session still needs its instrument file. `preview-mapping` has no database, so it refuses such a mapping. Use the sample on the page instead.
+- **Going back to the release before:** it can read neither such a mapping nor a manifest made with one.
+
+The names are typed by people. Atlas does not check them with an exchange or a provider. The reasons are in [the decision](adr/0025-instruments.md).
 
 ## Exchange rates
 

@@ -424,6 +424,8 @@ class ApiIT extends ApiTestBase {
     String run = "/v1/books/{bookId}/runs/{runId}";
     assertEquals(new TreeSet<>(Set.of("/v1/me", "/v1/books", "/v1/books/{bookId}/manifests",
         "/v1/books/{bookId}/manifests/preview", "/v1/books/{bookId}/manifests/{manifestId}",
+        "/v1/books/{bookId}/instruments", "/v1/books/{bookId}/instruments/{instrumentId}",
+        "/v1/books/{bookId}/instruments/{instrumentId}/{version}/confirmations",
         "/v1/books/{bookId}/rates", "/v1/books/{bookId}/mappings", "/v1/books/{bookId}/mappings/tests", "/v1/books/{bookId}/mappings/{name}/{version}",
         "/v1/books/{bookId}/mappings/{name}/{version}/activations",
         "/v1/books/{bookId}/waiting", "/v1/books/{bookId}/workspaces", "/v1/books/{bookId}/workspaces/{session}",
@@ -472,13 +474,18 @@ class ApiIT extends ApiTestBase {
             "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"cash.csv\"\r\n\r\n"
                 + Files.readString(EXAMPLES.resolve("layouts/comma/control-cash.csv")) + "\r\n--x--\r\n")))
         .json().get("fileId").asText();
+    Reply proposed = operations.send("/v1/books/" + bookId + "/instruments", key(), null, Map.of("instrumentId", AAPL,
+        "name", "Apple", "assetClass", "EQUITY", "issuer", "Apple Inc.",
+        "listings", List.of(Map.of("venue", "XNAS", "currency", "USD", "priceUnit", "USD", "primary", true)),
+        "identifiers", List.of(Map.of("scheme", "ISIN", "value", AAPL, "validFrom", "2000-01-01"))));
+    assertEquals(201, proposed.status());
     for (String path : paths) {
       JsonNode get = api.get("paths").get(path).get("get");
       if (get == null || path.contains("/report")) {
         continue;
       }
       JsonNode schema = get.get("responses").get("200").get("content").elements().next().get("schema");
-      Session who = path.contains("/workspaces") || path.contains("/mappings") ? operations : analyst; // Collecting files is for Operations.
+      Session who = path.contains("/workspaces") || path.contains("/mappings") || path.startsWith("/v1/books/{bookId}/instruments") ? operations : analyst; // Collecting files is for Operations.
       Reply reply = who.get(path.replace("{bookId}", bookId).replace("{runId}", id).replace("{session}", "2025-01-03")
           .replace("{manifestId}", body.get("manifestId").asText()).replace("{instrumentId}", AAPL)
           .replace("{exceptionId}", "x1").replace("{scenarioId}", scenario).replace("{publicationId}", publication)

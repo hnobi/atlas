@@ -26,12 +26,12 @@ public final class ScheduleStore {
   public enum Kind {
     MISSING_INPUT, REFUSED_INPUT, INBOX_UNAVAILABLE, CALENDAR_ENDING, CALCULATION_LATE, CALCULATION_FAILED,
     RUN_BLOCKED, RUN_INVALID, IMPORT_REFUSED, RULES_REPLACED,
-    OPENING_SUPERSEDED, IMPORT_WAITING, RATE_MISSING, RATE_REPLACED;
+    OPENING_SUPERSEDED, IMPORT_WAITING, RATE_MISSING, RATE_REPLACED, INSTRUMENT_UNKNOWN;
 
     /** True if neither the missing sessions, the waiting imports nor the list of runs shows it. */
     boolean alone() {
       return this == REFUSED_INPUT || this == INBOX_UNAVAILABLE || this == CALENDAR_ENDING
-          || this == CALCULATION_LATE || this == IMPORT_REFUSED || aboutRates();
+          || this == CALCULATION_LATE || this == IMPORT_REFUSED || this == INSTRUMENT_UNKNOWN || aboutRates();
     }
 
     public boolean aboutRates() {

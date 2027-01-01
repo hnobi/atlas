@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { api, ApiError, type Import, type Incident, type RateIncident, type Run, type RunFilter } from '../api/client'
+import { api, ApiError, type Import, type Incident, type InstrumentIncident, type RateIncident, type Run, type RunFilter } from '../api/client'
 import { useBook } from '../App'
 import { pollDelay, reviewState, riskState, runState, utc } from '../format'
 import { keys, useSubject, WATCH_MS } from '../session'
@@ -125,8 +125,8 @@ export function RunsPage() {
         )
       )}
 
-      {waiting.data && waiting.data.incidents.length + waiting.data.rateIncidents.length > 0 && (
-        <Incidents incidents={waiting.data.incidents} rates={waiting.data.rateIncidents} />
+      {waiting.data && waiting.data.incidents.length + waiting.data.rateIncidents.length + waiting.data.instrumentIncidents.length > 0 && (
+        <Incidents incidents={waiting.data.incidents} rates={waiting.data.rateIncidents} unknown={waiting.data.instrumentIncidents} />
       )}
 
       <section aria-labelledby="waiting">
@@ -256,7 +256,7 @@ const RATES: Record<RateIncident['kind'], (i: RateIncident) => { title: string; 
   }),
 }
 
-function Incidents({ incidents, rates }: { incidents: Incident[]; rates: RateIncident[] }) {
+function Incidents({ incidents, rates, unknown }: { incidents: Incident[]; rates: RateIncident[]; unknown: InstrumentIncident[] }) {
   const all = [
     ...incidents.map((i) => ({ i, ...INCIDENTS[i.kind](i) })),
     ...rates.map((i) => ({ i, ...RATES[i.kind](i) })),
@@ -268,6 +268,12 @@ function Incidents({ incidents, rates }: { incidents: Incident[]; rates: RateInc
         {all.map(({ i, title, next }) => (
           <li key={i.id} className="notice bad">
             <strong>{i.runId ? <Link to={i.runId}>{title}</Link> : title}.</strong> {next}{' '}
+            <span className="quiet">Since {utc(i.openedAt)}</span>
+          </li>
+        ))}
+        {unknown.map((i) => (
+          <li key={i.id} className="notice bad">
+            <strong>Unknown instrument: {i.subject}.</strong> Operations has to say which instrument it is.{' '}
             <span className="quiet">Since {utc(i.openedAt)}</span>
           </li>
         ))}

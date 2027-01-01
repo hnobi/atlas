@@ -63,7 +63,7 @@ class MappingTest {
   }
 
   private static Reading read(Mapping mapping, String... rows) {
-    return Reading.of(mapping, file(HEADER + "\n" + String.join("\n", rows) + "\n"));
+    return Reading.of(mapping, file(HEADER + "\n" + String.join("\n", rows) + "\n"), Reading.Context.NONE);
   }
 
   private static String cell(Reading r, String column) {
@@ -108,7 +108,7 @@ class MappingTest {
       SourceFile export = SourceFile.read(LAYOUTS.resolve(layout + "/" + name + ".csv"));
       assertTrue(mapping.fits(export));
       assertEquals(Files.readString(Path.of("../example/batches/" + name + ".csv")),
-          new String(Reading.of(mapping, export).result().content(), StandardCharsets.UTF_8), name);
+          new String(Reading.of(mapping, export, Reading.Context.NONE).result().content(), StandardCharsets.UTF_8), name);
     }
   }
 
@@ -232,7 +232,7 @@ class MappingTest {
       format.putObject("footer").put("column", "Ref").putArray("values").add("Total");
     });
     Reading r = Reading.of(m, file("Account,1\n\n" + HEADER + "\na,03/01/2025 14:00,Buy,X,1,2,1,,\n" + HEADER
-        + "\n\nb,03/01/2025 14:00,Buy,X,1,2,1,,\nTotal,,,,2,,2,,\n"));
+        + "\n\nb,03/01/2025 14:00,Buy,X,1,2,1,,\nTotal,,,,2,,2,,\n"), Reading.Context.NONE);
     assertEquals(List.of("Repeated header", "Empty line", "Total"), r.skipped().stream().map(Reading.Row::skipped).toList());
     assertEquals(List.of(1, 4), r.origins());
     assertEquals(2, r.dataRows());
@@ -248,10 +248,10 @@ class MappingTest {
   @Test
   void anExportWithoutRowsIsReadAndOneWithoutAHeaderIsNot() throws Exception {
     Mapping m = activity(x -> {});
-    Reading r = Reading.of(m, file(HEADER + "\n"));
+    Reading r = Reading.of(m, file(HEADER + "\n"), Reading.Context.NONE);
     assertEquals(List.of(), r.rows());
     assertEquals(String.join(",", Role.ACTIVITY.columns()) + "\n", new String(r.result().content(), StandardCharsets.UTF_8));
-    assertThrows(InvalidInputException.class, () -> Reading.of(m, file("")));
+    assertThrows(InvalidInputException.class, () -> Reading.of(m, file(""), Reading.Context.NONE));
     assertFalse(m.fits(file("")));
   }
 
@@ -261,10 +261,10 @@ class MappingTest {
     assertEquals(List.of("Net", "Tax"), read(m).unused());
     assertEquals(List.of("Net", "Tax"), read(activity(x -> x.withArray("detect").add("Tax"))).unused(),
         "recognising an export by a column is not using it");
-    InvalidInputException e = assertThrows(InvalidInputException.class, () -> Reading.of(m, file("Ref,Action,When\n")));
+    InvalidInputException e = assertThrows(InvalidInputException.class, () -> Reading.of(m, file("Ref,Action,When\n"), Reading.Context.NONE));
     assertTrue(e.getMessage().contains("no column Paper"), e.getMessage());
-    assertThrows(InvalidInputException.class, () -> Reading.of(m, file(HEADER + ",Price\n")));
-    assertEquals(List.of("Net", "Tax", "Net"), Reading.of(m, file(HEADER + ",Net\n")).unused());
+    assertThrows(InvalidInputException.class, () -> Reading.of(m, file(HEADER + ",Price\n"), Reading.Context.NONE));
+    assertEquals(List.of("Net", "Tax", "Net"), Reading.of(m, file(HEADER + ",Net\n"), Reading.Context.NONE).unused());
   }
 
   @Test
@@ -292,9 +292,9 @@ class MappingTest {
     SourceFile old = SourceFile.of(text.getBytes(Charset.forName("windows-1252")));
     Consumer<ObjectNode> fee = replaced("fee", "{\"from\": \"Gebühr\"}");
     Mapping right = activity(fee.andThen(x -> ((ObjectNode) x.get("format")).put("encoding", "WINDOWS-1252")));
-    assertEquals("1", cell(Reading.of(right, old), "fee"));
+    assertEquals("1", cell(Reading.of(right, old, Reading.Context.NONE), "fee"));
     assertFalse(activity(fee).fits(old));
-    assertThrows(InvalidInputException.class, () -> Reading.of(activity(fee), old));
+    assertThrows(InvalidInputException.class, () -> Reading.of(activity(fee), old, Reading.Context.NONE));
   }
 
   @Test
@@ -391,7 +391,7 @@ class MappingTest {
         canonical.append(values.stream().map(v -> v.contains(",") ? quote(v) : v).collect(Collectors.joining(",", "", "\n")));
         export.append(header.stream().map(h -> quote(shown.get(h))).collect(Collectors.joining(String.valueOf(delimiter), "", "\r\n")));
       }
-      Reading r = Reading.of(Mapping.read(SourceFile.of(JSON.writeValueAsBytes(mapping))), file(export.toString()));
+      Reading r = Reading.of(Mapping.read(SourceFile.of(JSON.writeValueAsBytes(mapping))), file(export.toString()), Reading.Context.NONE);
       assertEquals(canonical.toString(), new String(r.result().content(), StandardCharsets.UTF_8), role + " seed " + seed);
       assertEquals(List.of("Other"), r.unused());
     }

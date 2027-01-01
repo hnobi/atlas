@@ -1,6 +1,8 @@
 # Financial instrument master
 
-Today each set brings its own instrument file, and `instrument_id` is whatever the sender writes. That works for one source. With two, the same share can arrive as an ISIN and as a ticker and be counted as two holdings, which understates its weight.
+A source may call a share by its ISIN, its ticker or its own code. If Atlas took each name as it is, one share could be counted as two holdings, which understates its weight.
+
+**Built:** instruments with listings and dated names, proposed by one person and confirmed by another, and their lookup in a [mapping](05-data-integration.md#mapping). **Not built:** issuers as entities of their own, classifications, corporate actions, trading calendars and trading dates of a listing.
 
 ## Model
 
@@ -22,7 +24,7 @@ erDiagram
 | Identifier | Scheme (ISIN, ticker with MIC, FIGI, provider code), value, source, valid from and to |
 | Classification | Scheme, sector, industry, source, valid from and to |
 
-Every row has effective dates and a recorded time. A change adds a row.
+A name has its first and last day. A change adds a version of the whole instrument, and the latest confirmed one applies. The reasons are in [decision 0025](../adr/0025-instruments.md).
 
 ## Rules
 
@@ -31,10 +33,12 @@ Every row has effective dates and a recorded time. A change adds a row.
 | N1 | A position is held in an instrument. A price belongs to a listing |
 | N2 | An ISIN identifies the security, not the exchange or currency. It alone never selects a price |
 | N3 | An identifier resolves on a date. Two matches are an error for a person, never a guess |
-| N4 | An unknown identifier opens an incident with the raw text. Nothing is created automatically |
+| N4 | An unknown identifier rejects its row and is listed with its raw text. A scheduled book gets an incident. Nothing is created automatically |
 | N5 | One person proposes a new or changed instrument, and another confirms it |
 | N6 | Each set pins the instrument versions it used |
-| N7 | Method 1 sets keep their own instrument file |
+| N7 | Sets of methods 1 and 2 keep their own instrument file |
+| N8 | A position has the name of its day. An event may also have a name of a later day, up to the session |
+| N9 | A price is taken from the primary listing, in its currency |
 
 Sector and country schemes may be licensed. A firm's own classification can be loaded as a file. Atlas ships none.
 

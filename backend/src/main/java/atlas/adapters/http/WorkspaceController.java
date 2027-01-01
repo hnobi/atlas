@@ -100,6 +100,15 @@ class WorkspaceController {
     return ReadingView.of(workspaces.reading(user.getSubject(), bookId, session, fileId));
   }
 
+  /** Reads the stored file once more, after its mapping or an instrument has changed. */
+  @PostMapping("/{session}/files/{fileId}/reading")
+  ResponseEntity<SessionFilesView> readAgain(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
+      @PathVariable LocalDate session, @PathVariable UUID fileId, @RequestHeader("Idempotency-Key") String key,
+      @RequestHeader(name = "If-Match", required = false) String version) {
+    checked(key); // Required of every POST. Sent twice, the second is refused, because the first changed the version.
+    return answer(workspaces.readAgain(user.getSubject(), bookId, session, fileId, version(version)));
+  }
+
   @PutMapping(path = "/{session}/files/{fileId}", consumes = MediaType.APPLICATION_JSON_VALUE)
   ResponseEntity<SessionFilesView> declare(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId,
       @PathVariable LocalDate session, @PathVariable UUID fileId,

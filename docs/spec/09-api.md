@@ -40,9 +40,10 @@ Today the file has 34 operations and 58 schemas, and no summary, description, ex
 | `…/mappings/{name}/{version}/activations` | Use a version, if it reads a sample. **Built** | Another person with the same role on every book |
 | `/v1/books/{id}/workspaces`, `…/{session}` | What is being collected, what is missing, check, confirm. **Built** | Operations |
 | `/v1/books/{id}/workspaces/{session}/files` | Upload one file, state its details, take it out. **Built** | Operations |
-| `…/files/{file}/reading` | How an export in another layout was read, row by row. **Built** | Operations |
+| `…/files/{file}/reading` | How an export in another layout was read, row by row. `POST` reads it again. **Built** | Operations |
 | `/v1/books/{id}/runs/{run}/source-row` | One row of an input file, and the row of the export it was made from. **Built** | Readers |
-| `/v1/instruments` | Search, propose, confirm | Operations |
+| `/v1/books/{id}/instruments`, `…/{instrument}` | List with the names that wait, versions, propose. **Built** | Operations. To propose, on every book of the organisation |
+| `…/instruments/{instrument}/{version}/confirmations` | Confirm with evidence. **Built** | Another person with the same role on every book |
 | `/v1/books/{id}/rates` | The rates the organisation collects, day by day, with closed and missing days. **Built** | Readers |
 | `/v1/market/prices` | Read observations | Any role that reads the book |
 | `/v1/books/{id}/overview` | Everything the overview page needs | Readers |

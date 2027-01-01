@@ -7,6 +7,7 @@ import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.InvestigationStore.Scenario;
+import atlas.adapters.InstrumentStore;
 import atlas.adapters.MappingStore;
 import atlas.adapters.RateStore;
 import atlas.adapters.ReviewStore.EarlierRejection;
@@ -14,6 +15,7 @@ import atlas.adapters.ReviewStore.Publication;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
 import atlas.adapters.ScheduleStore.Incident;
+import atlas.adapters.ScheduleStore.Kind;
 import atlas.adapters.SourceStore.Strength;
 import atlas.adapters.WorkspaceStore.Used;
 import atlas.adapters.http.ApiErrors.ProblemView;
@@ -22,6 +24,7 @@ import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
 import atlas.application.BookService.SourceRow;
+import atlas.application.InstrumentService;
 import atlas.application.MappingService;
 import atlas.application.RateService;
 import atlas.application.ReviewService.Review;
@@ -29,6 +32,8 @@ import atlas.application.WorkspaceService.Checked;
 import atlas.application.WorkspaceService.Detail;
 import atlas.application.WorkspaceService.Overview;
 import atlas.application.WorkspaceService.ReadExport;
+import atlas.domain.Security;
+import atlas.domain.Security.Name;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
 import atlas.ingestion.Problem;
@@ -118,12 +123,20 @@ final class Views {
     }
   }
 
+  /** A name in a file of this session that leads to no instrument. Apart from the others for the same reason. */
+  record InstrumentIncidentView(UUID id, String subject, LocalDate session, Instant openedAt) {
+    static InstrumentIncidentView of(Incident i) {
+      return new InstrumentIncidentView(i.id(), i.subject(), i.session(), i.openedAt().toInstant());
+    }
+  }
+
   record WaitingView(List<LocalDate> missingSessions, List<ImportView> imports, List<IncidentView> incidents,
-      List<RateIncidentView> rateIncidents) {
+      List<RateIncidentView> rateIncidents, List<InstrumentIncidentView> instrumentIncidents) {
     static WaitingView of(BookService.Waiting w) {
       return new WaitingView(w.missingSessions(), w.imports().stream().map(ImportView::of).toList(),
-          w.incidents().stream().filter(i -> !i.kind().aboutRates()).map(IncidentView::of).toList(),
-          w.incidents().stream().filter(i -> i.kind().aboutRates()).map(RateIncidentView::of).toList());
+          w.incidents().stream().filter(i -> !i.kind().aboutRates() && i.kind() != Kind.INSTRUMENT_UNKNOWN).map(IncidentView::of).toList(),
+          w.incidents().stream().filter(i -> i.kind().aboutRates()).map(RateIncidentView::of).toList(),
+          w.incidents().stream().filter(i -> i.kind() == Kind.INSTRUMENT_UNKNOWN).map(InstrumentIncidentView::of).toList());
     }
   }
 
@@ -194,8 +207,11 @@ final class Views {
     }
   }
 
-  /** How a file in another layout was read. Not current means that another version of the mapping is active now. */
-  record FileReadingView(String mapping, int rowsSent, int rowsRejected, boolean current) {}
+  /**
+   * How a file in another layout was read. Not current means that another version of the mapping or of an instrument
+   * is in use now. Instruments are the versions that were found by their identifiers.
+   */
+  record FileReadingView(String mapping, int rowsSent, int rowsRejected, boolean current, List<String> instruments) {}
 
   record MadeRow(List<String> values) {}
 
@@ -258,7 +274,8 @@ final class Views {
           u.file().uploadedBy(), u.file().receivedAt(), u.file().arrivedBefore(), u.declaration().producingSystem(),
           u.declaration().exportId(), u.declaration().exportedAt(), u.declaration().rowCount(),
           u.declaration().complete(), u.declaration().completeConfirmedBy(), u.read() == null ? null
-              : new FileReadingView(u.read().mapping(), u.read().rowsSent(), u.read().rowsRejected(), u.read().current()));
+              : new FileReadingView(u.read().mapping(), u.read().rowsSent(), u.read().rowsRejected(), u.read().current(),
+                  u.read().instruments()));
     }
   }
 
@@ -319,6 +336,67 @@ final class Views {
       return new MappingTestView(t.sample().columns().stream()
           .map(c -> new SampleColumnView(c.name(), c.values(), c.more())).toList(), t.sample().rows(), t.problem(),
           t.read() == null ? null : ReadingView.of(t.read()));
+    }
+  }
+
+  /** The price unit is the currency, or GBX for prices in pence. Exactly one listing is the primary one. */
+  record ListingView(String venue, String currency, String priceUnit, boolean primary) {}
+
+  /** A ticker has a venue, and a source code has a source. Both days count. */
+  record IdentifierView(@Schema(allowableValues = {"ISIN", "TICKER", "FIGI", "SOURCE_CODE"}) String scheme, String value,
+      @Nullable String venue, @Nullable String source, LocalDate validFrom, @Nullable LocalDate validTo) {}
+
+  /** Nobody uses a version before somebody has confirmed it. */
+  record InstrumentVersionView(int version, String name, @Schema(allowableValues = {"EQUITY", "ETF"}) String assetClass,
+      String issuer, @Nullable String country, List<ListingView> listings, List<IdentifierView> identifiers,
+      String proposedBy, Instant proposedAt, @Nullable String confirmedBy, @Nullable Instant confirmedAt,
+      @Nullable String evidence) {
+    static InstrumentVersionView of(InstrumentStore.Entry e) {
+      Security s = e.version().security();
+      InstrumentStore.Confirmation k = e.confirmation();
+      return new InstrumentVersionView(e.version().number(), s.name(), s.assetClass().name(), s.issuer(), s.country(),
+          s.listings().stream().map(l -> new ListingView(l.venue(), l.currency(), l.priceUnit(), l.primary())).toList(),
+          s.identifiers().stream().map(i -> new IdentifierView(i.name().scheme().name(), i.name().value(),
+              i.name().venue(), i.name().source(), i.validFrom(), i.validTo())).toList(),
+          e.proposedBy(), e.proposedAt(), k == null ? null : k.by(), k == null ? null : k.at(), k == null ? null : k.evidence());
+    }
+  }
+
+  /** Current is the version in use, and proposed a later one that waits for another person. */
+  record InstrumentItemView(String instrumentId, @Nullable InstrumentVersionView current,
+      @Nullable InstrumentVersionView proposed) {
+    static InstrumentItemView of(InstrumentService.Item i) {
+      return new InstrumentItemView((i.current() == null ? i.proposed() : i.current()).version().security().id(),
+          i.current() == null ? null : InstrumentVersionView.of(i.current()),
+          i.proposed() == null ? null : InstrumentVersionView.of(i.proposed()));
+    }
+  }
+
+  /** A name in a file of an open session. Found means that an instrument has it now, so the file can be read again. */
+  record UnknownInstrumentView(@Schema(allowableValues = {"ISIN", "TICKER", "FIGI", "SOURCE_CODE"}) String scheme,
+      String value, @Nullable String venue, @Nullable String source, LocalDate day, LocalDate session, String file,
+      boolean found) {
+    static UnknownInstrumentView of(InstrumentService.Unknown u) {
+      Name n = u.waiting().name();
+      return new UnknownInstrumentView(n.scheme().name(), n.value(), n.venue(), n.source(), u.waiting().day(),
+          u.waiting().session(), u.waiting().file(), u.found());
+    }
+  }
+
+  /** May change is false if the person does not have the Operations role on every book of the organisation. */
+  record InstrumentsView(List<InstrumentItemView> items, List<UnknownInstrumentView> unknown, List<String> sources,
+      boolean mayChange) {
+    static InstrumentsView of(InstrumentService.Overview o) {
+      return new InstrumentsView(o.items().stream().map(InstrumentItemView::of).toList(),
+          o.unknown().stream().map(UnknownInstrumentView::of).toList(), o.sources(), o.mayChange());
+    }
+  }
+
+  /** The latest version comes first. */
+  record InstrumentView(String instrumentId, List<InstrumentVersionView> versions, boolean mayChange) {
+    static InstrumentView of(InstrumentService.History h) {
+      return new InstrumentView(h.versions().getFirst().version().security().id(),
+          h.versions().stream().map(InstrumentVersionView::of).toList(), h.mayChange());
     }
   }
 

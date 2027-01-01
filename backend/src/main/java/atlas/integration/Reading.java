@@ -3,11 +3,16 @@ package atlas.integration;
 import static atlas.domain.InvalidInputException.require;
 
 import atlas.domain.InvalidInputException;
+import atlas.domain.Securities;
+import atlas.domain.Security.Name;
 import atlas.ingestion.CsvReader;
 import atlas.ingestion.CsvRecord;
 import atlas.ingestion.Limits;
 import atlas.ingestion.SourceFile;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -23,7 +28,18 @@ import org.jspecify.annotations.Nullable;
  * rejected, or was passed over for a reason that is named. The result is only usable if no row was rejected.
  */
 public record Reading(List<String> columns, List<String> unused, List<Row> rows, SourceFile result,
-    List<Integer> origins) {
+    List<Integer> origins, List<Securities.Version> instruments, List<Unresolved> unresolved) {
+  /**
+   * What instruments are looked up in. The session is null for a sample that belongs to none, and the zone is that of
+   * the exchange.
+   */
+  public record Context(Securities known, @Nullable LocalDate session, ZoneId zone) {
+    public static final Context NONE = new Context(Securities.NONE, null, ZoneOffset.UTC);
+  }
+
+  /** A name in the export that leads to no instrument on this day, or to several. */
+  public record Unresolved(int row, Name name, LocalDate day, boolean several) {}
+
   /** Counted from 1 after the header. */
   public record Row(int number, int line, List<String> cells, List<Map<String, String>> results,
       List<Cause> causes, @Nullable String skipped) {}
@@ -36,6 +52,8 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
     unused = List.copyOf(unused);
     rows = List.copyOf(rows);
     origins = List.copyOf(origins);
+    instruments = List.copyOf(instruments);
+    unresolved = List.copyOf(unresolved);
   }
 
   public List<Row> rejected() {
@@ -51,7 +69,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
     return rows.size() - skipped().size();
   }
 
-  public static Reading of(Mapping mapping, SourceFile file) {
+  public static Reading of(Mapping mapping, SourceFile file, Context context) {
     Mapping.Format format = mapping.format();
     List<CsvRecord> records = records(mapping.format(), file);
     List<String> header = records.get(format.headerRow() - 1).fields();
@@ -66,6 +84,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
     List<Row> rows = new ArrayList<>();
     List<Integer> origins = new ArrayList<>();
     Map<List<String>, Integer> seen = new HashMap<>();
+    Resolver resolver = new Resolver(mapping, context);
     StringBuilder out = new StringBuilder(line(mapping.role().columns()));
     for (CsvRecord record : records.subList(format.headerRow(), records.size())) {
       int number = rows.size() + 1;
@@ -84,7 +103,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
           skipped = "Total";
         } else {
           int occurrence = seen.merge(cells, 1, Integer::sum);
-          results.addAll(apply(mapping, values, occurrence, origins.size(), causes));
+          results.addAll(apply(mapping, values, occurrence, origins.size(), causes, resolver.at(number)));
         }
       }
       if (causes.isEmpty()) {
@@ -98,7 +117,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
       rows.add(new Row(number, record.line(), cells, results, causes, skipped));
     }
     return new Reading(header, header.stream().filter(c -> !used.contains(c)).toList(), rows,
-        SourceFile.of(out.toString().getBytes(StandardCharsets.UTF_8)), origins);
+        SourceFile.of(out.toString().getBytes(StandardCharsets.UTF_8)), origins, resolver.used(), resolver.unresolved());
   }
 
   /** One row of an export with the names of its columns. */
@@ -121,7 +140,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
   }
 
   private static List<Map<String, String>> apply(Mapping mapping, Map<String, String> values, int occurrence,
-      int before, List<Cause> causes) {
+      int before, List<Cause> causes, Resolver resolver) {
     List<Map<String, String>> results = new ArrayList<>();
     boolean known = false;
     for (Mapping.Rule rule : mapping.rules()) {
@@ -145,6 +164,13 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
           made.put(column, rule.columns().get(column).make(row));
         } catch (InvalidInputException e) {
           causes.add(new Cause(column, e.getMessage()));
+        }
+      }
+      if (rule.columns().get("instrument_id") instanceof Cell.Identified cell) {
+        try {
+          made.put("instrument_id", resolver.find(cell, row, made));
+        } catch (InvalidInputException e) {
+          causes.add(new Cause("instrument_id", e.getMessage()));
         }
       }
       results.add(made);

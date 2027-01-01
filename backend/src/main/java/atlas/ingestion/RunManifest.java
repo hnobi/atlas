@@ -77,6 +77,9 @@ public record RunManifest(
           .put("mapping_version", b.mappingVersion());
       if (b.original() != null) {
         decided.put("mapping_sha256", b.original().mappingSha256());
+        if (!b.original().instruments().isEmpty()) {
+          b.original().instruments().forEach(decided.putArray("instruments")::add);
+        }
       }
       if (b.completeConfirmedBy() != null) {
         decided.put("complete_confirmed_by", b.completeConfirmedBy());
@@ -146,7 +149,7 @@ public record RunManifest(
     JsonNode decided = node.get("decided");
     String decision = where + ".decided";
     requireOnly(decided, Set.of("role", "session", "producing_system", "mapping_version", "mapping_sha256",
-        "complete_confirmed_by"), decision);
+        "instruments", "complete_confirmed_by"), decision);
     JsonNode observed = node.get("observed");
     String observation = where + ".observed";
     requireOnly(observed, Set.of("name", "sha256", "received_at", "row_count", "original"), observation);
@@ -167,6 +170,7 @@ public record RunManifest(
   private static BatchManifest.@Nullable Original original(JsonNode decided, JsonNode observed, String where) {
     require(decided.has("mapping_sha256") == observed.has("original"),
         where + " must name both the original and its mapping, or neither");
+    require(!decided.has("instruments") || observed.has("original"), where + " names instruments without an original");
     if (!observed.has("original")) {
       return null;
     }
@@ -174,7 +178,19 @@ public record RunManifest(
     String place = where + ".observed.original";
     requireOnly(original, Set.of("sha256", "row_count"), place);
     return new BatchManifest.Original(label(original, "sha256", place), rows(original, place),
-        label(decided, "mapping_sha256", where + ".decided"));
+        label(decided, "mapping_sha256", where + ".decided"), instruments(decided, where + ".decided"));
+  }
+
+  private static List<String> instruments(JsonNode decided, String where) {
+    List<String> names = new ArrayList<>();
+    if (decided.has("instruments")) {
+      for (JsonNode n : array(decided, "instruments", where)) {
+        require(n.isTextual() && !n.textValue().isBlank(), where + ".instruments must hold strings");
+        names.add(n.textValue());
+      }
+      require(!names.isEmpty(), where + ".instruments is left out if there are none");
+    }
+    return names;
   }
 
   private static int rows(JsonNode node, String where) {

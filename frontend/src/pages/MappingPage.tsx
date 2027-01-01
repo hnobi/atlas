@@ -138,7 +138,7 @@ function Activate({ mapping, definition, used }: { mapping: MappingVersion; defi
           <p id="evidence-help" className="quiet">
             Who authorised the sample, and where its columns, time zone, signs and fees are written down.
           </p>
-          <p>{used ? `Version ${used} is in use and will be replaced. Files that wait in a session have to be added again.` : 'No version of this mapping is in use yet.'}</p>
+          <p>{used ? `Version ${used} is in use and will be replaced. Files that wait in a session have to be read again.` : 'No version of this mapping is in use yet.'}</p>
           <button type="submit" className="primary" disabled={!reads || !evidence.trim() || activate.isPending}>
             {activate.isPending ? 'Activating…' : `Activate version ${mapping.version}`}
           </button>

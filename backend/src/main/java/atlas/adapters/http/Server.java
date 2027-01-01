@@ -5,6 +5,7 @@ import static atlas.domain.InvalidInputException.require;
 import atlas.adapters.BookStore;
 import atlas.adapters.Database;
 import atlas.adapters.Rights;
+import atlas.application.InstrumentService;
 import atlas.application.MappingService;
 import atlas.application.BookService;
 import atlas.adapters.Alerts;
@@ -137,7 +138,8 @@ public final class Server implements AutoCloseable {
 
   @Configuration(proxyBeanMethods = false)
   @EnableAutoConfiguration
-  @Import({SecurityConfiguration.class, ApiController.class, ReviewController.class, WorkspaceController.class, MappingController.class, RateController.class, ApiErrors.class, TraceFilter.class,
+  @Import({SecurityConfiguration.class, ApiController.class, ReviewController.class, WorkspaceController.class, MappingController.class,
+      InstrumentController.class, RateController.class, ApiErrors.class, TraceFilter.class,
       Health.class, WebApp.class, OpenApi.class})
   static class Application {
     @Bean
@@ -158,6 +160,11 @@ public final class Server implements AutoCloseable {
     @Bean
     MappingService mappingService(Database database) {
       return new MappingService(database);
+    }
+
+    @Bean
+    InstrumentService instrumentService(Database database) {
+      return new InstrumentService(database);
     }
 
     @Bean
