@@ -26,12 +26,16 @@ public final class ScheduleStore {
   public enum Kind {
     MISSING_INPUT, REFUSED_INPUT, INBOX_UNAVAILABLE, CALENDAR_ENDING, CALCULATION_LATE, CALCULATION_FAILED,
     RUN_BLOCKED, RUN_INVALID, IMPORT_REFUSED, RULES_REPLACED,
-    OPENING_SUPERSEDED, IMPORT_WAITING;
+    OPENING_SUPERSEDED, IMPORT_WAITING, RATE_MISSING, RATE_REPLACED;
 
     /** True if neither the missing sessions, the waiting imports nor the list of runs shows it. */
     boolean alone() {
       return this == REFUSED_INPUT || this == INBOX_UNAVAILABLE || this == CALENDAR_ENDING
-          || this == CALCULATION_LATE || this == IMPORT_REFUSED;
+          || this == CALCULATION_LATE || this == IMPORT_REFUSED || aboutRates();
+    }
+
+    public boolean aboutRates() {
+      return this == RATE_MISSING || this == RATE_REPLACED;
     }
   }
 
@@ -179,7 +183,7 @@ public final class ScheduleStore {
             r.getObject("latest_import", OffsetDateTime.class))).orElseThrow();
   }
 
-  /** Latency covers the runs finished in the last day. */
+  /** Latency covers the runs finished in the last day. Of the downloads only the latest counts, and only if it failed. */
   public static Health health(Connection c, Instant now) throws SQLException {
     return one(c, """
         select count(*) filter (where j.state = 'QUEUED') as queued,
@@ -188,7 +192,12 @@ public final class ScheduleStore {
           count(*) filter (where j.state = 'RUNNING' and j.lease_until < ?) as expired,
           count(*) filter (where j.attempts > 1) as retried,
           count(*) filter (where j.state = 'FAILED'
-            and not exists (select 1 from run later where later.supersedes_id = r.id)) as failed,
+            and not exists (select 1 from run later where later.supersedes_id = r.id))
+            + (select count(*) from (select distinct on (organisation_id) state, rate_collection_id from job
+              where kind = 'RATES' order by organisation_id, queue_position desc) d where d.state = 'FAILED'
+              and exists (select 1 from rate_collection k where k.id = d.rate_collection_id and not exists (
+                select 1 from rate_collection n where n.organisation_id = k.organisation_id and n.id > k.id)))
+            as failed,
           percentile_cont(0.5) within group (order by extract(epoch from s.computed_at - r.recorded_at))
             filter (where s.computed_at > ?::timestamptz - interval '1 day') as median,
           max(extract(epoch from s.computed_at - r.recorded_at))

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router'
 import { api, type Book, type RunDetail } from '../api/client'
 import { useBook } from '../App'
-import { digits, money, pollDelay, reviewState, riskState, runState, toPercent } from '../format'
+import { digits, money, pollDelay, reviewState, riskState, runState, toPercent, utc } from '../format'
 import { keys, useSubject } from '../session'
 import { Badge, Fact, Failure, Loading, PageTitle } from '../ui'
 import { TimingFacts } from './Timing'
@@ -124,6 +124,13 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
           run used. Import its files again with the policy and calendar that apply.
         </p>
       )}
+      {run.replacedRates.map((r) => (
+        <p key={`${r.day} ${r.currency}`} className="notice bad">
+          <strong>Exchange rate changed.</strong> This run used {r.used} {r.currency} for 1 EUR on {r.day}. The European
+          Central Bank changed it to {r.now}, and Atlas noticed at {utc(r.changedAt)}. The figures here are as they were.
+          Import the files again with the new rate to replace them.
+        </p>
+      ))}
       {run.openingSuperseded && (
         <p className="notice bad">
           <strong>Opens from an outdated close.</strong> An earlier session was corrected, needs importing again or is

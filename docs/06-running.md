@@ -13,6 +13,7 @@ Every command, from the offline calculators to backup and recovery. Run them fro
 - [Browser app](#browser-app)
 - [Investigating a run](#investigating-a-run)
 - [Approving and publishing](#approving-and-publishing)
+- [Exchange rates](#exchange-rates)
 - [Schedule, alerts and recovery](#schedule-alerts-and-recovery)
 - [Benchmark](#benchmark)
 
@@ -430,6 +431,33 @@ Under **Mappings** the same can be done without writing a file. The source has t
 A mapping is for every book of the organisation. Saving and activating therefore need the Operations role on all of them. To see mappings, the role on one is enough. Samples are not stored, but the name and checksum of the one used to activate are kept with the evidence. To change a mapping, open it and save the next version. What is not saved is lost when the page is closed, and Atlas asks before a link leaves it.
 
 A mapping cannot be switched off without activating another version, and a draft cannot be deleted. **On the command line the two people are names that somebody typed**, and no sample is asked for. On the page they are the people who signed in.
+
+## Exchange rates
+
+Atlas can download the euro reference rates for dollars and pounds from the European Central Bank. It asks nobody until this is turned on:
+
+```sh
+atlas collect-rates "Example organisation" 2024-12-20
+```
+
+From then on `atlas serve` contacts `data-api.ecb.europa.eu` by itself, and so does `atlas check`. Each request holds the two currencies and the days, and nothing about you. The European Central Bank sees your internet address. `atlas stop-rates "Example organisation"` ends it, and what was downloaded stays.
+
+**Exchange rates** in the browser shows a month at a time. A day has its rates or the reason for none:
+
+| State | Meaning |
+|---|---|
+| Closed, no rate | A weekend, or a day on which the payment system TARGET is closed |
+| Missing | There should be a rate. Atlas asks every half hour and fills nothing in |
+| Not published yet | The rates come around 16:00 in Frankfurt |
+| Not collected | Before the first day, or while this was off |
+
+- **Changed rates:** each download goes back 30 days and compares. A changed rate is added and the earlier one stays visible. Runs whose files hold the earlier one are marked, and their figures stay as they were. To compare older days too, run `collect-rates` again.
+- **Incidents:** a scheduled book gets one if a rate is missing two hours before its files are due, and one for each current run that used a changed rate.
+- **Health:** `atlas status` counts the latest download as a failed job if it failed.
+- **Going back to the release before:** it does not know these two kinds of incidents. Run `stop-rates` and then `atlas check` first, which closes them.
+- **Use:** reports still take their rates from their own files. The downloaded ones are for comparison.
+
+The European Central Bank publishes these rates for information only. The reasons are in [the decision](adr/0024-ecb-rates.md).
 
 ## Registered sources
 

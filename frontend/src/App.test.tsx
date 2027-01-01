@@ -34,7 +34,7 @@ const timing = {
 }
 const run = (submittedBy: string) => ({
   id: submittedBy, openingDate: '2025-01-02', closingDate: '2025-01-03', knowledgeCutoff: '2025-01-04T08:00:00Z',
-  revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false, openingRejected: false, rulesReplaced: false, sessionRemoved: false,
+  revision: 1, job: 'SUCCEEDED', data: 'BLOCKED', risk: 'PROVISIONAL', openingSuperseded: false, openingRejected: false, rulesReplaced: false, sessionRemoved: false, rateReplaced: false,
   recordedAt: '2025-01-04T09:00:00Z', method: 1, submittedBy, timing,
 })
 const waitingImport = {
@@ -73,8 +73,8 @@ test('an answer for the previous book that arrives late is not shown', async () 
   let answerA = (_: Response) => {}
   serve({
     'GET /v1/books': { items: [book('a'), book('b')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [] },
-    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
+    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
     'GET /v1/books/a/runs': () => new Promise<Response>((resolve) => (answerA = resolve)),
     'GET /v1/books/b/runs': { items: [run('person of b')] },
   })
@@ -91,8 +91,8 @@ test('an answer for the previous book that arrives late is not shown', async () 
 test('the previous book is not shown while the next one loads', async () => {
   serve({
     'GET /v1/books': { items: [book('a'), book('b')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [] },
-    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
+    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('person of a')] },
     'GET /v1/books/b/runs': () => new Promise<Response>(() => {}),
   })
@@ -106,7 +106,7 @@ test('the previous book is not shown while the next one loads', async () => {
 test('changing a filter never leaves the old rows under the new filter', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -120,7 +120,7 @@ test('changing a filter never leaves the old rows under the new filter', async (
 test('when the session ends, everything private disappears', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -135,7 +135,7 @@ test('when the session ends, everything private disappears', async () => {
 test('after silence, trying again repeats the same request with the same key', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [], rateIncidents: [] },
     'GET /v1/books/a/runs': { items: [] },
     'POST /v1/books/a/runs': () => Promise.reject(new TypeError('network')),
   })
@@ -154,7 +154,7 @@ test('after silence, trying again repeats the same request with the same key', a
 test('a stale book is explained and nothing is retried by itself', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: ['2025-01-07'], incidents: [], imports: [waitingImport] },
+    'GET /v1/books/a/waiting': { missingSessions: ['2025-01-07'], incidents: [], rateIncidents: [], imports: [waitingImport] },
     'GET /v1/books/a/runs': { items: [] },
     'POST /v1/books/a/runs': async () => json({ code: 'BOOK_REVISION_STALE', message: 'x', traceId: 't' }, 409),
   })
@@ -168,7 +168,7 @@ test('a stale book is explained and nothing is retried by itself', async () => {
 test('only the right role is offered an action', async () => {
   serve({
     'GET /v1/books': { items: [book('a', ['REVIEWER'])] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [], rateIncidents: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -212,7 +212,7 @@ test('a rejected cell is marked in words, and an unreadable file has no rows', (
 
 const detail = (id: string, changes = {}) => ({
   ...run('ana'), id, data: 'READY_FOR_REVIEW', risk: 'CLEAR', review: 'DRAFT', currency: 'GBP', openingValue: '100.00',
-  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], largeFlows: [], independence: [], unstated: [], ...changes,
+  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], largeFlows: [], independence: [], unstated: [], replacedRates: [], ...changes,
 })
 const line = { label: 'fill-9', calculation: '1 × (2 − 3)', usd: '-1.00', gbp: '-0.80', sources: [{ file: 'activity.csv', row: 4, line: 5 }] }
 const bridge = {
@@ -684,6 +684,10 @@ test('a late session is shown once, as an incident, and other alerts say what to
         incident('2025-01-03', 'MISSING_INPUT', { session: '2025-01-03' }),
         incident('r9', 'RUN_BLOCKED', { session: '2025-01-02', runId: 'r9' }),
       ],
+      rateIncidents: [
+        incident('m', 'RATE_MISSING', { session: '2025-01-06' }),
+        incident('c', 'RATE_REPLACED', { session: '2025-01-07', runId: 'r8' }),
+      ],
     },
   })
   open('/books/a/runs')
@@ -691,6 +695,8 @@ test('a late session is shown once, as an incident, and other alerts say what to
   expect(screen.queryByText(/Nothing has been imported for/)).toBeNull()
   expect(screen.queryByText(/no session is missing/)).toBeNull()
   expect(screen.getByText(/inbox folder “monday” was refused/)).toBeTruthy()
+  expect(screen.getByText('There is no exchange rate for 2025-01-06.')).toBeTruthy()
+  expect(screen.getByRole('link', { name: /2025-01-07 used an exchange rate that was changed/ }).getAttribute('href')).toBe('/books/a/runs/r8')
   expect(screen.getByRole('link', { name: /2025-01-02 is blocked/ }).getAttribute('href')).toBe('/books/a/runs/r9')
 })
 
@@ -712,6 +718,7 @@ test('a run of a date that is no longer a session has no action, and refused imp
       incidents: ['IMPORT_REFUSED', 'RULES_REPLACED', 'OPENING_SUPERSEDED', 'IMPORT_WAITING'].map((kind) => ({
         id: kind, kind, subject: kind, session: '2025-01-06', openedAt: '2025-01-07T03:00:00Z',
       })),
+      rateIncidents: [],
     },
   })
   open('/books/a/runs')
@@ -727,7 +734,7 @@ test('a waiting import of a date that is no longer a session cannot be calculate
   serve({
     ...books,
     'GET /v1/books/a/runs': { items: [] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [{ ...waitingImport, sessionRemoved: true }] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [{ ...waitingImport, sessionRemoved: true }] },
   })
   open('/books/a/runs')
   await screen.findByText('No longer a session')
@@ -812,7 +819,7 @@ test('a session that opens from a rejected one says so everywhere, and one not r
     ...books, [at('r1')]: detail('r1', rejected), [at('r1/bridge')]: bridge,
     [at('r1/reviews')]: underReview('v1', { openingUnreviewed: true }),
     'GET /v1/books/a/runs': { items: [{ ...run('ana'), openingRejected: true }] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [], incidents: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [], incidents: [], rateIncidents: [] },
     'GET /v1/books/a/publications': {
       items: [{
         id: 'p1', runId: 'r1', openingDate: '2025-01-03', closingDate: '2025-01-06', revision: 1, risk: 'CLEAR',
@@ -897,7 +904,7 @@ test('a list that was still loading when the calculation was requested is asked 
   let asked = 0
   serve({
     ...books,
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [waitingImport] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [waitingImport] },
     'GET /v1/books/a/runs': () => (++asked === 1 ? new Promise<Response>(() => {}) : json({ items: [run('the new run')] })),
     'POST /v1/books/a/runs': async () => json({ id: 'r2' }, 202),
   })
@@ -1131,4 +1138,74 @@ test('a result for an older rule is hidden, and a taken version becomes the next
   await userEvent.click(screen.getByRole('link', { name: 'Import' }))
   expect(confirm).toHaveBeenCalledOnce()
   expect(screen.getByRole('heading', { name: 'Change cash' })).toBeTruthy()
+})
+
+const seen = (rate: string, version = 1, recordedAt = '2025-01-03T15:16:00Z') => ({ rate, version, recordedAt })
+const ratesPage = (changes = {}) => ({
+  provider: 'ECB', currencies: ['GBP', 'USD'], firstDay: '2025-01-01', from: '2024-12-31', to: '2025-01-06',
+  lastDownload: { plannedAt: '2025-01-06T15:15:00Z', state: 'SUCCEEDED', attempts: 1 },
+  days: [
+    { day: '2025-01-06', state: 'NOT_DUE', rates: [] },
+    { day: '2025-01-04', state: 'CLOSED', rates: [] },
+    {
+      day: '2025-01-03', state: 'PUBLISHED', rates: [
+        { currency: 'GBP', current: seen('0.82993'), replaced: [] },
+        {
+          currency: 'USD', current: seen('1.0301', 3, '2025-01-06T15:16:00Z'),
+          replaced: [seen('1.0299'), seen('1.0300', 2, '2025-01-04T15:16:00Z')],
+        },
+      ],
+    },
+    { day: '2025-01-02', state: 'MISSING', rates: [{ currency: 'GBP', current: seen('0.83118'), replaced: [] }] },
+    { day: '2024-12-31', state: 'NOT_COLLECTED', rates: [] },
+  ],
+  ...changes,
+})
+
+test('every day has its rates or says why there is none, and a changed rate shows what it was', async () => {
+  const server = serve({ ...books, 'GET /v1/books/a/rates': ratesPage() })
+  open('/books/a/rates?to=2025-01-06')
+  const rows = within(await screen.findByRole('region', { name: 'Exchange rates from 2024-12-31 to 2025-01-06' })).getAllByRole('row')
+  expect(rows.map((r) => r.textContent)).toEqual([
+    'DayGBP for 1 EURUSD for 1 EURState',
+    '2025-01-06––Not published yet',
+    '2025-01-04––Closed, no rate',
+    '2025-01-030.829931.0301ChangedReceived 2025-01-03 15:16 UTCUSD was 1.0299 until 2025-01-04 15:16 UTCUSD was 1.0300 until 2025-01-06 15:16 UTC',
+    '2025-01-020.83118–Missing',
+    '2024-12-31––Not collected',
+  ])
+  expect(screen.getByText(/Source: European Central Bank/)).toBeTruthy()
+  expect(screen.queryByText(/latest download/)).toBeNull()
+  expect(new URL(server.requests.at(-1)!.url).search).toBe('?to=2025-01-06')
+  expect(screen.getByRole('link', { name: 'Earlier' }).getAttribute('href')).toContain('to=2024-12-30')
+  await userEvent.click(screen.getByRole('link', { name: 'Latest' }))
+  await waitFor(() => expect(new URL(server.requests.at(-1)!.url).search).toBe(''))
+})
+
+test('a download that failed says so, and one that is turned off is not a fault', async () => {
+  const lastDownload = { plannedAt: '2025-01-06T15:15:00Z', state: 'FAILED', attempts: 3, error: 'Answered with status 503' }
+  const server = serve({ ...books, 'GET /v1/books/a/rates': ratesPage({ lastDownload }) })
+  open('/books/a/rates')
+  expect((await screen.findByText('The latest download did not work.')).parentElement!.textContent).toContain('Answered with status 503')
+  cleanup()
+  server.all['GET /v1/books/a/rates'] = ratesPage({ lastDownload, firstDay: undefined })
+  open('/books/a/rates')
+  await screen.findByText(/is not downloading rates for this organisation/)
+  expect(screen.queryByText('The latest download did not work.')).toBeNull()
+})
+
+test('a run that used a rate which was changed says which, in the list and on its page', async () => {
+  serve({
+    ...books, 'GET /v1/books/a/runs': { items: [{ ...run('ana'), rateReplaced: true }] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [], incidents: [], rateIncidents: [] },
+    [at('r1')]: detail('r1', { replacedRates: [{ day: '2025-01-03', currency: 'USD', used: '1.0299', now: '1.0300', changedAt: '2025-01-06T15:16:00Z' }] }),
+    [at('r1/bridge')]: bridge,
+  })
+  open('/books/a/runs')
+  await screen.findByText('Rate changed')
+  cleanup()
+  open('/books/a/runs/r1')
+  const notice = (await screen.findByText('Exchange rate changed.')).parentElement!
+  expect(notice.textContent).toContain('This run used 1.0299 USD for 1 EUR on 2025-01-03')
+  expect(notice.textContent).toContain('changed it to 1.0300')
 })

@@ -15,6 +15,7 @@ const run = (changes: Partial<Run>): Run => ({
   openingSuperseded: false,
   openingRejected: false,
   rulesReplaced: false,
+  rateReplaced: false,
   sessionRemoved: false,
   recordedAt: '2025-01-04T09:00:00Z',
   method: 1,

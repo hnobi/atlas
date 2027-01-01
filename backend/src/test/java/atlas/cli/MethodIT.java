@@ -318,13 +318,17 @@ class MethodIT extends DatabaseTestBase {
     sql(dump);
   }
 
+  /** Only for this table, because others had a column named kind all along. */
+  private static final String JOB_ADDED = " - '{kind,rate_collection_id,from_day,to_day,planned_at}'::text[]";
+
   /** A digest of every table as text, without what later migrations added and Flyway's own table. */
   private Map<String, String> contents() throws SQLException {
     Map<String, String> digests = new TreeMap<>();
     for (String table : texts("select tablename from pg_tables where schemaname = 'public' "
         + "and tablename not in ('flyway_schema_history', 'book_method')")) {
       digests.put(table, texts("select coalesce(md5(string_agg(j, ',' order by j)), 'empty') from "
-          + "(select (to_jsonb(t) - 'method')::text as j from " + table + " t) x").getFirst());
+          + "(select (to_jsonb(t) - 'method'" + (table.equals("job") ? JOB_ADDED : "") + ")::text as j from " + table
+          + " t) x").getFirst());
     }
     return digests;
   }
@@ -335,6 +339,8 @@ class MethodIT extends DatabaseTestBase {
     Map<String, String> after = contents();
     after.keySet().forEach(table -> expected.putIfAbsent(table, "empty"));
     assertEquals(expected, after);
+    assertEquals(0, count("job where kind <> 'CALCULATION' or num_nonnulls(rate_collection_id, from_day, to_day, "
+        + "planned_at) > 0"), "every job that was there calculates a run");
   }
 
   private List<String> texts(String query) throws SQLException {

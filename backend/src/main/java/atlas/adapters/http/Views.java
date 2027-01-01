@@ -8,6 +8,7 @@ import atlas.adapters.BookStore.ImportEntry;
 import atlas.adapters.InvestigationStore.Note;
 import atlas.adapters.InvestigationStore.Scenario;
 import atlas.adapters.MappingStore;
+import atlas.adapters.RateStore;
 import atlas.adapters.ReviewStore.EarlierRejection;
 import atlas.adapters.ReviewStore.Publication;
 import atlas.adapters.RunStore.HistoryEntry;
@@ -16,11 +17,13 @@ import atlas.adapters.ScheduleStore.Incident;
 import atlas.adapters.SourceStore.Strength;
 import atlas.adapters.WorkspaceStore.Used;
 import atlas.adapters.http.ApiErrors.ProblemView;
+import atlas.application.BookService;
 import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
 import atlas.application.BookService.SourceRow;
 import atlas.application.MappingService;
+import atlas.application.RateService;
 import atlas.application.ReviewService.Review;
 import atlas.application.WorkspaceService.Checked;
 import atlas.application.WorkspaceService.Detail;
@@ -107,7 +110,22 @@ final class Views {
     }
   }
 
-  record WaitingView(List<LocalDate> missingSessions, List<ImportView> imports, List<IncidentView> incidents) {}
+  /** Apart from the others, because a page that was opened before there were any does not know these kinds. */
+  record RateIncidentView(UUID id, @Schema(allowableValues = {"RATE_MISSING", "RATE_REPLACED"}) String kind,
+      LocalDate session, @Nullable UUID runId, Instant openedAt) {
+    static RateIncidentView of(Incident i) {
+      return new RateIncidentView(i.id(), i.kind().name(), i.session(), i.runId(), i.openedAt().toInstant());
+    }
+  }
+
+  record WaitingView(List<LocalDate> missingSessions, List<ImportView> imports, List<IncidentView> incidents,
+      List<RateIncidentView> rateIncidents) {
+    static WaitingView of(BookService.Waiting w) {
+      return new WaitingView(w.missingSessions(), w.imports().stream().map(ImportView::of).toList(),
+          w.incidents().stream().filter(i -> !i.kind().aboutRates()).map(IncidentView::of).toList(),
+          w.incidents().stream().filter(i -> i.kind().aboutRates()).map(RateIncidentView::of).toList());
+    }
+  }
 
   /** Values are in the order of the batch's columns. */
   record PreviewRow(int row, int line, List<String> values, List<String> errorColumns) {}
@@ -334,12 +352,12 @@ final class Views {
       @Schema(allowableValues = {"UNAVAILABLE", "PROVISIONAL", "CLEAR", "BREACH"}) @Nullable String risk,
       @Schema(allowableValues = {"DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED"}) String review,
       @Nullable UUID supersedes, @Nullable UUID supersededBy, boolean openingSuperseded, boolean openingRejected, boolean rulesReplaced,
-      boolean sessionRemoved, Instant recordedAt,
+      boolean sessionRemoved, boolean rateReplaced, Instant recordedAt,
       int method, String submittedBy, TimingView timing) {
-    static RunRow of(HistoryEntry r) {
+    static RunRow of(HistoryEntry r, boolean rateReplaced) {
       return new RunRow(r.runId(), r.manifestId(), r.openingSession(), r.closingSession(),
           r.knowledgeCutoff().toInstant(), r.revision(), r.jobState(), r.dataState(), r.riskState(),
-          r.reviewState(), r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.openingRejected(), r.rulesReplaced(), r.sessionRemoved(), r.recordedAt().toInstant(),
+          r.reviewState(), r.supersedes(), r.supersededBy(), r.openingSuperseded(), r.openingRejected(), r.rulesReplaced(), r.sessionRemoved(), rateReplaced, r.recordedAt().toInstant(),
           r.method(), r.submittedBy(), TimingView.of(r));
     }
   }
@@ -362,7 +380,8 @@ final class Views {
       @Nullable UUID openedFrom, String currency, @Nullable String openingValue, @Nullable String netFlow,
       @Nullable String closingValue, @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
       List<ExceptionView> exceptions, List<LargeFlowView> largeFlows, @Nullable EvidenceView evidence,
-      @Nullable RateGapView rateGap, List<StrengthView> independence, List<UnstatedView> unstated) {
+      @Nullable RateGapView rateGap, List<StrengthView> independence, List<UnstatedView> unstated,
+      List<ReplacedRateView> replacedRates) {
     static RunView of(RunDetail detail) {
       HistoryEntry r = detail.run();
       JsonNode report = detail.result() == null ? JSON.createObjectNode() : read(detail.result().report());
@@ -374,7 +393,58 @@ final class Views {
           text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()),
           Views.largeFlows(report), EvidenceView.of(report.path("evidence")),
           RateGapView.of(report.path("fx_fixing_to_close")), detail.strengths().stream().map(StrengthView::of).toList(),
-          UnstatedView.of(detail.manifest()));
+          UnstatedView.of(detail.manifest()), detail.replacedRates().stream().map(ReplacedRateView::of).toList());
+    }
+  }
+
+  /** A rate in the files of a run that the provider has changed since. One euro in the quote currency. */
+  record ReplacedRateView(LocalDate day, String currency, String used, String now, Instant changedAt) {
+    static ReplacedRateView of(RateStore.Replaced r) {
+      return new ReplacedRateView(r.day(), r.quote(), r.used().toPlainString(), r.now().toPlainString(),
+          r.changedAt().toInstant());
+    }
+  }
+
+  /** The observation time is left out if the provider's answer did not state it. */
+  record RateVersionView(String rate, int version, @Nullable Instant observedAt, Instant recordedAt) {
+    static RateVersionView of(RateStore.Observation o) {
+      return new RateVersionView(o.rate().toPlainString(), o.version(),
+          o.observedAt() == null ? null : o.observedAt().toInstant(), o.recordedAt().toInstant());
+    }
+  }
+
+  /** One euro in this currency. Replaced are the earlier versions, oldest first. */
+  record RateView(String currency, RateVersionView current, List<RateVersionView> replaced) {
+    static RateView of(String currency, List<RateStore.Observation> versions) {
+      List<RateVersionView> all = versions.stream().map(RateVersionView::of).toList();
+      return new RateView(currency, all.getLast(), all.subList(0, all.size() - 1));
+    }
+  }
+
+  /** A day without a rate says why. */
+  record RateDayView(LocalDate day,
+      @Schema(allowableValues = {"PUBLISHED", "CLOSED", "MISSING", "NOT_DUE", "NOT_COLLECTED"}) String state,
+      List<RateView> rates) {
+    static RateDayView of(RateService.Day d) {
+      return new RateDayView(d.day(), d.state().name(),
+          d.rates().entrySet().stream().map(e -> RateView.of(e.getKey(), e.getValue())).toList());
+    }
+  }
+
+  record RateDownloadView(Instant plannedAt,
+      @Schema(allowableValues = {"QUEUED", "RUNNING", "SUCCEEDED", "FAILED"}) String state, int attempts,
+      @Nullable String error) {
+    static RateDownloadView of(RateStore.LastDownload d) {
+      return new RateDownloadView(d.plannedAt().toInstant(), d.state(), d.attempts(), d.error());
+    }
+  }
+
+  /** The first day is left out if nothing is collected now. */
+  record RatesView(String provider, List<String> currencies, @Nullable LocalDate firstDay, LocalDate from,
+      LocalDate to, List<RateDayView> days, @Nullable RateDownloadView lastDownload) {
+    static RatesView of(RateService.Rates r) {
+      return new RatesView(RateStore.PROVIDER, RateService.CURRENCIES, r.firstDay(), r.from(), r.to(),
+          r.days().stream().map(RateDayView::of).toList(), r.last() == null ? null : RateDownloadView.of(r.last()));
     }
   }
 
@@ -505,7 +575,8 @@ final class Views {
   record ChangesView(RunRow before, RunRow after, @Nullable ImportView beforeImport,
       @Nullable ImportView afterImport, List<Cell> inputs, List<Figure> policy, List<Figure> outputs) {
     static ChangesView of(Changes c) {
-      return new ChangesView(RunRow.of(c.before()), RunRow.of(c.after()),
+      return new ChangesView(RunRow.of(c.before().run(), !c.before().replacedRates().isEmpty()),
+          RunRow.of(c.after().run(), !c.after().replacedRates().isEmpty()),
           c.beforeImport() == null ? null : ImportView.of(c.beforeImport()),
           c.afterImport() == null ? null : ImportView.of(c.afterImport()), c.inputs(), c.policy(), c.outputs());
     }

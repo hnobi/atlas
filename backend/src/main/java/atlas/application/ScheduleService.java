@@ -193,6 +193,7 @@ public final class ScheduleService {
         wrong.add(new Condition(Kind.CALENDAR_ENDING, calendar.id() + " " + calendar.version(), last, null));
       }
       wrong.addAll(ScheduleStore.runConditions(c, s.book().bookId(), now.minus(CALCULATION_LIMIT)));
+      wrong.addAll(RateService.conditions(c, s, calendar, now));
       ScheduleStore.reconcile(c, s.book(), wrong, now);
       ScheduleStore.checked(c, s.book(), now);
       return null;

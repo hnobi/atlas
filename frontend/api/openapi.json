@@ -559,6 +559,59 @@
         "tags" : [ "review-controller" ]
       }
     },
+    "/v1/books/{bookId}/rates" : {
+      "get" : {
+        "operationId" : "rates",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RatesView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "rate-controller" ]
+      }
+    },
     "/v1/books/{bookId}/runs" : {
       "get" : {
         "operationId" : "runs",
@@ -4183,6 +4236,47 @@
         },
         "required" : [ "availableAt", "currency", "observedAt", "perEuro", "session", "source", "sourceId" ]
       },
+      "RateDayView" : {
+        "type" : "object",
+        "properties" : {
+          "day" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "rates" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RateView"
+            }
+          },
+          "state" : {
+            "type" : "string",
+            "enum" : [ "PUBLISHED", "CLOSED", "MISSING", "NOT_DUE", "NOT_COLLECTED" ]
+          }
+        },
+        "required" : [ "day", "rates", "state" ]
+      },
+      "RateDownloadView" : {
+        "type" : "object",
+        "properties" : {
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "error" : {
+            "type" : "string"
+          },
+          "plannedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "state" : {
+            "type" : "string",
+            "enum" : [ "QUEUED", "RUNNING", "SUCCEEDED", "FAILED" ]
+          }
+        },
+        "required" : [ "attempts", "plannedAt", "state" ]
+      },
       "RateGapView" : {
         "type" : "object",
         "properties" : {
@@ -4200,6 +4294,107 @@
           }
         },
         "required" : [ "closing", "closingText", "opening", "openingText" ]
+      },
+      "RateIncidentView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "kind" : {
+            "type" : "string",
+            "enum" : [ "RATE_MISSING", "RATE_REPLACED" ]
+          },
+          "openedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "runId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "id", "kind", "openedAt", "session" ]
+      },
+      "RateVersionView" : {
+        "type" : "object",
+        "properties" : {
+          "observedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "rate" : {
+            "type" : "string"
+          },
+          "recordedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "rate", "recordedAt", "version" ]
+      },
+      "RateView" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "current" : {
+            "$ref" : "#/components/schemas/RateVersionView"
+          },
+          "replaced" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RateVersionView"
+            }
+          }
+        },
+        "required" : [ "currency", "current", "replaced" ]
+      },
+      "RatesView" : {
+        "type" : "object",
+        "properties" : {
+          "currencies" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "days" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RateDayView"
+            }
+          },
+          "firstDay" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "from" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "lastDownload" : {
+            "$ref" : "#/components/schemas/RateDownloadView"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "to" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "currencies", "days", "from", "provider", "to" ]
       },
       "ReadRowView" : {
         "type" : "object",
@@ -4299,6 +4494,29 @@
           }
         },
         "required" : [ "code", "message" ]
+      },
+      "ReplacedRateView" : {
+        "type" : "object",
+        "properties" : {
+          "changedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "day" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "now" : {
+            "type" : "string"
+          },
+          "used" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "changedAt", "currency", "day", "now", "used" ]
       },
       "ReviewBody" : {
         "type" : "object",
@@ -4502,6 +4720,9 @@
           "openingSuperseded" : {
             "type" : "boolean"
           },
+          "rateReplaced" : {
+            "type" : "boolean"
+          },
           "recordedAt" : {
             "type" : "string",
             "format" : "date-time"
@@ -4539,7 +4760,7 @@
             "$ref" : "#/components/schemas/TimingView"
           }
         },
-        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing" ]
+        "required" : [ "closingDate", "id", "job", "knowledgeCutoff", "method", "openingDate", "openingRejected", "openingSuperseded", "rateReplaced", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing" ]
       },
       "RunView" : {
         "type" : "object",
@@ -4631,6 +4852,12 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "replacedRates" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ReplacedRateView"
+            }
+          },
           "review" : {
             "type" : "string",
             "enum" : [ "DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "PUBLISHED" ]
@@ -4670,7 +4897,7 @@
             }
           }
         },
-        "required" : [ "closingDate", "currency", "exceptions", "id", "independence", "job", "knowledgeCutoff", "largeFlows", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing", "unstated" ]
+        "required" : [ "closingDate", "currency", "exceptions", "id", "independence", "job", "knowledgeCutoff", "largeFlows", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "replacedRates", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing", "unstated" ]
       },
       "SampleColumnView" : {
         "type" : "object",
@@ -5130,9 +5357,15 @@
               "type" : "string",
               "format" : "date"
             }
+          },
+          "rateIncidents" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RateIncidentView"
+            }
           }
         },
-        "required" : [ "imports", "incidents", "missingSessions" ]
+        "required" : [ "imports", "incidents", "missingSessions", "rateIncidents" ]
       }
     }
   }
