@@ -24,7 +24,6 @@ import atlas.adapters.http.Views.RunRow;
 import atlas.adapters.http.Views.RunView;
 import atlas.adapters.http.Views.ScenarioView;
 import atlas.adapters.http.Views.SourceRowView;
-import atlas.adapters.http.Views.IncidentView;
 import atlas.adapters.http.Views.WaitingView;
 import atlas.application.BookService;
 import atlas.application.BookService.RunDetail;
@@ -113,9 +112,7 @@ class ApiController {
   /** Imports nobody has calculated, and sessions with nothing imported. */
   @GetMapping("/books/{bookId}/waiting")
   WaitingView waiting(@AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId) {
-    BookService.Waiting waiting = books.waiting(user.getSubject(), bookId);
-    return new WaitingView(waiting.missingSessions(), waiting.imports().stream().map(ImportView::of).toList(),
-        waiting.incidents().stream().map(IncidentView::of).toList());
+    return WaitingView.of(books.waiting(user.getSubject(), bookId));
   }
 
   @PostMapping(path = "/books/{bookId}/manifests", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -184,7 +181,12 @@ class ApiController {
     HistoryEntry last = page.isEmpty() ? null : page.getLast();
     String next = found.size() > limit
         ? (urgent ? last.attention() : 0) + "_" + last.closingSession() + "_" + last.runId() : null;
-    return new PageView<>(page.stream().map(RunRow::of).toList(), next);
+    return new PageView<>(rows(user, bookId, page), next);
+  }
+
+  private List<RunRow> rows(OidcUser user, UUID bookId, List<HistoryEntry> runs) {
+    Set<UUID> replaced = books.withReplacedRates(user.getSubject(), bookId);
+    return runs.stream().map(r -> RunRow.of(r, replaced.contains(r.runId()))).toList();
   }
 
   @GetMapping("/books/{bookId}/runs/{runId}")
@@ -360,7 +362,7 @@ class ApiController {
   @GetMapping("/books/{bookId}/runs/{runId}/history")
   PageView<RunRow> history(
       @AuthenticationPrincipal OidcUser user, @PathVariable UUID bookId, @PathVariable UUID runId) {
-    return all(books.revisions(user.getSubject(), bookId, runId).stream().map(RunRow::of).toList());
+    return all(rows(user, bookId, books.revisions(user.getSubject(), bookId, runId)));
   }
 
   private JsonNode figures(OidcUser user, UUID bookId, UUID runId) {

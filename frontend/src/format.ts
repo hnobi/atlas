@@ -87,7 +87,7 @@ function cell(value: string | number | undefined): string {
 const PENDING: Run['job'][] = ['QUEUED', 'RUNNING']
 
 /** How long to wait before asking again: soon at first, then less often. False once nothing is pending. */
-export function pollDelay(runs: Run[], now: number): number | false {
+export function pollDelay(runs: Pick<Run, 'job' | 'recordedAt'>[], now: number): number | false {
   const started = runs.filter((r) => PENDING.includes(r.job)).map((r) => Date.parse(r.recordedAt))
   if (started.length === 0) return false
   return Math.min(15_000, Math.max(1_000, (now - Math.max(...started)) / 4))

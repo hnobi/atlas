@@ -35,7 +35,11 @@ erDiagram
 | `mapping_version`, `mapping_activation` | Mapping JSON with its author, and who activated it on what evidence. **Built** (V15) | Append-only |
 | `workspace`, `raw_file_use` | Drafts, with what the source states about each file. **Built** (V13, V14) | Mutable until confirmed. Nothing is deleted, a file is marked as taken out |
 | `lineage` | For each export its mapping, its canonical file and the original row of each canonical row. **Built** (V15) | Append-only |
-| `price_observation`, `fx_observation` | Market data with all times | Append-only |
+| `rate_collection` | From which day an organisation collects rates. The latest row applies. **Built** (V16) | Append-only |
+| `job.kind` | `CALCULATION` or `RATES`. A download has days instead of a run. **Built** (V16) | Column |
+| `fx_download` | Each answer with its address and times. Bytes are in `source_file`. **Built** (V16) | Append-only |
+| `fx_observation` | Every version of every rate, and the row of the answer it came from. **Built** (V16) | Append-only |
+| `price_observation` | Prices with all times | Append-only |
 | `instrument`, `listing`, `identifier`, `classification`, `corporate_action` | Reference data | Append-only versions |
 | `fx_policy`, `benchmark` | In `book_reference` as further kinds | Append-only |
 | `person` | Subject, display name, last seen | Mutable |

@@ -18,6 +18,7 @@ import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
 import atlas.adapters.RunStore.Result;
 import atlas.adapters.RunStore.RunFilter;
+import atlas.adapters.RateStore;
 import atlas.adapters.RunStore;
 import atlas.adapters.ScheduleStore.Incident;
 import atlas.adapters.ScheduleStore;
@@ -57,6 +58,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
@@ -72,7 +74,7 @@ public final class BookService {
 
   /** The result is null until the run has been calculated. Owners are by exception ID. */
   public record RunDetail(HistoryEntry run, Result result, Map<String, String> owners, List<Strength> strengths,
-      RunManifest manifest) {}
+      RunManifest manifest, List<RateStore.Replaced> replacedRates) {}
 
   interface Store {
     UUID run(Connection c, GrantedBook book, long revision) throws SQLException;
@@ -234,10 +236,17 @@ public final class BookService {
     });
   }
 
+  /** The runs whose files hold a reference rate that was changed since. */
+  public Set<UUID> withReplacedRates(String actor, UUID bookId) {
+    return database.inTransaction(c ->
+        allows(find(c, actor, bookId), Action.READ) ? RateStore.replaced(c, bookId).keySet() : Set.of());
+  }
+
   public RunDetail run(String actor, UUID bookId, UUID runId) {
     return database.inTransaction(c -> new RunDetail(
         readable(c, actor, bookId, runId), RunStore.result(c, runId).orElse(null), owners(c, runId),
-        SourceStore.strengths(c, runId), SourceStore.manifest(c, runId)));
+        SourceStore.strengths(c, runId), SourceStore.manifest(c, runId),
+        RateStore.replaced(c, bookId).getOrDefault(runId, List.of())));
   }
 
   /** The latest assignment of each exception. One that was handed back has none. */
@@ -330,7 +339,7 @@ public final class BookService {
   }
 
   /** The changes from one run to another for the same closing session. */
-  public record Changes(HistoryEntry before, HistoryEntry after, ImportEntry beforeImport, ImportEntry afterImport,
+  public record Changes(RunDetail before, RunDetail after, ImportEntry beforeImport, ImportEntry afterImport,
       List<Cell> inputs, List<Figure> policy, List<Figure> outputs) {}
 
   public Changes compare(String actor, UUID bookId, UUID beforeId, UUID afterId) {
@@ -346,7 +355,7 @@ public final class BookService {
     ValidationResult old = calculations.parsed(beforeId);
     ValidationResult now = calculations.parsed(afterId);
     try {
-      return new Changes(before.run(), after.run(), importBehind(bookId, before.run()),
+      return new Changes(before, after, importBehind(bookId, before.run()),
           importBehind(bookId, after.run()), Comparison.inputs(old, now), Comparison.policy(old, now),
           Comparison.outputs(json.readTree(before.result().report()), json.readTree(after.result().report())));
     } catch (JsonProcessingException e) {

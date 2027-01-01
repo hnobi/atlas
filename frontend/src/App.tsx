@@ -11,6 +11,7 @@ import { MappingEditor } from './pages/MappingEditor'
 import { MappingPage } from './pages/MappingPage'
 import { MappingsPage } from './pages/MappingsPage'
 import { PublishedPage } from './pages/PublishedPage'
+import { RatesPage } from './pages/RatesPage'
 import { ReviewPage } from './pages/ReviewPage'
 import { RiskPage } from './pages/RiskPage'
 import { RunLayout } from './pages/RunLayout'
@@ -60,6 +61,7 @@ export function App() {
               <Route path="source" element={<SourceRowPage />} />
             </Route>
             <Route path="history" element={<HistoryPage />} />
+            <Route path="rates" element={<RatesPage />} />
             <Route path="data" element={<DataPage />} />
             <Route path="mappings" element={<MappingsPage />} />
             <Route path="mappings/new" element={<MappingEditor key="new" />} />
@@ -161,6 +163,7 @@ function BookLayout() {
               Review queue
             </NavLink>
             <NavLink to="history">Compare revisions</NavLink>
+            <NavLink to="rates">Exchange rates</NavLink>
           </>
         )}
         <NavLink to="published">Published reports</NavLink>

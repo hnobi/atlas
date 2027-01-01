@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
@@ -117,6 +117,10 @@ export default async function start() {
     }
     atlas('register-source', 'Second organisation', '../example/sources/order-system.json', 'First person')
     for (const who of ['mia', 'noor']) atlas('grant', 'Second organisation', 'Edited book', who, 'OPERATIONS')
+    // Rates as if they had been downloaded. It is turned off before the server starts, so the ECB is never asked.
+    atlas('collect-rates', 'Second organisation', '2024-12-20')
+    docker('exec', `${id}-db`, 'psql', '-qU', 'atlas', '-v', 'ON_ERROR_STOP=1', '-c', recordedRates())
+    atlas('stop-rates', 'Second organisation')
     atlas('register', ORGANISATION, 'Rejected book')
     register('Rejected book', exampleFor('Rejected book'))
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER']] as const) {
@@ -145,6 +149,22 @@ export default async function start() {
     throw e
   }
   return stop
+}
+
+/** The recorded answer of the European Central Bank as rows, with one rate that was changed later for this test. */
+function recordedRates() {
+  const lines = readFileSync('../backend/src/test/resources/ecb/2024-12-20-to-2025-01-07.csv', 'utf8').trim().split('\n').slice(1)
+  const row = (n: number, day: string, quote: string, rate: string, version: number) =>
+    `select organisation_id, id, ${n}, 'ECB', date '${day}', 'EUR', '${quote}', ${rate}, ${version} from d`
+  const rows = lines.map((l) => l.split(',')).map((f, n) => row(n + 1, f[6]!, f[2]!, f[7]!, 1))
+  return `with j as (insert into job (organisation_id, kind, state, rate_collection_id, from_day, to_day, planned_at)
+      select organisation_id, 'RATES', 'SUCCEEDED', id, '2024-12-20', '2025-01-07', now() from rate_collection returning *),
+    f as (insert into source_file (organisation_id, sha256, content)
+      select organisation_id, encode(sha256('recorded'), 'hex'), 'recorded' from j returning *),
+    d as (insert into fx_download (organisation_id, job_position, address, sha256, asked_at, answered_at)
+      select j.organisation_id, j.queue_position, 'recorded', f.sha256, now(), now() from j, f returning *)
+    insert into fx_observation (organisation_id, download_id, row_number, provider, session, base_ccy, quote_ccy, rate, version)
+    ${[...rows, row(18, '2025-01-03', 'USD', '1.0300', 2)].join(' union all ')}`
 }
 
 /** The port Docker chose. Choosing one here first would let another program take it in between. */

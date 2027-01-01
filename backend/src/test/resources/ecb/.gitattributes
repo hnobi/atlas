@@ -1,0 +1,2 @@
+# A recorded answer, kept to the byte with its own line endings.
+*.csv -text whitespace=cr-at-eol

@@ -8,6 +8,9 @@ import atlas.adapters.Rights;
 import atlas.application.MappingService;
 import atlas.application.BookService;
 import atlas.adapters.Alerts;
+import atlas.adapters.sources.EcbSource;
+import atlas.adapters.sources.RateSource;
+import atlas.application.RateService;
 import atlas.application.ReviewService;
 import atlas.application.RunService;
 import atlas.application.ScheduleService;
@@ -29,7 +32,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.event.ContextClosedEvent;
 
-/** The HTTP server, with one calculation worker and the schedule beside it. Listens on this machine only, unless it is told to be in a container. */
+/** The HTTP server, with one calculation worker, the schedule and the download of rates beside it. Listens on this machine only, unless it is told to be in a container. */
 public final class Server implements AutoCloseable {
   private static final Logger LOG = LoggerFactory.getLogger(Server.class);
 
@@ -46,6 +49,11 @@ public final class Server implements AutoCloseable {
   }
 
   public static Server start(Map<String, String> environment) {
+    return start(environment, new EcbSource());
+  }
+
+  /** With another source of rates, which is for tests. No setting leads here. */
+  public static Server start(Map<String, String> environment, RateSource source) {
     ServerSettings server = ServerSettings.from(environment);
     boolean hosted = server.environment().hosted();
     Database database = Database.from(environment);
@@ -86,6 +94,7 @@ public final class Server implements AutoCloseable {
           c.getBeanFactory().registerSingleton("serverSettings", server);
           c.getBeanFactory().registerSingleton("alerts", alerts);
           c.getBeanFactory().registerSingleton("databaseSettings", new DatabaseSettings(database));
+          c.getBeanFactory().registerSingleton("rateSource", source);
         })
         .run());
   }
@@ -128,7 +137,7 @@ public final class Server implements AutoCloseable {
 
   @Configuration(proxyBeanMethods = false)
   @EnableAutoConfiguration
-  @Import({SecurityConfiguration.class, ApiController.class, ReviewController.class, WorkspaceController.class, MappingController.class, ApiErrors.class, TraceFilter.class,
+  @Import({SecurityConfiguration.class, ApiController.class, ReviewController.class, WorkspaceController.class, MappingController.class, RateController.class, ApiErrors.class, TraceFilter.class,
       Health.class, WebApp.class, OpenApi.class})
   static class Application {
     @Bean
@@ -152,6 +161,16 @@ public final class Server implements AutoCloseable {
     }
 
     @Bean
+    RateService rateService(Database database, RateSource source) {
+      return new RateService(database, source, Clock.systemUTC());
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    RateLoop rateLoop(RateService rates, StopLimit limit) {
+      return new RateLoop(rates, limit);
+    }
+
+    @Bean
     WorkspaceService workspaceService(Database database, BookService books) {
       return new WorkspaceService(database, books);
     }
@@ -168,11 +187,13 @@ public final class Server implements AutoCloseable {
 
     /** Comes before anything is closed, so the worker and the schedule finish while the last requests do. */
     @Bean
-    ApplicationListener<ContextClosedEvent> stopping(StopLimit limit, Worker worker, ScheduleLoop schedule) {
+    ApplicationListener<ContextClosedEvent> stopping(StopLimit limit, Worker worker, ScheduleLoop schedule,
+        RateLoop rates) {
       return event -> {
         limit.begin();
         worker.finish();
         schedule.finish();
+        rates.finish();
       };
     }
 

@@ -127,25 +127,19 @@ An absent declaration is stored as absent. Atlas never copies its own row count 
 
 ## Market data store
 
-Prices and rates are append-only observations with an effective session and four times: observed, available, recorded and, if later corrected, the observation that replaces it. A set selects the latest observation **available by its cutoff** from the source the policy names, and pins its ID.
+Prices and rates are append-only observations with an effective session and four times: observed, available, recorded and, if later corrected, the observation that replaces it. The ECB states no time of availability, so its rates have none, and the recorded time is the earliest that can be proven. A set selects the latest observation **available by its cutoff** from the source the policy names, and pins its ID.
 
 A price downloaded today for last year was not known to Atlas last year. It carries today's recorded time, so a run with an old cutoff shows a long delay (rule T10).
 
 ## Adapters
 
-```java
-interface SourceAdapter {
-  SourceKind kind();
-  List<Request> plan(SourceConfig source, LocalDate session);
-  RawFile fetch(Request request, Credentials credentials);
-}
-```
+The first one is **built**: `RateSource` with the class `EcbSource`. What to ask for and when is decided outside it, and it needs no credentials. An interface for all kinds of sources waits for the second adapter.
 
-An adapter only downloads bytes. Interpretation belongs to a mapping, so a provider's answer is stored before anyone interprets it. Addresses are fixed per adapter and cannot be configured, which prevents requests to internal systems.
+An adapter only downloads bytes. A provider's answer is stored before anyone interprets it. Files of an organisation are read with a mapping. The answer of the ECB is the same for everybody, so a class reads it. Addresses are fixed per adapter and cannot be configured, which prevents requests to internal systems.
 
 | Candidate | Provides | Findings | Decision |
 |---|---|---|---|
-| ECB | EUR reference rates | Public API without a key, free reuse with attribution, no rates on TARGET closing days | **First adapter** |
+| ECB | EUR reference rates | Public API without a key, free reuse with attribution, no rates on TARGET closing days | **First adapter. Built**, see [decision 0024](../adr/0024-ecb-rates.md) |
 | Interactive Brokers Flex | Activity, positions, cash, actions in a user-defined template | Two-step download with token and query ID. The user's template decides the columns | File first, API later |
 | Trading 212 | Orders, dividends, interest, transactions as CSV | Beta API, Invest and Stocks ISA accounts only, CSV columns not documented | Example of a file source. Needs a real file |
 | EODHD | Raw and adjusted closes, many exchanges | Personal plans from £19.99 a month. Business use needs a commercial licence, with $499 a month seen for internal use | Strong candidate. Confirm pence quoting and terms in writing |

@@ -15,6 +15,8 @@ import atlas.application.BookService;
 import atlas.application.Build;
 import atlas.application.MethodSwitch;
 import atlas.application.RunService;
+import atlas.adapters.sources.EcbSource;
+import atlas.application.RateService;
 import atlas.application.ScheduleService;
 import atlas.application.ScheduleService.Verified;
 import atlas.application.MappingService;
@@ -47,7 +49,7 @@ final class StoreCommands {
   static final Set<String> NAMES = Set.of(
       "migrate", "register", "register-policy", "register-calendar", "submit", "work", "show", "history", "recheck", "use-method", "check-method", "grant", "revoke", "serve",
       "schedule", "unschedule", "check", "status", "verify", "register-source", "confirm-source", "sources",
-      "register-mapping", "activate-mapping", "mappings");
+      "register-mapping", "activate-mapping", "mappings", "collect-rates", "stop-rates");
   static final String USAGE = "Stored runs: atlas migrate, register <organisation> <book>,"
       + " register-policy <organisation> <book> <policy.json>,"
       + " register-calendar <organisation> <book> <calendar.json>, submit <manifest.json>,"
@@ -60,6 +62,7 @@ final class StoreCommands {
       + " register-mapping <organisation> <mapping.json> <person>,"
       + " activate-mapping <organisation> <mapping> <version> <evidence> <another person>,"
       + " mappings <organisation>,"
+      + " collect-rates <organisation> <first day>, stop-rates <organisation>,"
       + " schedule <organisation> <book> <calendar.json> <first session> <deadline after close, such as PT6H> <inbox>,"
       + " unschedule <organisation> <book>, check, status, or verify";
   private static final long STALLED_SECONDS = 300;
@@ -72,6 +75,7 @@ final class StoreCommands {
   private final MethodSwitch methods;
   private final SourceService sources;
   private final MappingService mappings;
+  private final RateService rates;
   private final PrintStream out;
 
   StoreCommands(Map<String, String> environment, PrintStream out) {
@@ -82,6 +86,7 @@ final class StoreCommands {
     this.methods = new MethodSwitch(database, runs);
     this.sources = new SourceService(database);
     this.mappings = new MappingService(database);
+    this.rates = new RateService(database, new EcbSource(), Clock.systemUTC());
     this.out = out;
   }
 
@@ -92,7 +97,7 @@ final class StoreCommands {
       case "activate-mapping" -> 5;
       case "grant", "revoke", "use-method" -> 4;
       case "register-policy", "register-calendar", "register-source", "register-mapping", "check-method" -> 3;
-      case "register", "history", "unschedule" -> 2;
+      case "register", "history", "unschedule", "collect-rates" -> 2;
       default -> 1;
     };
     require(args.size() == expected, USAGE);
@@ -132,6 +137,7 @@ final class StoreCommands {
       }
       case "check" -> {
         Alerts alerts = Alerts.from(environment);
+        rates.work("cli-" + ProcessHandle.current().pid(), () -> false); // First, so that what arrives is not missed.
         schedules.check();
         schedules.announce(alerts);
         yield health();
@@ -155,6 +161,14 @@ final class StoreCommands {
         yield print(status("ACTIVATED"));
       }
       case "mappings" -> mappings(args.getFirst());
+      case "collect-rates" -> {
+        rates.collect(args.get(0), date(args.get(1)));
+        yield print(status("COLLECTING"));
+      }
+      case "stop-rates" -> {
+        rates.stop(args.getFirst());
+        yield print(status("STOPPED"));
+      }
       case "verify" -> verify();
       default -> throw new IllegalArgumentException(command);
     };

@@ -41,6 +41,9 @@ export type MappingField = Schemas['FieldView']
 export type MappingTest = Schemas['MappingTestView']
 export type SampleColumn = Schemas['SampleColumnView']
 export type Reading = Schemas['ReadingView']
+export type RateIncident = Schemas['RateIncidentView']
+export type RateDay = Schemas['RateDayView']
+export type Rates = Schemas['RatesView']
 type ErrorBody = Schemas['ErrorView']
 
 /** A refusal from the server. Status 0 means no answer arrived, so the outcome is unknown. */
@@ -229,6 +232,10 @@ export const api = {
         signal,
       }),
     ),
+
+  /** A month up to and with this day, or up to today. */
+  rates: (bookId: string, to: string | undefined, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/rates', { params: { path: { bookId }, query: { to } }, signal })),
 
   mappings: (bookId: string, signal: AbortSignal) =>
     answer(client.GET('/v1/books/{bookId}/mappings', { params: { path: { bookId } }, signal })),

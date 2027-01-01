@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { api, ApiError, type Import, type Incident, type Run, type RunFilter } from '../api/client'
+import { api, ApiError, type Import, type Incident, type RateIncident, type Run, type RunFilter } from '../api/client'
 import { useBook } from '../App'
 import { pollDelay, reviewState, riskState, runState, utc } from '../format'
 import { keys, useSubject, WATCH_MS } from '../session'
@@ -125,7 +125,9 @@ export function RunsPage() {
         )
       )}
 
-      {waiting.data && waiting.data.incidents.length > 0 && <Incidents incidents={waiting.data.incidents} />}
+      {waiting.data && waiting.data.incidents.length + waiting.data.rateIncidents.length > 0 && (
+        <Incidents incidents={waiting.data.incidents} rates={waiting.data.rateIncidents} />
+      )}
 
       <section aria-labelledby="waiting">
         <h2 id="waiting">Not calculated yet</h2>
@@ -243,20 +245,32 @@ const INCIDENTS: Record<Incident['kind'], (i: Incident) => { title: string; next
   }),
 }
 
-function Incidents({ incidents }: { incidents: Incident[] }) {
+const RATES: Record<RateIncident['kind'], (i: RateIncident) => { title: string; next: string }> = {
+  RATE_MISSING: (i) => ({
+    title: `There is no exchange rate for ${i.session}`,
+    next: 'The European Central Bank has not given one yet. Atlas keeps asking and fills nothing in.',
+  }),
+  RATE_REPLACED: (i) => ({
+    title: `The session closing ${i.session} used an exchange rate that was changed`,
+    next: 'Import its files again with the new rate.',
+  }),
+}
+
+function Incidents({ incidents, rates }: { incidents: Incident[]; rates: RateIncident[] }) {
+  const all = [
+    ...incidents.map((i) => ({ i, ...INCIDENTS[i.kind](i) })),
+    ...rates.map((i) => ({ i, ...RATES[i.kind](i) })),
+  ]
   return (
     <section aria-labelledby="incidents">
       <h2 id="incidents">Open incidents</h2>
       <ul className="incidents">
-        {incidents.map((i) => {
-          const { title, next } = INCIDENTS[i.kind](i)
-          return (
-            <li key={i.id} className="notice bad">
-              <strong>{i.runId ? <Link to={i.runId}>{title}</Link> : title}.</strong> {next}{' '}
-              <span className="quiet">Since {utc(i.openedAt)}</span>
-            </li>
-          )
-        })}
+        {all.map(({ i, title, next }) => (
+          <li key={i.id} className="notice bad">
+            <strong>{i.runId ? <Link to={i.runId}>{title}</Link> : title}.</strong> {next}{' '}
+            <span className="quiet">Since {utc(i.openedAt)}</span>
+          </li>
+        ))}
       </ul>
     </section>
   )
@@ -332,6 +346,7 @@ function RunLine({ run, canRun, busy, onCalculate }: CalculateProps & { run: Run
         <Badge {...runState(run)} />
         {run.sessionRemoved && <Badge text="No longer a session" tone="plain" />}
         {run.rulesReplaced && <Badge text="Rules replaced" tone="bad" />}
+        {run.rateReplaced && <Badge text="Rate changed" tone="bad" />}
         {run.supersededBy && <Badge text="Superseded" tone="plain" />}
       </td>
       <td>

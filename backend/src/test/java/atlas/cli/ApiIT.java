@@ -424,7 +424,7 @@ class ApiIT extends ApiTestBase {
     String run = "/v1/books/{bookId}/runs/{runId}";
     assertEquals(new TreeSet<>(Set.of("/v1/me", "/v1/books", "/v1/books/{bookId}/manifests",
         "/v1/books/{bookId}/manifests/preview", "/v1/books/{bookId}/manifests/{manifestId}",
-        "/v1/books/{bookId}/mappings", "/v1/books/{bookId}/mappings/tests", "/v1/books/{bookId}/mappings/{name}/{version}",
+        "/v1/books/{bookId}/rates", "/v1/books/{bookId}/mappings", "/v1/books/{bookId}/mappings/tests", "/v1/books/{bookId}/mappings/{name}/{version}",
         "/v1/books/{bookId}/mappings/{name}/{version}/activations",
         "/v1/books/{bookId}/waiting", "/v1/books/{bookId}/workspaces", "/v1/books/{bookId}/workspaces/{session}",
         "/v1/books/{bookId}/workspaces/{session}/files", "/v1/books/{bookId}/workspaces/{session}/files/{fileId}",
