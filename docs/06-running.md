@@ -382,6 +382,17 @@ Files outside a book use method 1. For the other one, give the option first:
 "$JAVA_HOME/bin/java" -jar backend/target/atlas.jar close --method 2 example/batches/manifest.json; echo "exit $?"
 ```
 
+## Loading a session without a manifest
+
+Operations can collect the files of a session in the browser, under **Session files**. Choose the closing session and add the CSV files in any order, also on different days. They need the [Atlas columns](02-data.md). `manifest.json`, policy and calendar are not needed.
+
+1. Atlas tells from the columns and the first date what each file is. If it cannot, it asks. A file for another session is refused.
+2. Enter what the source states about each file: its name, export ID, export time, row count and that it is complete. Atlas never fills in what it counted, because then the comparison would always pass.
+3. **Check this session** judges everything as an import would. The time of the check becomes the knowledge cutoff.
+4. **Import** takes exactly what was checked. If a file, the policy or the calendar has changed since, check again.
+
+The policy and calendar are the registered ones that apply. The time of receipt is the one Atlas saw. A file that is replaced or taken out stays stored, because it arrived. One person may upload 500 files and 500 MB within 24 hours. A complete set with its `manifest.json` can still be loaded under **Import**.
+
 ## Registered sources
 
 A check is worth as much as the source of its control. Register who operates each source, which system it is and what it rests on. The examples are fabricated:

@@ -1,0 +1,357 @@
+package atlas.application;
+
+import static atlas.application.BookService.authorise;
+import static atlas.application.BookService.digest;
+import static atlas.application.BookService.rejected;
+import static atlas.domain.InvalidInputException.require;
+import static atlas.domain.InvalidInputException.requireText;
+
+import atlas.adapters.BookStore;
+import atlas.adapters.BookStore.GrantedBook;
+import atlas.adapters.BookStore.RequestKey;
+import atlas.adapters.Database;
+import atlas.adapters.ReferenceStore;
+import atlas.adapters.ReferenceStore.Kind;
+import atlas.adapters.ReferenceStore.Reference;
+import atlas.adapters.SourceStore;
+import atlas.adapters.WorkspaceStore;
+import atlas.adapters.WorkspaceStore.Declaration;
+import atlas.adapters.WorkspaceStore.Open;
+import atlas.adapters.WorkspaceStore.Uploaded;
+import atlas.adapters.WorkspaceStore.Used;
+import atlas.adapters.WorkspaceStore.Workspace;
+import atlas.application.BookRole.Action;
+import atlas.domain.TradingCalendar;
+import atlas.ingestion.BatchManifest;
+import atlas.ingestion.BatchValidator;
+import atlas.ingestion.Limits;
+import atlas.ingestion.Mandate;
+import atlas.ingestion.Rules;
+import atlas.ingestion.RunManifest;
+import atlas.ingestion.Slot;
+import atlas.ingestion.SourceDeclaration;
+import atlas.ingestion.SourceFile;
+import atlas.ingestion.ValidationResult;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Collects the files of one session, one at a time, until they can be imported together. What a source states about a
+ * file is typed by a person. Atlas never fills it in from what it read, because that comparison would always pass.
+ */
+public final class WorkspaceService {
+  /** One person's uploads in all books within a day. They are kept for ever, also when they are not used. */
+  static final int FILES_A_DAY = 500;
+  static final long BYTES_A_DAY = 500L * 1024 * 1024;
+  private static final int MAX_NAME = 200;
+
+  /** The sessions being collected, and the one that comes next, if the calendar has it. */
+  public record Overview(@Nullable LocalDate next, List<Open> open) {}
+
+  public record Place(Slot slot, @Nullable Used used) {}
+
+  /** The version goes back with every change. It is ready once each place has a file with everything stated. */
+  public record Detail(LocalDate opening, LocalDate closing, String version, boolean ready, boolean checked,
+      List<Place> places, List<SourceDeclaration> sources) {}
+
+  /** The slot is null if Atlas should find out. Replaces names the file that is there now. */
+  public record Upload(String name, SourceFile file, @Nullable Slot slot, @Nullable UUID replaces,
+      @Nullable String producingSystem, @Nullable Instant exportedAt) {}
+
+  public record Checked(String version, ValidationResult set) {}
+
+  private record Session(LocalDate opening, LocalDate closing, List<Slot> slots) {}
+
+  private record Draft(Workspace workspace, SourceFile manifest, Map<String, SourceFile> files) {}
+
+  private final Database database;
+  private final BookService books;
+
+  public WorkspaceService(Database database, BookService books) {
+    this.database = database;
+    this.books = books;
+  }
+
+  public Overview overview(String actor, UUID bookId) {
+    return database.inTransaction(c -> {
+      authorise(c, actor, bookId, Action.IMPORT);
+      List<LocalDate> missing = BookStore.missingSessions(c, bookId);
+      Optional<TradingCalendar> calendar = ReferenceStore.latestCalendar(c, bookId);
+      LocalDate next = !missing.isEmpty() ? missing.getFirst()
+          : WorkspaceStore.latestSession(c, bookId).flatMap(d -> calendar.flatMap(k -> k.after(d))).orElse(null);
+      return new Overview(next, WorkspaceStore.all(c, bookId));
+    });
+  }
+
+  /** A session nobody has started looks like one without files. */
+  public Detail detail(String actor, UUID bookId, LocalDate closing) {
+    return database.inTransaction(c -> detail(c, authorise(c, actor, bookId, Action.IMPORT), closing));
+  }
+
+  /** Stores one file and puts it in its place. Returns its ID. The same content in the same place changes nothing. */
+  public UUID upload(String actor, UUID bookId, LocalDate closing, String key, Upload upload) {
+    String name = upload.name();
+    requireText(name, "File name");
+    require(name.length() <= MAX_NAME, "A file name may have at most " + MAX_NAME + " characters");
+    Declaration stated = checked(new Declaration(upload.producingSystem(), null, upload.exportedAt(), null, false));
+    String payload = digest(closing + " " + upload.file().sha256() + " " + name + " " + upload.slot() + " "
+        + upload.replaces() + " " + stated);
+    return books.once(new RequestKey(bookId, actor, "UPLOAD", key), payload, Action.IMPORT, (c, book, revision) -> {
+      Session session = session(c, bookId, closing);
+      Slot slot = place(upload, session);
+      Workspace workspace = WorkspaceStore.open(c, bookId, closing).orElse(null);
+      List<Used> files = workspace == null ? List.of() : workspace.files();
+      Used there = files.stream().filter(u -> u.slot().equals(slot)).findFirst().orElse(null);
+      if (there != null && there.file().sha256().equals(upload.file().sha256())) {
+        return there.file().id();
+      }
+      if (!Objects.equals(there == null ? null : there.file().id(), upload.replaces())) {
+        throw new RefusedException(RefusedException.Kind.CONFLICT, "PLACE_TAKEN", there == null
+            ? "The file to replace is not there any more" : "There is a file for " + text(slot) + " already");
+      }
+      long others = files.stream().filter(u -> u != there).mapToLong(u -> u.file().size()).sum();
+      if (others + upload.file().content().length > Limits.MAX_SET_BYTES) {
+        throw rejected("SESSION_TOO_LARGE", "The files of one session may have at most 64 MB together");
+      }
+      Instant now = now();
+      requireWithinLimits(WorkspaceStore.uploaded(c, actor, now.minus(Duration.ofDays(1))), upload.file());
+      UUID id = workspace == null ? WorkspaceStore.create(c, book.key(), closing) : workspace.id();
+      UUID file = WorkspaceStore.store(c, book.key(), upload.file(), name, actor, now);
+      if (there != null) {
+        WorkspaceStore.remove(c, id, there.file().id());
+      }
+      WorkspaceStore.use(c, book.key(), id, slot, file, stated);
+      WorkspaceStore.changed(c, id);
+      return file;
+    });
+  }
+
+  /** Records what the source states about a file. */
+  public Detail declare(
+      String actor, UUID bookId, LocalDate closing, UUID file, String version, Declaration declaration) {
+    Declaration stated = checked(declaration);
+    return change(actor, bookId, closing, version, file, (c, w) -> WorkspaceStore.declare(c, w.id(), file, stated));
+  }
+
+  /** Takes a file out of the session. It stays stored, because it arrived. */
+  public Detail remove(String actor, UUID bookId, LocalDate closing, UUID file, String version) {
+    return change(actor, bookId, closing, version, file, (c, w) -> WorkspaceStore.remove(c, w.id(), file));
+  }
+
+  /**
+   * Judges the files as an import would. The moment of the check becomes the knowledge cutoff, and only what was
+   * checked can be confirmed.
+   */
+  public Checked check(String actor, UUID bookId, LocalDate closing, String version) {
+    Draft draft = database.inTransaction(c -> {
+      GrantedBook book = authorise(c, actor, bookId, Action.IMPORT);
+      BookStore.lock(c, bookId);
+      Workspace w = current(c, bookId, closing, version);
+      // Another server's clock may be a little ahead, and a file cannot arrive after the cutoff.
+      Instant cutoff = w.files().stream().map(u -> u.file().receivedAt()).max(Comparator.naturalOrder())
+          .filter(now()::isBefore).orElseGet(WorkspaceService::now);
+      Draft made = draft(c, book, closing, w, cutoff);
+      WorkspaceStore.checked(c, w.id(), cutoff, made.manifest().sha256());
+      return new Draft(current(c, bookId, closing, null), made.manifest(), made.files());
+    });
+    return new Checked(version(draft.workspace()), books.preview(actor, bookId, draft.manifest(), draft.files()));
+  }
+
+  /** Imports what was checked and returns the manifest ID. After that the session can be collected again. */
+  public UUID confirm(String actor, UUID bookId, LocalDate closing, String key, String version, String reason) {
+    if (reason != null) {
+      BookService.requireProse(reason);
+    }
+    RequestKey request = new RequestKey(bookId, actor, "IMPORT", key);
+    String payload = digest("workspace " + closing + " " + version + " " + (reason == null ? "" : reason));
+    record Start(Optional<UUID> earlier, @Nullable Draft draft) {}
+    Start start = database.inTransaction(c -> {
+      GrantedBook book = authorise(c, actor, bookId, Action.IMPORT);
+      Optional<UUID> earlier = BookService.earlier(c, request, payload);
+      return new Start(earlier, earlier.isPresent() ? null : checkedDraft(c, book, closing, version));
+    });
+    if (start.earlier().isPresent()) {
+      return start.earlier().get();
+    }
+    Draft draft = start.draft();
+    RunManifest set = BookService.accepted(
+        books.judge(bookId, true, draft.manifest(), draft.files(), new HashMap<>()).set());
+    return books.once(request, payload, Action.IMPORT, (c, book, revision) -> {
+      Draft now = checkedDraft(c, book, closing, version); // Nothing changed while the files were being judged.
+      References.check(c, book.key(), set);
+      UUID manifest = BookStore.storeManifest(c, book.key(), now.manifest(), now.files(), actor, reason);
+      WorkspaceStore.confirmed(c, now.workspace().id(), manifest);
+      return manifest;
+    });
+  }
+
+  private interface Change {
+    void apply(Connection c, Workspace workspace) throws SQLException;
+  }
+
+  private Detail change(String actor, UUID bookId, LocalDate closing, String version, UUID file, Change change) {
+    return database.inTransaction(c -> {
+      GrantedBook book = authorise(c, actor, bookId, Action.IMPORT);
+      BookStore.lock(c, bookId);
+      Workspace w = current(c, bookId, closing, version);
+      if (w.files().stream().noneMatch(u -> u.file().id().equals(file))) {
+        throw new RefusedException(RefusedException.Kind.NOT_FOUND, "NOT_FOUND", "This session has no such file");
+      }
+      change.apply(c, w);
+      WorkspaceStore.changed(c, w.id());
+      return detail(c, book, closing);
+    });
+  }
+
+  private static Detail detail(Connection c, GrantedBook book, LocalDate closing) throws SQLException {
+    Session session = session(c, book.id(), closing);
+    Workspace w = WorkspaceStore.open(c, book.id(), closing).orElse(null);
+    Map<Slot, Used> used = new HashMap<>();
+    if (w != null) {
+      w.files().forEach(u -> used.put(u.slot(), u));
+    }
+    List<Place> places = new ArrayList<>(session.slots().stream().map(s -> new Place(s, used.remove(s))).toList());
+    used.values().forEach(u -> places.add(new Place(u.slot(), u))); // The rules changed, and it has to be taken out.
+    return new Detail(session.opening(), closing, w == null ? "new" : version(w),
+        used.isEmpty() && places.stream().allMatch(p -> p.used() != null && p.used().declaration().isWhole()),
+        w != null && w.cutoff() != null, places,
+        SourceStore.latest(c, book.organisationId()).stream().map(SourceStore.Latest::declaration).toList());
+  }
+
+  private static Session session(Connection c, UUID bookId, LocalDate closing) throws SQLException {
+    TradingCalendar calendar = ReferenceStore.latestCalendar(c, bookId).orElseThrow(
+        () -> rejected("CALENDAR_NOT_REGISTERED", "An administrator has not registered a calendar for this book"));
+    LocalDate opening = calendar.before(closing).filter(d -> calendar.areConsecutive(d, closing)).orElseThrow(
+        () -> rejected("NOT_A_SESSION", "The book's calendar has no session on " + closing + " with one before it"));
+    return new Session(opening, closing, Slot.of(opening, closing,
+        policy(c, bookId, closing, now()).mandate().profile() == Mandate.Profile.FULL));
+  }
+
+  private static Rules.Policy policy(Connection c, UUID bookId, LocalDate closing, Instant known)
+      throws SQLException {
+    return ReferenceStore.rules(c, bookId).inForce(closing, known).orElseThrow(
+        () -> rejected("POLICY_NOT_REGISTERED", "No registered policy applies to this session"));
+  }
+
+  private static Slot place(Upload upload, Session session) {
+    Slot.Found found = Slot.find(upload.file(), session.slots());
+    if (!found.knownColumns()) {
+      throw rejected("UNKNOWN_COLUMNS", "This is not a CSV file with the columns of an Atlas file");
+    }
+    if (upload.slot() != null && found.slots().contains(upload.slot())) {
+      return upload.slot();
+    }
+    if (upload.slot() != null) {
+      throw rejected("WRONG_PLACE", "This file is not for " + text(upload.slot())
+          + (found.date() == null ? "" : ". Its first row is dated " + found.date()));
+    }
+    if (found.slots().isEmpty()) {
+      throw rejected("WRONG_SESSION", found.date() == null ? "The policy of this book does not use this file"
+          : "The first row is dated " + found.date() + ", and this session does not need such a file for that date");
+    }
+    if (found.slots().size() > 1) {
+      throw rejected("PLACE_UNCLEAR", "Nothing in this file says which of these it is: "
+          + String.join(", ", found.slots().stream().map(WorkspaceService::text).toList()));
+    }
+    return found.slots().getFirst();
+  }
+
+  private static String text(Slot slot) {
+    return slot.role() + " of " + slot.session();
+  }
+
+  private static void requireWithinLimits(Uploaded today, SourceFile file) {
+    if (today.files() >= FILES_A_DAY || today.bytes() + file.content().length > BYTES_A_DAY) {
+      throw new RefusedException(RefusedException.Kind.TOO_MANY, "TOO_MANY_UPLOADS", "One person may upload at most "
+          + FILES_A_DAY + " files and " + BYTES_A_DAY / 1024 / 1024 + " MB within 24 hours");
+    }
+  }
+
+  private static Declaration checked(Declaration d) {
+    if (d.producingSystem() != null) {
+      requireText(d.producingSystem(), "Source");
+      require(d.producingSystem().length() <= MAX_NAME, "A source may have at most " + MAX_NAME + " characters");
+    }
+    if (d.exportId() != null) {
+      requireText(d.exportId(), "Export ID");
+      require(d.exportId().length() <= MAX_NAME, "An export ID may have at most " + MAX_NAME + " characters");
+    }
+    require(d.rowCount() == null || d.rowCount() >= 0, "A row count must not be negative");
+    return d;
+  }
+
+  /** The open workspace, which has to be the one the person saw. Pass null for any version. */
+  private static Workspace current(Connection c, UUID bookId, LocalDate closing, @Nullable String version)
+      throws SQLException {
+    Workspace w = WorkspaceStore.open(c, bookId, closing).orElse(null);
+    if (w == null || version != null && !version(w).equals(version)) {
+      throw stale("The files of this session have changed since you saw them");
+    }
+    return w;
+  }
+
+  private static RefusedException stale(String message) {
+    return new RefusedException(RefusedException.Kind.STALE, "SESSION_CHANGED", message);
+  }
+
+  private static String version(Workspace w) {
+    return w.id() + "-" + w.version();
+  }
+
+  private static Draft checkedDraft(Connection c, GrantedBook book, LocalDate closing, String version)
+      throws SQLException {
+    Workspace w = current(c, book.id(), closing, version);
+    if (w.cutoff() == null) {
+      throw new RefusedException(RefusedException.Kind.CONFLICT, "NOT_CHECKED", "Check the files of this session first");
+    }
+    Draft draft = draft(c, book, closing, w, w.cutoff());
+    if (!draft.manifest().sha256().equals(w.checkedSha256())) {
+      throw stale("The policy or calendar of this book has changed since the check");
+    }
+    return draft;
+  }
+
+  /** The files and the manifest that describes them. It depends only on the workspace, the cutoff and the rules. */
+  private static Draft draft(Connection c, GrantedBook book, LocalDate closing, Workspace w, Instant cutoff)
+      throws SQLException {
+    if (!detail(c, book, closing).ready()) {
+      throw rejected("SESSION_INCOMPLETE", "A file is missing, or not everything is stated about one");
+    }
+    LocalDate opening = session(c, book.id(), closing).opening();
+    Reference calendar = ReferenceStore.all(c, book.id(), Kind.CALENDAR).getLast();
+    String policySha256 = policy(c, book.id(), closing, cutoff).sha256();
+    SourceFile policy = ReferenceStore.all(c, book.id(), Kind.POLICY).stream().map(Reference::file)
+        .filter(f -> f.sha256().equals(policySha256)).findFirst().orElseThrow();
+    Map<String, SourceFile> contents = WorkspaceStore.contents(c, w.id());
+    Map<String, SourceFile> files = new HashMap<>(Map.of("calendar.json", calendar.file(), "policy.json", policy));
+    List<BatchManifest> batches = new ArrayList<>();
+    w.files().stream().sorted(Comparator.comparing((Used u) -> u.slot().role()).thenComparing(u -> u.slot().session()))
+        .forEach(u -> {
+          Declaration d = u.declaration();
+          files.put(u.slot().fileName(), contents.get(u.file().sha256()));
+          batches.add(new BatchManifest(u.slot().role(), book.organisation(), book.name(), u.slot().session(),
+              u.slot().fileName(), d.producingSystem(), d.exportId(), d.exportedAt(), u.file().receivedAt(),
+              u.file().sha256(), d.rowCount(), BatchValidator.CANONICAL_MAPPING, "COMPLETE"));
+        });
+    return new Draft(w, new RunManifest(book.organisation(), book.name(), opening, closing, cutoff, "calendar.json",
+        calendar.file().sha256(), "policy.json", policySha256, batches).write(), files);
+  }
+
+  /** As precise as the database and every other clock here. */
+  private static Instant now() {
+    return Instant.now().truncatedTo(ChronoUnit.MILLIS);
+  }
+}

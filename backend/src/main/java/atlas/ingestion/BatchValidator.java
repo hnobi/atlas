@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
  */
 public final class BatchValidator {
   /** Files already use the canonical columns. Source-specific mappings arrive with ticket B2. */
-  private static final String CANONICAL_MAPPING = "canonical-1";
+  public static final String CANONICAL_MAPPING = "canonical-1";
   private static final Set<String> CASH_ENTRIES = Set.of("FEE", "TAX", "INTEREST");
   private static final List<String> FX_QUOTES = List.of("USD", "GBP");
 

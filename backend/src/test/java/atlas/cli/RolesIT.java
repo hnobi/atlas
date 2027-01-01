@@ -63,7 +63,10 @@ class RolesIT extends ApiTestBase {
     assertEquals(List.of("book.revision", "book_grant.revoked_at",
         "incident.open_alert_at", "incident.resolved_alert_at", "incident.resolved_at",
         "job.attempts", "job.available_at", "job.fencing_token", "job.last_error", "job.lease_until", "job.state",
-        "job.worker", "schedule_check.checked_at"), list(environment, """
+        "job.worker", "raw_file_use.complete", "raw_file_use.export_id", "raw_file_use.exported_at",
+        "raw_file_use.producing_system", "raw_file_use.removed_at", "raw_file_use.row_count",
+        "schedule_check.checked_at", "workspace.checked_sha256", "workspace.knowledge_cutoff", "workspace.manifest_id",
+        "workspace.version"), list(environment, """
             select relname || '.' || attname from pg_class t join pg_attribute a on a.attrelid = t.oid
             where relnamespace = 'public'::regnamespace and relkind = 'r' and attnum > 0
               and has_column_privilege(t.oid, attnum, 'update')

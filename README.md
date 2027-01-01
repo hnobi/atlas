@@ -120,10 +120,10 @@ The [calculation contract](docs/01-product.md#4-worked-close-with-historical-obs
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Java unit | 670 | Calculation, file validation and the command line |
-| PostgreSQL and HTTP | 191 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
-| React components | 49 | Page behaviour and failures |
-| Browser journeys | 11 | The packaged application in Chrome, with accessibility checks |
+| Java unit | 682 | Calculation, file validation and the command line |
+| PostgreSQL and HTTP | 202 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
+| React components | 51 | Page behaviour and failures |
+| Browser journeys | 12 | The packaged application in Chrome, with accessibility checks |
 | Python reference | 18 | The second implementation |
 | Release image | 6 | Which known vulnerabilities stop a build. GitHub also builds, starts and scans the image, and refuses breaking API changes |
 | Google Cloud files | 7 | What would be created, without an account or cost |

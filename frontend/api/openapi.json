@@ -1845,6 +1845,442 @@
         "tags" : [ "api-controller" ]
       }
     },
+    "/v1/books/{bookId}/workspaces" : {
+      "get" : {
+        "operationId" : "sessions",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SessionsView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/workspaces/{session}" : {
+      "get" : {
+        "operationId" : "files",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "session",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SessionFilesView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/workspaces/{session}/checks" : {
+      "post" : {
+        "operationId" : "check",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "session",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "If-Match",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SessionCheckView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/workspaces/{session}/confirmations" : {
+      "post" : {
+        "operationId" : "confirm",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "session",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "If-Match",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ConfirmBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ManifestView"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/workspaces/{session}/files" : {
+      "post" : {
+        "operationId" : "upload",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "session",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "role",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "INSTRUMENTS", "OPENING_POSITIONS", "OPENING_CASH", "ACTIVITY", "CONTROL_POSITIONS", "CONTROL_CASH", "PRICES", "FX", "ACTIONS", "EXTERNAL_VALUATION" ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "roleSession",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "query",
+          "name" : "replaces",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "multipart/form-data" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "exportedAt" : {
+                    "type" : "string"
+                  },
+                  "file" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "producingSystem" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "file" ]
+              }
+            }
+          }
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FileAddedView"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/workspaces/{session}/files/{fileId}" : {
+      "delete" : {
+        "operationId" : "remove",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "session",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "path",
+          "name" : "fileId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "If-Match",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SessionFilesView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
+      },
+      "put" : {
+        "operationId" : "declare",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "session",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "path",
+          "name" : "fileId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "If-Match",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/DeclarationBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SessionFilesView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
+      }
+    },
     "/v1/me" : {
       "get" : {
         "operationId" : "me",
@@ -2114,6 +2550,14 @@
         },
         "required" : [ "text" ]
       },
+      "ConfirmBody" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        }
+      },
       "DecisionView" : {
         "type" : "object",
         "properties" : {
@@ -2132,6 +2576,27 @@
           }
         },
         "required" : [ "action", "allowed", "reasons" ]
+      },
+      "DeclarationBody" : {
+        "type" : "object",
+        "properties" : {
+          "complete" : {
+            "type" : "boolean"
+          },
+          "exportId" : {
+            "type" : "string"
+          },
+          "exportedAt" : {
+            "type" : "string"
+          },
+          "producingSystem" : {
+            "type" : "string"
+          },
+          "rowCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
       },
       "Driver" : {
         "type" : "object",
@@ -2328,6 +2793,16 @@
           }
         },
         "required" : [ "name" ]
+      },
+      "FileAddedView" : {
+        "type" : "object",
+        "properties" : {
+          "fileId" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "fileId" ]
       },
       "Holding" : {
         "type" : "object",
@@ -2650,6 +3125,20 @@
           }
         },
         "required" : [ "actor", "id", "kind", "recordedAt" ]
+      },
+      "OpenSessionView" : {
+        "type" : "object",
+        "properties" : {
+          "closingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "files" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "closingDate", "files" ]
       },
       "PageViewBookView" : {
         "type" : "object",
@@ -3483,6 +3972,133 @@
         },
         "required" : [ "baselineGbp", "changeGbp", "createdAt", "createdBy", "currencyEffectGbp", "equityEffectGbp", "equityShock", "id", "modelVersion", "provisional", "runId", "stressedGbp", "usdInGbpShock" ]
       },
+      "SessionCheckView" : {
+        "type" : "object",
+        "properties" : {
+          "preview" : {
+            "$ref" : "#/components/schemas/PreviewView"
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "preview", "version" ]
+      },
+      "SessionFileView" : {
+        "type" : "object",
+        "properties" : {
+          "arrivedBefore" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "complete" : {
+            "type" : "boolean"
+          },
+          "exportId" : {
+            "type" : "string"
+          },
+          "exportedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "producingSystem" : {
+            "type" : "string"
+          },
+          "receivedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "rowCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "sha256" : {
+            "type" : "string"
+          },
+          "uploadedBy" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "complete", "id", "name", "receivedAt", "sha256", "uploadedBy" ]
+      },
+      "SessionFilesView" : {
+        "type" : "object",
+        "properties" : {
+          "checked" : {
+            "type" : "boolean"
+          },
+          "closingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "openingDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "places" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SessionPlaceView"
+            }
+          },
+          "ready" : {
+            "type" : "boolean"
+          },
+          "sources" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SourceOptionView"
+            }
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "checked", "closingDate", "openingDate", "places", "ready", "sources", "version" ]
+      },
+      "SessionPlaceView" : {
+        "type" : "object",
+        "properties" : {
+          "file" : {
+            "$ref" : "#/components/schemas/SessionFileView"
+          },
+          "importName" : {
+            "type" : "string"
+          },
+          "role" : {
+            "type" : "string",
+            "enum" : [ "INSTRUMENTS", "OPENING_POSITIONS", "OPENING_CASH", "ACTIVITY", "CONTROL_POSITIONS", "CONTROL_CASH", "PRICES", "FX", "ACTIONS", "EXTERNAL_VALUATION" ]
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "importName", "role", "session" ]
+      },
+      "SessionsView" : {
+        "type" : "object",
+        "properties" : {
+          "next" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "open" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OpenSessionView"
+            }
+          }
+        },
+        "required" : [ "open" ]
+      },
       "Source" : {
         "type" : "object",
         "properties" : {
@@ -3499,6 +4115,21 @@
           }
         },
         "required" : [ "file", "line", "row" ]
+      },
+      "SourceOptionView" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "name", "roles" ]
       },
       "Stated" : {
         "type" : "object",

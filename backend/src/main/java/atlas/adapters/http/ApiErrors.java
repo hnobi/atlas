@@ -55,6 +55,7 @@ final class ApiErrors {
       case CONFLICT -> HttpStatus.CONFLICT;
       case REJECTED -> HttpStatus.UNPROCESSABLE_CONTENT;
       case STALE -> HttpStatus.PRECONDITION_FAILED;
+      case TOO_MANY -> HttpStatus.TOO_MANY_REQUESTS;
     };
     if (e.problems().isEmpty()) {
       return error(status, e.code(), e.getMessage());

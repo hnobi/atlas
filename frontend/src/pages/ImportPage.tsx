@@ -139,7 +139,7 @@ function ChosenSet({ bookId, set }: { bookId: string; set: FileSet }) {
 }
 
 /** A refusal that comes with problems lists them. Trying again only helps if no answer came, or it failed. */
-function Refusal({ error, onRetry, safe }: { error: Error; onRetry: () => void; safe: string }) {
+export function Refusal({ error, onRetry, safe }: { error: Error; onRetry: () => void; safe: string }) {
   const known = error instanceof ApiError ? error : undefined
   const canRetry = known !== undefined && (known.status === 0 || known.status >= 500)
   return (
@@ -150,7 +150,7 @@ function Refusal({ error, onRetry, safe }: { error: Error; onRetry: () => void; 
   )
 }
 
-function PreviewResult({ preview }: { preview: Preview }) {
+export function PreviewResult({ preview }: { preview: Preview }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [preview])
   return (
@@ -304,7 +304,7 @@ function Problems({ problems }: { problems: Problem[] }) {
   )
 }
 
-function Receipt({ bookId, manifestId, preview }: { bookId: string; manifestId: string; preview: Preview }) {
+export function Receipt({ bookId, manifestId, preview }: { bookId: string; manifestId: string; preview: Preview }) {
   const subject = useSubject()
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])

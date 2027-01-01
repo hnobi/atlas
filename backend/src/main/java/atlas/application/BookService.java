@@ -427,7 +427,7 @@ public final class BookService {
   }
 
   /** Refuses a set with a file the manifest does not mention. Used receives the files that it does. */
-  private Judged judge(UUID bookId, boolean arriving, SourceFile manifest, Map<String, SourceFile> files,
+  Judged judge(UUID bookId, boolean arriving, SourceFile manifest, Map<String, SourceFile> files,
       HashMap<String, SourceFile> used) {
     Judged judged;
     try {
@@ -441,7 +441,7 @@ public final class BookService {
     return judged;
   }
 
-  private static RunManifest accepted(ValidationResult set) {
+  static RunManifest accepted(ValidationResult set) {
     if (!set.accepted()) {
       throw new RefusedException(Kind.REJECTED, set.problems().getFirst().code().name(),
           set.problems().getFirst().message(), set.problems());

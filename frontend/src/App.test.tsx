@@ -839,3 +839,56 @@ test('a session that opens from a rejected one says so everywhere, and one not r
   await userEvent.type(screen.getByLabelText('Comment'), 'Fine')
   expect(approve().disabled).toBe(false)
 })
+
+test('the files of a session are added one by one, and a taken place is replaced only on purpose', async () => {
+  const file = (changes = {}) => ({
+    id: 'f1', name: 'old.csv', sha256: 'x', uploadedBy: 'ana', receivedAt: '2027-01-01T10:00:00Z', complete: false, ...changes,
+  })
+  const session = (version: string, activity?: object, ready = false) => ({
+    openingDate: '2025-01-02', closingDate: '2025-01-03', version, ready, checked: false,
+    sources: [{ name: 'Order desk', roles: ['ACTIVITY'] }, { name: 'Bank', roles: ['CONTROL_CASH'] }],
+    places: [{ role: 'ACTIVITY', session: '2025-01-03', importName: 'activity-2025-01-03.csv', file: activity }],
+  })
+  const workspace = '/v1/books/a/workspaces'
+  const server = serve({
+    'GET /v1/books': { items: [book('a', ['OPERATIONS'])] },
+    [`GET ${workspace}`]: { next: '2025-01-03', open: [] },
+    [`GET ${workspace}/2025-01-03`]: session('"1"', file()),
+    [`POST ${workspace}/2025-01-03/files`]: async () => json({ code: 'PLACE_TAKEN', message: 'There is a file already', traceId: 't' }, 409),
+    [`PUT ${workspace}/2025-01-03/files/f1`]: session('"2"', file({ producingSystem: 'Order desk', rowCount: 0 })),
+  })
+  open('/books/a/data')
+  await userEvent.click(await screen.findByRole('button', { name: '2025-01-03, next' }))
+  expect((await screen.findByRole('row', { name: /^Activity/ })).textContent).toContain('Needs details')
+  expect(screen.getByRole('button', { name: 'Check this session' })).toHaveProperty('disabled', true)
+  expect(screen.getByText('1 file needs details.')).toBeTruthy()
+
+  // Nothing is filled in, and what is left empty is not sent.
+  const form = within(screen.getByRole('form', { name: 'Activity, 2025-01-03' }))
+  expect(form.getByLabelText('Rows, as the source states them')).toHaveProperty('value', '')
+  await userEvent.type(form.getByLabelText('Source'), 'Order desk')
+  await userEvent.type(form.getByLabelText('Rows, as the source states them'), '0')
+  await userEvent.click(form.getByRole('button', { name: 'Save details' }))
+  await waitFor(() => expect(server.requests.some((r) => r.method === 'PUT')).toBe(true))
+  const put = server.requests.find((r) => r.method === 'PUT')!
+  expect(put.headers.get('If-Match')).toBe('"1"')
+  expect(await put.json()).toEqual({ producingSystem: 'Order desk', rowCount: 0, complete: false })
+
+  await userEvent.upload(screen.getByLabelText('CSV files'), new File(['x'], 'new.csv'))
+  const refused = within(await screen.findByRole('region', { name: 'Not added: new.csv' }))
+  expect(refused.getByRole('alert').textContent).toContain('There is a file already')
+  await userEvent.selectOptions(refused.getByLabelText('Use new.csv as'), 'Activity, 2025-01-03, instead of old.csv')
+  await userEvent.click(refused.getByRole('button', { name: 'Use it' }))
+  await waitFor(() => expect(server.requests.filter((r) => r.method === 'POST')).toHaveLength(2))
+  const posts = server.requests.filter((r) => r.method === 'POST')
+  expect(new URL(posts[1]!.url).search).toBe('?role=ACTIVITY&roleSession=2025-01-03&replaces=f1')
+  expect(posts[1]!.headers.get('Idempotency-Key')).not.toBe(posts[0]!.headers.get('Idempotency-Key'))
+})
+
+test('loading session files needs the Operations role', async () => {
+  const server = serve({ 'GET /v1/books': { items: [book('a', ['ANALYST'])] } })
+  open('/books/a/data')
+  await screen.findByText('Loading files needs the Operations role on this book.')
+  expect(server.requests.some((r) => r.url.includes('workspaces'))).toBe(false)
+  expect(screen.queryByRole('link', { name: 'Session files' })).toBeNull()
+})

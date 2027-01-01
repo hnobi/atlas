@@ -9,8 +9,10 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -50,6 +52,16 @@ public record TradingCalendar(
     }
     NavigableMap<LocalDate, LocalTime> sorted = new TreeMap<>(closes);
     return date.isAfter(sorted.firstKey()) && date.isBefore(sorted.lastKey());
+  }
+
+  /** The session before a date, if this calendar covers one. */
+  public Optional<LocalDate> before(LocalDate date) {
+    return closes.keySet().stream().filter(s -> s.isBefore(date)).max(Comparator.naturalOrder());
+  }
+
+  /** The session after a date, if this calendar covers one. */
+  public Optional<LocalDate> after(LocalDate date) {
+    return closes.keySet().stream().filter(s -> s.isAfter(date)).min(Comparator.naturalOrder());
   }
 
   /** True if both dates are sessions and no session lies between them. */
