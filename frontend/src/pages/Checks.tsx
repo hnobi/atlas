@@ -1,4 +1,5 @@
 import type { RunDetail } from '../api/client'
+import { words } from '../format'
 import { Fact } from '../ui'
 
 type Strength = RunDetail['independence'][number]
@@ -25,6 +26,23 @@ function basis(declared?: string, strength?: Strength) {
     : then
 }
 
+/** Groups the files by what is missing, because often it is the same for most of them. */
+function unstated(files: RunDetail['unstated']) {
+  const names = (some: RunDetail['unstated']) => some.map((f) => `${words(f.role)} ${f.session}`).join(', ')
+  const people = [...new Set(files.flatMap((f) => f.completeConfirmedBy ?? []))]
+  const noTime = files.filter((f) => f.exportTime)
+  const noCount = files.filter((f) => f.rowCount)
+  return (
+    <ul>
+      {noTime.length > 0 && <li>When it was exported, so it may have been too early: {names(noTime)}.</li>}
+      {noCount.length > 0 && <li>How many rows it has, so a missing one might not be noticed: {names(noCount)}.</li>}
+      {people.map((who) => (
+        <li key={who}>That it is complete. {who} confirmed it instead: {names(files.filter((f) => f.completeConfirmedBy === who))}.</li>
+      ))}
+    </ul>
+  )
+}
+
 /** What was compared and what that rests on. A run of method 1 from before sources were registered has no second part. */
 export function CheckFacts({ run }: { run: RunDetail }) {
   const differs = (kind: string) => run.exceptions.some((e) => e.kind === kind)
@@ -48,6 +66,7 @@ export function CheckFacts({ run }: { run: RunDetail }) {
       <Fact name="External valuation">
         {text(valuation, basis(evidence?.externalValuation, strength('EXTERNAL_VALUATION')))}
       </Fact>
+      {run.unstated.length > 0 && <Fact name="Not stated by the source">{unstated(run.unstated)}</Fact>}
     </>
   )
 }

@@ -1,6 +1,7 @@
 package atlas.ingestion;
 
 import static atlas.domain.InvalidInputException.require;
+import static atlas.domain.InvalidInputException.requireText;
 
 import atlas.domain.InvalidInputException;
 import com.fasterxml.jackson.core.JsonLocation;
@@ -12,6 +13,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /** Untrusted JSON. Unknown, repeated or missing fields are errors, so nothing is ignored silently. */
 final class StrictJson {
@@ -42,6 +44,11 @@ final class StrictJson {
     JsonNode value = node.get(field);
     require(value != null && value.isTextual(), where + "." + field + " must be a string");
     return value.textValue();
+  }
+
+  /** Null if the field is left out. One that is there must say something. */
+  static @Nullable String optionalText(JsonNode node, String field, String where) {
+    return node.has(field) ? requireText(text(node, field, where), where + "." + field) : null;
   }
 
   static LocalDate date(JsonNode node, String field, String where) {

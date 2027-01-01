@@ -29,11 +29,14 @@ public final class WorkspaceStore {
   public record RawFile(UUID id, String name, String sha256, long size, String uploadedBy, Instant receivedAt,
       @Nullable Instant arrivedBefore) {}
 
-  /** What the source states. Anything it has not stated is null. */
+  /**
+   * What the source states, and null if it does not. If it does not say that the file is complete, a person may, and
+   * answers for that with their name.
+   */
   public record Declaration(@Nullable String producingSystem, @Nullable String exportId, @Nullable Instant exportedAt,
-      @Nullable Integer rowCount, boolean complete) {
-    public boolean isWhole() {
-      return producingSystem != null && exportId != null && exportedAt != null && rowCount != null && complete;
+      @Nullable Integer rowCount, boolean complete, @Nullable String completeConfirmedBy) {
+    public boolean isEnough() {
+      return producingSystem != null && (complete || completeConfirmedBy != null);
     }
   }
 
@@ -68,7 +71,8 @@ public final class WorkspaceStore {
             new RawFile(uuid(r, "raw_file_id"), r.getString("name"), r.getString("sha256"), r.getLong("size_bytes"),
                 r.getString("uploaded_by"), instant(r, "received_at"), instant(r, "arrived_before")),
             new Declaration(r.getString("producing_system"), r.getString("export_id"), instant(r, "exported_at"),
-                r.getObject("row_count", Integer.class), r.getBoolean("complete"))), h.id())));
+                r.getObject("row_count", Integer.class), r.getBoolean("complete"),
+                r.getString("complete_confirmed_by"))), h.id())));
   }
 
   public static List<Open> all(Connection c, UUID bookId) throws SQLException {
@@ -117,20 +121,20 @@ public final class WorkspaceStore {
   public static void use(Connection c, BookKey book, UUID workspace, Slot slot, UUID file, Declaration d)
       throws SQLException {
     execute(c, "insert into raw_file_use (organisation_id, workspace_id, role, session, raw_file_id, producing_system, "
-        + "export_id, exported_at, row_count, complete) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", book.organisationId(),
+        + "export_id, exported_at, row_count, complete, complete_confirmed_by) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", book.organisationId(),
         workspace, slot.role().name(), slot.session(), file, d.producingSystem(), d.exportId(), at(d.exportedAt()),
-        d.rowCount(), d.complete());
+        d.rowCount(), d.complete(), d.completeConfirmedBy());
   }
 
-  public static void declare(Connection c, UUID workspace, UUID file, Declaration d) throws SQLException {
-    execute(c, "update raw_file_use set producing_system = ?, export_id = ?, exported_at = ?, row_count = ?, complete = ? "
-        + "where workspace_id = ? and raw_file_id = ?", d.producingSystem(), d.exportId(), at(d.exportedAt()),
-        d.rowCount(), d.complete(), workspace, file);
+  public static void declare(Connection c, UUID file, Declaration d) throws SQLException {
+    execute(c, "update raw_file_use set producing_system = ?, export_id = ?, exported_at = ?, row_count = ?, complete = ?, "
+        + "complete_confirmed_by = ? where raw_file_id = ?", d.producingSystem(), d.exportId(), at(d.exportedAt()),
+        d.rowCount(), d.complete(), d.completeConfirmedBy(), file);
   }
 
   /** The file itself stays, because it arrived. */
-  public static void remove(Connection c, UUID workspace, UUID file) throws SQLException {
-    execute(c, "update raw_file_use set removed_at = now() where workspace_id = ? and raw_file_id = ?", workspace, file);
+  public static void remove(Connection c, UUID file) throws SQLException {
+    execute(c, "update raw_file_use set removed_at = now() where raw_file_id = ?", file);
   }
 
   /** Counts a change, which also undoes an earlier check. */

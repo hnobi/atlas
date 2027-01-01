@@ -387,11 +387,13 @@ Files outside a book use method 1. For the other one, give the option first:
 Operations can collect the files of a session in the browser, under **Session files**. Choose the closing session and add the CSV files in any order, also on different days. They need the [Atlas columns](02-data.md). `manifest.json`, policy and calendar are not needed.
 
 1. Atlas tells from the columns and the first date what each file is. If it cannot, it asks. A file for another session is refused.
-2. Enter what the source states about each file: its name, export ID, export time, row count and that it is complete. Atlas never fills in what it counted, because then the comparison would always pass.
+2. Enter where each file comes from and what its source states: export ID, export time, row count and that it is complete. Leave empty what it does not state. If it does not say that the file is complete, check it yourself and confirm it with your name. Atlas never fills in what it counted, because then the comparison would always pass. The reviewer and the published report are told what was not stated.
 3. **Check this session** judges everything as an import would. The time of the check becomes the knowledge cutoff.
 4. **Import** takes exactly what was checked. If a file, the policy or the calendar has changed since, check again.
 
 The policy and calendar are the registered ones that apply. The time of receipt is the one Atlas saw. A file that is replaced or taken out stays stored, because it arrived. One person may upload 500 files and 500 MB within 24 hours. A complete set with its `manifest.json` can still be loaded under **Import**.
+
+Atlas writes the manifest itself, as [version 2](adr/0022-generated-manifest.md). The release before this one cannot read it. After going back to that release, sets that were collected in the browser in the meantime cannot be calculated or opened until Atlas is updated again.
 
 ## Registered sources
 

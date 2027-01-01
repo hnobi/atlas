@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Checks one batch set against the input contract in docs/02-data.md section 8. It reports every problem it
@@ -130,6 +131,30 @@ public final class BatchValidator {
     return manifest;
   }
 
+  /**
+   * For a manifest that somebody sends. Version 2 states what Atlas itself saw, so from anyone else it would be a claim
+   * about Atlas.
+   */
+  public static void requireFromOutside(SourceFile manifestFile) {
+    Limits.requireSettings(manifestFile);
+    require(!RunManifest.read(manifestFile.content()).isGenerated(), "Only Atlas writes a manifest of version "
+        + RunManifest.GENERATED + ". Send version 1, or collect the files in the browser");
+  }
+
+  /** The rows of a file without its header, or null if it is not readable CSV. Stops counting above the limit. */
+  public static @Nullable Integer countRows(SourceFile file) {
+    try {
+      return Math.max(0, records(file, Limits.MAX_ROWS + 2).size() - 1);
+    } catch (InvalidInputException | CsvFormatException e) {
+      return null; // The validator says what is wrong.
+    }
+  }
+
+  private static List<CsvRecord> records(SourceFile file, int limit) throws CsvFormatException {
+    String text = SourceFile.utf8(file.content());
+    return CsvReader.read(text.startsWith("\uFEFF") ? text.substring(1) : text, limit);
+  }
+
   private static ValidationResult validate(
       RunManifest manifest, InputFiles files, boolean arriving, Rules rules) {
     SourceFile calendar = files.open(manifest.calendarFile());
@@ -221,7 +246,7 @@ public final class BatchValidator {
     if (batch.role() == Role.EXTERNAL_VALUATION && !isFullProfile()) {
       report(Code.UNEXPECTED_BATCH, file, "The positions-only profile would not compare this valuation");
     }
-    if (batch.exportedAt().isAfter(batch.receivedAt())) {
+    if (batch.exportedBy().isAfter(batch.receivedAt())) {
       report(Code.INVALID_VALUE, file, "Batch was received before it was exported");
     }
     if (batch.receivedAt().isAfter(manifest.knowledgeCutoff())) {
@@ -229,15 +254,16 @@ public final class BatchValidator {
     }
     if (rules != Rules.ONE && batch.role().statesASession() && calendar.closes().containsKey(batch.session())) {
       Instant close = calendar.closeOf(batch.session());
-      if (batch.exportedAt().isBefore(close)) {
-        report(Code.EXPORTED_TOO_EARLY, file, "Exported at " + batch.exportedAt() + ", before the session of "
+      if (batch.exportedBy().isBefore(close)) {
+        report(Code.EXPORTED_TOO_EARLY, file, (batch.exportedAt() == null ? "Received at " : "Exported at ")
+            + batch.exportedBy() + ", before the session of "
             + batch.session() + " closed at " + close + ". Export it again after the close");
       }
     }
     if (!batch.mappingVersion().equals(CANONICAL_MAPPING)) {
       report(Code.UNSUPPORTED_MAPPING, file, "Only mapping " + CANONICAL_MAPPING + " is supported");
     }
-    if (!batch.coverage().equals("COMPLETE")) {
+    if (!batch.isStatedComplete() && batch.completeConfirmedBy() == null) {
       report(Code.INCOMPLETE_COVERAGE, file, "Source does not state that the file is COMPLETE");
     }
     // Necessary, not sufficient: different names do not prove that two systems are independent.
@@ -257,9 +283,9 @@ public final class BatchValidator {
         report(Code.CHECKSUM_MISMATCH, name, "File content is not what the manifest attests");
         return null;
       }
-      String text = SourceFile.utf8(file.content());
-      records = CsvReader.read(text.startsWith("\uFEFF") ? text.substring(1) : text,
-          batch.rowCount() + 2); // The header, the declared rows and one that should not be there.
+      Integer expected = batch.expectedRows();
+      // The header, the expected rows and one that should not be there.
+      records = records(file, (expected == null ? Limits.MAX_ROWS : expected) + 2);
     } catch (InvalidInputException e) {
       report(Code.UNREADABLE_FILE, name, e.getMessage());
       return null;
@@ -275,7 +301,12 @@ public final class BatchValidator {
       return null;
     }
 
-    if (records.size() - 1 > batch.rowCount()) {
+    if (batch.rowsObserved() != null && batch.rowsObserved() != records.size() - 1) {
+      report(Code.ROW_COUNT_MISMATCH, name, "The manifest says that Atlas read " + batch.rowsObserved()
+          + " rows, which this file does not have");
+      return null;
+    }
+    if (batch.rowsObserved() == null && batch.rowCount() != null && records.size() - 1 > batch.rowCount()) {
       report(Code.ROW_COUNT_MISMATCH, name, "Manifest declares " + batch.rowCount() + " rows, file has more");
       return null;
     }
@@ -287,7 +318,7 @@ public final class BatchValidator {
       }
       rows.add(new BatchRow(rows.size() + 1, record.line(), values));
     }
-    if (rows.size() != batch.rowCount()) {
+    if (batch.rowCount() != null && rows.size() != batch.rowCount()) {
       report(Code.ROW_COUNT_MISMATCH, name,
           "Manifest declares " + batch.rowCount() + " rows, file has " + rows.size());
     }
@@ -424,8 +455,10 @@ public final class BatchValidator {
     if (at == null) {
       return;
     }
-    if (at.isAfter(batch.exportedAt())) {
-      cells.report(Code.FUTURE_EVENT, "occurred_at", "Event is later than the export that contains it");
+    if (at.isAfter(batch.exportedBy())) {
+      cells.report(Code.FUTURE_EVENT, "occurred_at", batch.exportedAt() == null
+          ? "Event is later than the arrival of the file that contains it"
+          : "Event is later than the export that contains it");
       return;
     }
     // Replay order decides whether cash covers each event, so a tie cannot be broken by guesswork.
@@ -527,9 +560,10 @@ public final class BatchValidator {
     Instant available = cells.instant("available_at");
     if (available != null && available.isAfter(manifest.knowledgeCutoff())) {
       cells.report(Code.AFTER_CUTOFF, "available_at", "Not yet available at the knowledge cutoff");
-    } else if (rules != Rules.ONE && available != null && available.isAfter(batch.exportedAt())) {
+    } else if (rules != Rules.ONE && available != null && available.isAfter(batch.exportedBy())) {
       cells.report(Code.EXPORTED_TOO_EARLY, "available_at", "Available at " + available
-          + ", after the file was exported at " + batch.exportedAt());
+          + ", after the file was " + (batch.exportedAt() == null ? "received" : "exported") + " at "
+          + batch.exportedBy());
     }
     if (observed == null) {
       return new Observation(null, available);

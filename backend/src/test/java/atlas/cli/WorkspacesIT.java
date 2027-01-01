@@ -18,7 +18,10 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -62,11 +65,15 @@ class WorkspacesIT extends ApiTestBase {
   }
 
   private Reply change(String method, String path, String version, Object body) throws Exception {
-    HttpRequest.Builder r = operations.mutation(path, null).header("Content-Type", "application/json");
+    return change(operations, method, path, version, body);
+  }
+
+  private Reply change(Session who, String method, String path, String version, Object body) throws Exception {
+    HttpRequest.Builder r = who.mutation(path, null).header("Content-Type", "application/json");
     if (version != null) {
       r.header("If-Match", version);
     }
-    return operations.send(r.method(method,
+    return who.send(r.method(method,
         body == null ? BodyPublishers.noBody() : BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
   }
 
@@ -194,6 +201,82 @@ class WorkspacesIT extends ApiTestBase {
     assertEquals(200, change("PUT", path(FRIDAY) + "/files/" + activity, version(),
         wrong.put("rowCount", 2).put("complete", false)).status());
     refused(422, "SESSION_INCOMPLETE", check(FRIDAY));
+  }
+
+  /** A source that says nothing: a person answers for each file, and a reviewer sees what is missing. */
+  @Test
+  void whatASourceDoesNotStateStaysUnstatedUpToThePublishedReport() throws Exception {
+    JsonNode batches = JSON.readTree(dir.resolve("manifest.json").toFile()).get("batches");
+    for (JsonNode b : batches) {
+      String id = id(add(dir.resolve(b.get("file").asText()), "producingSystem", b.get("producing_system").asText()));
+      String file = path(FRIDAY) + "/files/" + id;
+      Map<String, Object> body = Map.of("producingSystem", b.get("producing_system").asText(), "confirmComplete", true);
+      assertEquals(200, change("PUT", file, version(), body).status());
+    }
+    grant("otto", "OPERATIONS");
+    JsonNode cash = place(session(FRIDAY), "CONTROL_CASH", FRIDAY);
+    assertEquals("olga", cash.get("completeConfirmedBy").asText());
+    String file = path(FRIDAY) + "/files/" + cash.get("id").asText();
+    ObjectNode known = JSON.createObjectNode().put("producingSystem", "Fabricated custodian")
+        .put("exportedAt", "2025-01-04T01:00:00Z").put("rowCount", 1).put("confirmComplete", true);
+    assertEquals(200, change(new Session("otto"), "PUT", file, version(), known).status());
+    assertEquals(400, change("PUT", file, version(), known.deepCopy().put("complete", true)).status(), "not both");
+    assertEquals("olga", place(session(FRIDAY), "CONTROL_CASH", FRIDAY).get("completeConfirmedBy").asText(),
+        "Otto corrected the rest and did not take over her answer");
+
+    JsonNode preview = check(FRIDAY).json().get("preview");
+    assertTrue(preview.get("accepted").asBoolean(), preview.toString());
+    for (JsonNode b : preview.get("batches")) {
+      boolean isCash = b.get("role").asText().equals("CONTROL_CASH");
+      assertEquals(isCash, b.hasNonNull("rowsDeclared"), b.toString());
+      assertEquals(isCash, b.hasNonNull("exportedAt"));
+      assertFalse(b.hasNonNull("exportId"));
+      assertFalse(b.get("statedComplete").asBoolean());
+      assertTrue(b.hasNonNull("rowsRead"));
+    }
+    String run = calculatedImport(confirm(FRIDAY, key(), version()).json().get("manifestId").asText());
+    JsonNode unstated = analyst.get(runPath(run)).json().get("unstated");
+    assertEquals(11, unstated.size());
+    for (JsonNode u : unstated) {
+      boolean isCash = u.get("role").asText().equals("CONTROL_CASH");
+      assertEquals(!isCash, u.get("exportTime").asBoolean());
+      assertEquals(!isCash, u.get("rowCount").asBoolean());
+      assertEquals("olga", u.get("completeConfirmedBy").asText());
+    }
+    String publication = publish(run);
+    JsonNode report = JSON.readTree(
+        analyst.get(runPath(run) + "/publications/" + publication + "/report.json").body());
+    JsonNode activity = report.get("inputs").get(3);
+    assertTrue(activity.get("exported_at").isNull() && activity.get("rows_declared").isNull());
+    assertEquals(2, activity.get("rows_read").asInt());
+    String page = new String(analyst.get(runPath(run) + "/publications/" + publication + "/report.html")
+        .body(), StandardCharsets.UTF_8);
+    assertTrue(page.contains("Not stated") && page.contains("The source did not state when these were exported"), page);
+    assertTrue(page.contains("control-cash-2025-01-03.csv is complete according to olga"), page);
+    assertEquals("SOUND", atlas("verify").json().get("status").asText());
+  }
+
+  @Test
+  void aFullyStatedSetLeavesNothingOpenAndOneFromOutsideCannotClaimWhatAtlasSaw() throws Exception {
+    collect(dir);
+    String manifest = confirm(FRIDAY, key(), check(FRIDAY).json().get("version").asText()).json()
+        .get("manifestId").asText();
+    assertEquals(0, analyst.get(runPath(calculatedImport(manifest))).json().get("unstated").size());
+
+    byte[] written;
+    try (Connection c = asOwner(); Statement s = c.createStatement(); ResultSet r = s.executeQuery(
+        "select f.content from manifest m join source_file f on f.sha256 = m.sha256 where m.id = '" + manifest + "'")) {
+      r.next();
+      written = r.getBytes(1);
+    }
+    JsonNode root = JSON.readTree(written);
+    assertEquals(2, root.get("manifest_version").asInt());
+    assertEquals("Export (activity.csv)", root.get("batches").get(3).get("observed").get("name").asText());
+    Files.write(dir.resolve("manifest.json"), written);
+    refused(422, "INVALID_MANIFEST", operations.preview(dir));
+    refused(422, "INVALID_MANIFEST", operations.upload(key(), dir));
+    Outcome r = atlas("submit", dir.resolve("manifest.json").toString());
+    assertTrue(r.exit() != 0 && r.text().contains("Only Atlas writes"), r.text());
   }
 
   /** Every file of the example except the activity. */

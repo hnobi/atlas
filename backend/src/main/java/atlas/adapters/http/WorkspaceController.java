@@ -45,9 +45,12 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/v1/books/{bookId}/workspaces")
 class WorkspaceController {
-  /** What the source states about a file. Leave out what it does not state. */
+  /**
+   * What the source states about a file. Leave out what it does not state. If it does not say that the file is complete,
+   * the person may confirm it instead, and is named for that.
+   */
   record DeclarationBody(@Nullable String producingSystem, @Nullable String exportId, @Nullable String exportedAt,
-      @Nullable Integer rowCount, @Nullable Boolean complete) {}
+      @Nullable Integer rowCount, @Nullable Boolean complete, @Nullable Boolean confirmComplete) {}
 
   record ConfirmBody(@Nullable String reason) {}
 
@@ -92,7 +95,7 @@ class WorkspaceController {
       @RequestHeader(name = "If-Match", required = false) String version, @RequestBody DeclarationBody body) {
     return answer(workspaces.declare(user.getSubject(), bookId, session, fileId, version(version),
         new Declaration(body.producingSystem(), body.exportId(), time(body.exportedAt()), body.rowCount(),
-            Boolean.TRUE.equals(body.complete()))));
+            Boolean.TRUE.equals(body.complete()), null), Boolean.TRUE.equals(body.confirmComplete())));
   }
 
   /** Takes the file out of the session. What arrived stays stored. */

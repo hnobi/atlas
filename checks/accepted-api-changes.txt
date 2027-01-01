@@ -1,0 +1,2 @@
+POST /v1/books/{bookId}/manifests/preview the response property `batches/items/rowsDeclared` became optional for the status `200`
+POST /v1/books/{bookId}/workspaces/{session}/checks the response property `preview/batches/items/rowsDeclared` became optional for the status `200`

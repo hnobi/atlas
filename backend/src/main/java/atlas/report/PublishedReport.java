@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
@@ -161,14 +162,18 @@ public record PublishedReport(SourceFile json, SourceFile html) {
     ArrayNode inputs = root.putArray("inputs");
     for (BatchResult batch : set.batches()) {
       BatchManifest m = batch.manifest();
-      inputs.addObject()
+      ObjectNode input = inputs.addObject()
           .put("role", m.role().name())
           .put("session", m.session().toString())
           .put("file", m.file())
           .put("producing_system", m.producingSystem())
-          .put("exported_at", m.exportedAt().toString())
+          .put("exported_at", text(m.exportedAt()))
           .put("received_at", m.receivedAt().toString())
           .put("sha256", m.sha256());
+      if (set.manifest().isGenerated()) { // Older reports stay as they are.
+        input.put("rows_declared", m.rowCount()).put("rows_read", m.rowsObserved())
+            .put("complete_confirmed_by", m.completeConfirmedBy());
+      }
     }
     root.put("calculation_report_sha256", SourceFile.of(storedReport.getBytes(StandardCharsets.UTF_8)).sha256());
     try {
@@ -266,6 +271,7 @@ public record PublishedReport(SourceFile json, SourceFile html) {
       fact(b, "Cash", level(evidence, strengths, "cash"));
       fact(b, "External valuation", level(evidence, strengths, "external_valuation"));
     }
+    boolean generated = r.get("inputs").path(0).has("rows_declared");
     JsonNode t = r.get("timing");
     b.append("</table>\n<h2>When the data was known and received</h2>\n<table>");
     fact(b, "Knowledge cutoff, declared by the source", exact(t.get("declared_by_source").get("knowledge_cutoff")));
@@ -273,13 +279,37 @@ public record PublishedReport(SourceFile json, SourceFile html) {
     fact(b, "Delay", t.get("ingestion_delay_text").isNull() ? "Not available" : text(t, "ingestion_delay_text"));
     fact(b, "Calculated by Atlas", exact(t.get("recorded_by_atlas").get("calculated_at")));
     b.append("</table>\n<p class=\"q\">").append(text(t, "notice")).append("</p>\n<h2>Inputs</h2>\n<table><tr><th>File</th><th>Session</th><th>From</th>")
-        .append("<th>Exported, as declared</th><th>Received, as declared</th></tr>\n");
+        .append("<th>Exported, as declared</th><th>Received").append(generated ? "" : ", as declared").append("</th></tr>\n");
     for (JsonNode i : r.get("inputs")) {
       b.append("<tr><td>").append(text(i, "file")).append("</td><td class=\"d\">").append(text(i, "session")).append("</td><td>")
-          .append(text(i, "producing_system")).append("</td><td class=\"d\">").append(time(i, "exported_at")).append("</td><td class=\"d\">")
+          .append(text(i, "producing_system")).append("</td><td class=\"d\">").append(i.get("exported_at").isNull() ? "Not stated" : time(i, "exported_at")).append("</td><td class=\"d\">")
           .append(time(i, "received_at")).append("</td></tr>\n");
     }
-    return b.append("</table>\n</body></html>\n").toString();
+    b.append("</table>\n");
+    unstated(b, r.get("inputs"), "exported_at", "The source did not state when these were exported, so Atlas cannot "
+        + "tell whether that was too early");
+    unstated(b, r.get("inputs"), "rows_declared", "The source did not state how many rows these have, so there is "
+        + "nothing to compare the count with");
+    for (JsonNode i : r.get("inputs")) {
+      if (i.hasNonNull("complete_confirmed_by")) {
+        b.append("<p class=\"q\">").append(text(i, "file")).append(" is complete according to ")
+            .append(text(i, "complete_confirmed_by")).append(" and not to its source.</p>\n");
+      }
+    }
+    return b.append("</body></html>\n").toString();
+  }
+
+  /** Names the files where a field is there and empty. One that is not there at all was never asked for. */
+  private static void unstated(StringBuilder b, JsonNode inputs, String field, String meaning) {
+    List<String> files = new ArrayList<>();
+    for (JsonNode i : inputs) {
+      if (i.has(field) && i.get(field).isNull()) {
+        files.add(text(i, "file"));
+      }
+    }
+    if (!files.isEmpty()) {
+      b.append("<p class=\"q\">").append(meaning).append(": ").append(String.join(", ", files)).append(".</p>\n");
+    }
   }
 
   private static String beforeClose(JsonNode gap, String session) {

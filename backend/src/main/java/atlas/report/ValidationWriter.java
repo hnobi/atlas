@@ -105,11 +105,14 @@ public final class ValidationWriter {
         .put("file", m.file())
         .put("producing_system", m.producingSystem())
         .put("export_id", m.exportId())
-        .put("exported_at", m.exportedAt().toString())
+        .put("exported_at", m.exportedAt() == null ? null : m.exportedAt().toString())
         .put("received_at", m.receivedAt().toString())
         .put("mapping_version", m.mappingVersion())
         .put("sha256", m.sha256())
         .put("rows_declared", m.rowCount());
+    if (m.completeConfirmedBy() != null) {
+      node.put("complete_confirmed_by", m.completeConfirmedBy());
+    }
     if (batch.rows() == null) {
       // Not zero: we do not know what the file holds.
       node.putNull("rows_read").putNull("rows_accepted").putNull("rows_rejected");

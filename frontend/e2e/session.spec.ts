@@ -36,11 +36,17 @@ test('the files of a session become an import without a manifest', async ({ brow
     const form = olga.getByRole('form', { name: new RegExp(`^${name}$`, 'i') })
     await expect(form.getByLabel('Source', { exact: true })).toHaveValue(b.producing_system)
     await expect(form.getByLabel('Rows, as the source states them')).toHaveValue('')
-    await form.getByLabel('Export ID').fill(b.export_id)
-    await form.getByLabel('Rows, as the source states them').fill(String(b.row_count))
-    await form.getByLabel(/states that this file is complete/).check()
+    if (b.role === 'CONTROL_CASH') {
+      // This source says nothing about its file, so Olga answers for it.
+      await form.getByLabel('Exported at, in UTC').fill('')
+      await form.getByLabel(/I have checked it/).check()
+    } else {
+      await form.getByLabel('Export ID').fill(b.export_id)
+      await form.getByLabel('Rows, as the source states them').fill(String(b.row_count))
+      await form.getByLabel('The source states that it is').check()
+    }
     await form.getByRole('button', { name: 'Save details' }).click()
-    await expect(form).toBeHidden() // Folds away once everything is stated.
+    await expect(form).toBeHidden() // Folds away once enough is stated.
   }
   await olga.getByRole('button', { name: 'Check this session' }).click()
   await expect(olga.getByRole('heading', { name: 'No problems found' })).toBeFocused()
@@ -50,4 +56,8 @@ test('the files of a session become an import without a manifest', async ({ brow
 
   const ana = await signIn(browser, 'ana')
   await calculate(ana, 'Collected book', 'Ready for review')
+  const unstated = ana.getByText('Not stated by the source').locator('..')
+  await expect(unstated.getByRole('listitem')).toHaveCount(3)
+  await expect(unstated).toContainText('olga confirmed it instead: Control cash 2025-01-03.')
+  await bothSizes(ana, 'run-unstated')
 })

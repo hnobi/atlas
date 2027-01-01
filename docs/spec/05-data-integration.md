@@ -95,13 +95,13 @@ A mapping becomes usable for a source only after an authorised, redacted sample 
 
 ## Generated manifest
 
-Manifest version 2 separates who knows what. Version 1 stays accepted.
+Manifest version 2 separates who knows what. **Built**, without control totals and FX policy. Only Atlas writes it. Version 1 stays accepted from outside.
 
 | Observed by Atlas | Declared by the source | Decided in Atlas |
 |---|---|---|
 | Original name, digest, rows read, receipt time, mapping used | Export time and ID, row count, control totals, coverage | Book, sessions, cutoff, policy, calendar, FX policy, mapping version, chosen source per role |
 
-An absent declaration is stored as absent. Atlas never copies its own row count into the declared field, because the comparison would then always pass. Coverage that no source states is confirmed by the operations user by name.
+An absent declaration is stored as absent. Atlas never copies its own row count into the declared field, because the comparison would then always pass. Coverage that no source states is confirmed by the operations user by name. Without an export time, the time of receipt is the latest the export can have been, and the reviewer sees that it is missing.
 
 ## Market data store
 

@@ -33,6 +33,8 @@ Method 2 also takes three more activity types: FEE, TAX and INTEREST, for amount
 
 Method 2 states what each check rests on. A different `producing_system` is a declaration by the sender, and Atlas shows it as declared and not confirmed. An external valuation from the system that supplies prices or rates never counts as verified, though a difference still blocks. A control with the same rows and dates as a ledger file is refused.
 
+**Files collected in the browser.** Atlas writes their manifest itself, as version 2. What a source does not state is left out of it: export ID, export time, row count or coverage. If the source does not state that a file is complete, a person confirms it by name. Without an export time the rules above use the time of receipt, because the export cannot have been later. So a file that arrived before the close is refused, and one that arrived after it is shown to the reviewer as having no export time. A manifest of version 2 from outside is refused.
+
 **Registered sources.** The name in `producing_system` can be registered with its operator, system and suppliers, and confirmed by a second person for up to 12 months. Atlas then says for units, cash and valuation whether the control is independent, shares a source, comes from the same party or is unknown. This stands beside the report and changes no figure or status. How is in [Running](06-running.md#registered-sources).
 
 The policy may set `large_flow`, a fraction of the opening value above 0 and at most 1. Without it 0.10 applies. A FLOW above it, in or out, is shown to the reviewer. It changes no status.

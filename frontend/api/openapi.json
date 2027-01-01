@@ -2583,6 +2583,9 @@
           "complete" : {
             "type" : "boolean"
           },
+          "confirmComplete" : {
+            "type" : "boolean"
+          },
           "exportId" : {
             "type" : "string"
           },
@@ -3260,6 +3263,16 @@
               "type" : "string"
             }
           },
+          "completeConfirmedBy" : {
+            "type" : "string"
+          },
+          "exportId" : {
+            "type" : "string"
+          },
+          "exportedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
           "file" : {
             "type" : "string"
           },
@@ -3297,9 +3310,12 @@
           "session" : {
             "type" : "string",
             "format" : "date"
+          },
+          "statedComplete" : {
+            "type" : "boolean"
           }
         },
-        "required" : [ "basis", "columns", "file", "mappingVersion", "producingSystem", "role", "rows", "rowsDeclared", "session" ]
+        "required" : [ "basis", "columns", "file", "mappingVersion", "producingSystem", "role", "rows", "session", "statedComplete" ]
       },
       "PreviewRow" : {
         "type" : "object",
@@ -3908,9 +3924,15 @@
           },
           "timing" : {
             "$ref" : "#/components/schemas/TimingView"
+          },
+          "unstated" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/UnstatedView"
+            }
           }
         },
-        "required" : [ "closingDate", "currency", "exceptions", "id", "independence", "job", "knowledgeCutoff", "largeFlows", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing" ]
+        "required" : [ "closingDate", "currency", "exceptions", "id", "independence", "job", "knowledgeCutoff", "largeFlows", "method", "openingDate", "openingRejected", "openingSuperseded", "recordedAt", "review", "revision", "rulesReplaced", "sessionRemoved", "submittedBy", "timing", "unstated" ]
       },
       "ScenarioBody" : {
         "type" : "object",
@@ -3993,6 +4015,9 @@
           },
           "complete" : {
             "type" : "boolean"
+          },
+          "completeConfirmedBy" : {
+            "type" : "string"
           },
           "exportId" : {
             "type" : "string"
@@ -4259,6 +4284,29 @@
           }
         },
         "required" : [ "eventId", "occurredAt", "source", "type", "unitsAfter" ]
+      },
+      "UnstatedView" : {
+        "type" : "object",
+        "properties" : {
+          "completeConfirmedBy" : {
+            "type" : "string"
+          },
+          "exportTime" : {
+            "type" : "boolean"
+          },
+          "role" : {
+            "type" : "string",
+            "enum" : [ "INSTRUMENTS", "OPENING_POSITIONS", "OPENING_CASH", "ACTIVITY", "CONTROL_POSITIONS", "CONTROL_CASH", "PRICES", "FX", "ACTIONS", "EXTERNAL_VALUATION" ]
+          },
+          "rowCount" : {
+            "type" : "boolean"
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "exportTime", "role", "rowCount", "session" ]
       },
       "WaitingView" : {
         "type" : "object",

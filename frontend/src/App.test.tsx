@@ -198,7 +198,7 @@ test('a failure to load is not shown as an empty list, and can be retried', asyn
 test('a rejected cell is marked in words, and an unreadable file has no rows', () => {
   const batch: Batch = {
     role: 'CONTROL_CASH', session: '2025-01-03', file: 'cash.csv', producingSystem: 'x', mappingVersion: 'x',
-    basis: ['SETTLED'], rowsDeclared: 2, rowsRead: 2, rowsAccepted: 1, rowsRejected: 1, columns: ['currency', 'basis'],
+    basis: ['SETTLED'], statedComplete: true, rowsDeclared: 2, rowsRead: 2, rowsAccepted: 1, rowsRejected: 1, columns: ['currency', 'basis'],
     rows: [{ row: 1, line: 2, values: ['USD', 'SETTLED'], errorColumns: ['basis'] }],
   }
   render(<BatchRows batch={batch} />)
@@ -212,7 +212,7 @@ test('a rejected cell is marked in words, and an unreadable file has no rows', (
 
 const detail = (id: string, changes = {}) => ({
   ...run('ana'), id, data: 'READY_FOR_REVIEW', risk: 'CLEAR', review: 'DRAFT', currency: 'GBP', openingValue: '100.00',
-  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], largeFlows: [], independence: [], ...changes,
+  netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], largeFlows: [], independence: [], unstated: [], ...changes,
 })
 const line = { label: 'fill-9', calculation: '1 × (2 − 3)', usd: '-1.00', gbp: '-0.80', sources: [{ file: 'activity.csv', row: 4, line: 5 }] }
 const bridge = {
@@ -872,7 +872,7 @@ test('the files of a session are added one by one, and a taken place is replaced
   await waitFor(() => expect(server.requests.some((r) => r.method === 'PUT')).toBe(true))
   const put = server.requests.find((r) => r.method === 'PUT')!
   expect(put.headers.get('If-Match')).toBe('"1"')
-  expect(await put.json()).toEqual({ producingSystem: 'Order desk', rowCount: 0, complete: false })
+  expect(await put.json()).toEqual({ producingSystem: 'Order desk', rowCount: 0, complete: false, confirmComplete: false })
 
   await userEvent.upload(screen.getByLabelText('CSV files'), new File(['x'], 'new.csv'))
   const refused = within(await screen.findByRole('region', { name: 'Not added: new.csv' }))
@@ -904,4 +904,45 @@ test('a list that was still loading when the calculation was requested is asked 
   open('/books/a/runs')
   await userEvent.click(await screen.findByRole('button', { name: /^Calculate/ }))
   await screen.findByText('the new run')
+})
+
+test('a person can answer for a file whose source does not say that it is complete', async () => {
+  const workspace = '/v1/books/a/workspaces'
+  const session = (version: string, file: object, ready: boolean) => ({
+    openingDate: '2025-01-02', closingDate: '2025-01-03', version, ready, checked: false, sources: [],
+    places: [{ role: 'ACTIVITY', session: '2025-01-03', importName: 'activity-2025-01-03.csv',
+      file: { id: 'f1', name: 'a.csv', sha256: 'x', uploadedBy: 'ana', receivedAt: '2027-01-01T10:00:00Z', complete: false, ...file } }],
+  })
+  const server = serve({
+    'GET /v1/books': { items: [book('a', ['OPERATIONS'])] },
+    [`GET ${workspace}`]: { open: [] },
+    [`GET ${workspace}/2025-01-03`]: session('"1"', { producingSystem: 'Desk' }, false),
+    [`PUT ${workspace}/2025-01-03/files/f1`]: session('"2"', { producingSystem: 'Desk', completeConfirmedBy: 'olga' }, true),
+  })
+  open('/books/a/data?session=2025-01-03')
+  const form = within(await screen.findByRole('form', { name: 'Activity, 2025-01-03' }))
+  for (const choice of form.getAllByRole('radio')) expect(choice).toHaveProperty('checked', false)
+  await userEvent.click(form.getByLabelText(/I have checked it/))
+  await userEvent.click(form.getByRole('button', { name: 'Save details' }))
+  await waitFor(() => expect(screen.getByRole('row', { name: /^Activity/ }).textContent).toContain('Ready'))
+  expect(await server.requests.find((r) => r.method === 'PUT')!.json())
+    .toEqual({ producingSystem: 'Desk', complete: false, confirmComplete: true })
+  expect(screen.getByRole('button', { name: 'Check this session' })).toHaveProperty('disabled', false)
+  expect(screen.getByLabelText(/olga has checked it/)).toHaveProperty('checked', true)
+})
+
+test('a reviewer sees what the sources did not state', async () => {
+  const unstated = [
+    { role: 'CONTROL_CASH', session: '2025-01-03', exportTime: true, rowCount: false, completeConfirmedBy: 'olga' },
+    { role: 'ACTIVITY', session: '2025-01-03', exportTime: false, rowCount: true },
+  ]
+  serve({ ...books, [at('r1')]: detail('r1', { unstated }), [at('r1/bridge')]: bridge })
+  open('/books/a/runs/r1')
+  const fact = (await screen.findByText('Not stated by the source')).parentElement!
+  const lines = within(fact).getAllByRole('listitem').map((l) => l.textContent)
+  expect(lines).toEqual([
+    'When it was exported, so it may have been too early: Control cash 2025-01-03.',
+    'How many rows it has, so a missing one might not be noticed: Activity 2025-01-03.',
+    'That it is complete. olga confirmed it instead: Control cash 2025-01-03.',
+  ])
 })

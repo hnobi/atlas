@@ -211,6 +211,7 @@ public final class ScheduleService {
         try {
           SourceFile manifest = InputFiles.in(folder).open("manifest.json");
           if (!database.inTransaction(c -> BookStore.hasManifest(c, s.book().bookId(), manifest.sha256()))) {
+            BatchValidator.requireFromOutside(manifest);
             RunManifest set = BatchValidator.readArriving(manifest);
             waiting.add(new Waiting(folder, set.closingSession(), set.knowledgeCutoff()));
           }

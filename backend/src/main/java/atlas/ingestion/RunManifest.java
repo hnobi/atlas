@@ -5,6 +5,7 @@ import static atlas.domain.InvalidInputException.requireText;
 import static atlas.ingestion.StrictJson.array;
 import static atlas.ingestion.StrictJson.date;
 import static atlas.ingestion.StrictJson.instant;
+import static atlas.ingestion.StrictJson.optionalText;
 import static atlas.ingestion.StrictJson.requireOnly;
 import static atlas.ingestion.StrictJson.text;
 
@@ -19,9 +20,15 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-/** The complete, pinned set of inputs for one run. */
+/**
+ * The complete, pinned set of inputs for one run. Version 1 comes from outside and mixes what a source states with what
+ * somebody else saw or decided. Only Atlas writes version 2, which keeps the three apart. See docs/adr/0022.
+ */
 public record RunManifest(
+    int version,
     String organisation,
     String book,
     LocalDate openingSession,
@@ -32,8 +39,13 @@ public record RunManifest(
     String policyFile,
     String policySha256,
     List<BatchManifest> batches) {
+  /** The version that Atlas writes. */
+  public static final int GENERATED = 2;
+
   private static final Set<String> FIELDS = Set.of("organisation", "book", "opening_session", "closing_session",
       "knowledge_cutoff", "calendar", "policy", "batches");
+  private static final Set<String> GENERATED_FIELDS =
+      Stream.concat(FIELDS.stream(), Stream.of("manifest_version")).collect(Collectors.toUnmodifiableSet());
   private static final Set<String> BATCH_FIELDS = Set.of("role", "organisation", "book", "session", "file",
       "producing_system", "export_id", "exported_at", "received_at", "sha256", "row_count", "mapping_version",
       "coverage");
@@ -44,36 +56,68 @@ public record RunManifest(
     batches = List.copyOf(batches);
   }
 
-  /** The file that says this. The same set always gives the same bytes. */
+  public boolean isGenerated() {
+    return version == GENERATED;
+  }
+
+  /** The file that says this. The same set always gives the same bytes. What a source did not state is left out. */
   public SourceFile write() {
-    ObjectNode root = JSON.createObjectNode().put("organisation", organisation).put("book", book)
-        .put("opening_session", openingSession.toString()).put("closing_session", closingSession.toString())
-        .put("knowledge_cutoff", knowledgeCutoff.toString());
+    require(isGenerated(), "Only a manifest of version " + GENERATED + " is written");
+    ObjectNode root = JSON.createObjectNode().put("manifest_version", version).put("organisation", organisation)
+        .put("book", book).put("opening_session", openingSession.toString())
+        .put("closing_session", closingSession.toString()).put("knowledge_cutoff", knowledgeCutoff.toString());
     root.putObject("calendar").put("file", calendarFile).put("sha256", calendarSha256);
     root.putObject("policy").put("file", policyFile).put("sha256", policySha256);
     ArrayNode all = root.putArray("batches");
     for (BatchManifest b : batches) {
-      all.addObject().put("role", b.role().name()).put("organisation", b.organisation()).put("book", b.book())
-          .put("session", b.session().toString()).put("file", b.file()).put("producing_system", b.producingSystem())
-          .put("export_id", b.exportId()).put("exported_at", b.exportedAt().toString())
-          .put("received_at", b.receivedAt().toString()).put("sha256", b.sha256()).put("row_count", b.rowCount())
-          .put("mapping_version", b.mappingVersion()).put("coverage", b.coverage());
+      ObjectNode batch = all.addObject().put("file", b.file());
+      ObjectNode decided = batch.putObject("decided").put("role", b.role().name())
+          .put("session", b.session().toString()).put("producing_system", b.producingSystem())
+          .put("mapping_version", b.mappingVersion());
+      if (b.completeConfirmedBy() != null) {
+        decided.put("complete_confirmed_by", b.completeConfirmedBy());
+      }
+      ObjectNode observed = batch.putObject("observed").put("name", b.originalName()).put("sha256", b.sha256())
+          .put("received_at", b.receivedAt().toString());
+      if (b.rowsObserved() != null) {
+        observed.put("row_count", b.rowsObserved());
+      }
+      ObjectNode declared = batch.putObject("declared");
+      if (b.exportId() != null) {
+        declared.put("export_id", b.exportId());
+      }
+      if (b.exportedAt() != null) {
+        declared.put("exported_at", b.exportedAt().toString());
+      }
+      if (b.rowCount() != null) {
+        declared.put("row_count", b.rowCount());
+      }
+      if (b.coverage() != null) {
+        declared.put("coverage", b.coverage());
+      }
     }
     return SourceFile.of((root.toPrettyString() + "\n").getBytes(StandardCharsets.UTF_8));
   }
 
   static RunManifest read(byte[] content) {
     JsonNode root = StrictJson.parse(content);
-    requireOnly(root, FIELDS, "manifest");
+    JsonNode version = root.get("manifest_version");
+    boolean generated = version != null;
+    require(!generated || version.isInt() && version.intValue() == GENERATED,
+        "manifest.manifest_version must be " + GENERATED + ", and is left out of version 1");
+    requireOnly(root, generated ? GENERATED_FIELDS : FIELDS, "manifest");
     JsonNode calendar = root.get("calendar");
     requireOnly(calendar, Set.of("file", "sha256"), "calendar");
     JsonNode policy = root.get("policy");
     requireOnly(policy, Set.of("file", "sha256"), "policy");
+    String organisation = label(root, "organisation", "manifest");
+    String book = label(root, "book", "manifest");
     List<BatchManifest> batches = new ArrayList<>();
     for (JsonNode node : array(root, "batches", "manifest")) {
-      batches.add(batch(node, "batches[" + batches.size() + "]"));
+      String where = "batches[" + batches.size() + "]";
+      batches.add(generated ? generated(node, organisation, book, where) : batch(node, where));
     }
-    return new RunManifest(label(root, "organisation", "manifest"), label(root, "book", "manifest"),
+    return new RunManifest(generated ? GENERATED : 1, organisation, book,
         date(root, "opening_session", "manifest"), date(root, "closing_session", "manifest"),
         instant(root, "knowledge_cutoff", "manifest"), label(calendar, "file", "calendar"),
         label(calendar, "sha256", "calendar"), label(policy, "file", "policy"), label(policy, "sha256", "policy"),
@@ -82,13 +126,39 @@ public record RunManifest(
 
   private static BatchManifest batch(JsonNode node, String where) {
     requireOnly(node, BATCH_FIELDS, where);
-    JsonNode rows = node.get("row_count");
-    require(rows != null && rows.isInt() && rows.intValue() >= 0, where + ".row_count must be a whole number");
     return new BatchManifest(role(text(node, "role", where), where), label(node, "organisation", where),
         label(node, "book", where), date(node, "session", where), label(node, "file", where),
         label(node, "producing_system", where), label(node, "export_id", where),
         instant(node, "exported_at", where), instant(node, "received_at", where), label(node, "sha256", where),
-        rows.intValue(), label(node, "mapping_version", where), label(node, "coverage", where));
+        rows(node, where), label(node, "mapping_version", where), label(node, "coverage", where), null, null, null);
+  }
+
+  private static BatchManifest generated(JsonNode node, String organisation, String book, String where) {
+    requireOnly(node, Set.of("file", "decided", "observed", "declared"), where);
+    JsonNode decided = node.get("decided");
+    String decision = where + ".decided";
+    requireOnly(decided, Set.of("role", "session", "producing_system", "mapping_version", "complete_confirmed_by"),
+        decision);
+    JsonNode observed = node.get("observed");
+    String observation = where + ".observed";
+    requireOnly(observed, Set.of("name", "sha256", "received_at", "row_count"), observation);
+    JsonNode declared = node.get("declared");
+    String declaration = where + ".declared";
+    requireOnly(declared, Set.of("export_id", "exported_at", "row_count", "coverage"), declaration);
+    return new BatchManifest(role(text(decided, "role", decision), decision), organisation, book,
+        date(decided, "session", decision), label(node, "file", where), label(decided, "producing_system", decision),
+        optionalText(declared, "export_id", declaration),
+        declared.has("exported_at") ? instant(declared, "exported_at", declaration) : null,
+        instant(observed, "received_at", observation), label(observed, "sha256", observation),
+        declared.has("row_count") ? rows(declared, declaration) : null, label(decided, "mapping_version", decision),
+        optionalText(declared, "coverage", declaration), optionalText(decided, "complete_confirmed_by", decision),
+        label(observed, "name", observation), observed.has("row_count") ? rows(observed, observation) : null);
+  }
+
+  private static int rows(JsonNode node, String where) {
+    JsonNode rows = node.get("row_count");
+    require(rows != null && rows.isInt() && rows.intValue() >= 0, where + ".row_count must be a whole number");
+    return rows.intValue();
   }
 
   private static Role role(String name, String where) {
