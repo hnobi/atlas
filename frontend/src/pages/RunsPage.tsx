@@ -82,7 +82,8 @@ export function RunsPage() {
       if (!(error instanceof ApiError && error.status === 0)) {
         void client.invalidateQueries({ queryKey: keys.books(subject) })
       }
-      void client.invalidateQueries({ queryKey: scope })
+      // A list still loading for the first time was asked for before this request, and would otherwise be kept.
+      void client.cancelQueries({ queryKey: scope }).then(() => client.invalidateQueries({ queryKey: scope }))
     },
   })
 
