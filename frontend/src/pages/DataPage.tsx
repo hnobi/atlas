@@ -171,7 +171,7 @@ function Collected({ bookId, session, data, onImported }: {
                   <td>{p.session}</td>
                   <td>
                     {!p.file ? <Badge text="Missing" tone="warn" />
-                      : p.file.reading && !p.file.reading.current ? <Badge text="Mapping replaced" tone="bad" />
+                      : p.file.reading && !p.file.reading.current ? <Badge text="Read it again" tone="bad" />
                       : !isRead(p.file) ? <Badge text="Rows rejected" tone="bad" />
                       : isEnough(p.file) ? <Badge text="Ready" tone="good" /> : <Badge text="Needs details" tone="warn" />}
                   </td>
@@ -181,6 +181,12 @@ function Collected({ bookId, session, data, onImported }: {
                     {p.file?.arrivedBefore && ` (same content first came ${utc(p.file.arrivedBefore)})`}
                   </td>
                   <td>
+                    {p.file?.reading && !isRead(p.file) && (
+                      <button type="button" disabled={busy} aria-label={`Read again: ${placeName(p)}`}
+                        onClick={() => change.mutate((version) => api.readAgain(bookId, session, p.file!.id, version))}>
+                        Read again
+                      </button>
+                    )}
                     {p.file && (
                       <button type="button" disabled={busy} aria-label={`Take out ${placeName(p)}`}
                         onClick={() => change.mutate((version) => api.removeFile(bookId, session, p.file!.id, version))}>
@@ -200,9 +206,15 @@ function Collected({ bookId, session, data, onImported }: {
         <section aria-labelledby="layouts">
           <h2 id="layouts">Files in another layout</h2>
           <p>Atlas made its own rows from these exports. Compare a few of them, and look at the columns that nobody uses.</p>
+          {unread.length > 0 && (
+            <p>
+              If a name is unknown, <Link to="../instruments">say which instrument it is</Link>. Once another person has
+              confirmed that, read the file again.
+            </p>
+          )}
           {data.places.map((p) => p.file?.reading && (
             <ReadingDetails key={p.file.id} bookId={bookId} session={session} place={placeName(p)} file={p.file}
-              reading={p.file.reading} queryKey={[...key, 'reading', p.file.id]} open={!isRead(p.file)} />
+              reading={p.file.reading} queryKey={[...key, 'reading', p.file.id, JSON.stringify(p.file.reading)]} open={!isRead(p.file)} />
           ))}
         </section>
       )}

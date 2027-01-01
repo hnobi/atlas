@@ -83,3 +83,4 @@ tr:target > * { background: #eaf3f6; }
 .mapper fieldset { min-width: 0; } .mapper .rule > p { margin: 4px 0; } .mapper .rule .statement { border-bottom: 0; padding-bottom: 0; }
 .ticks { display: flex; flex-wrap: wrap; gap: 0 18px; max-height: 240px; overflow: auto; } .ticks .check { margin: 6px 0; } .ticks label { overflow-wrap: anywhere; min-width: 0; }
 .kind { margin: 0 0 20px; padding: 4px 16px 16px; border: 2px solid var(--line); border-radius: 8px; } .kind h4 { margin: 10px 0; font-size: 15px; }
+.entry .statement { border-bottom: 0; padding-bottom: 0; } .entry > button { margin-bottom: 12px; }

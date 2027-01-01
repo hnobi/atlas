@@ -129,9 +129,11 @@ public final class Main {
   private static int previewMapping(List<String> args, PrintStream out, PrintStream err) {
     require(args.size() == 2);
     Mapping mapping = MappingService.read(path(args.getFirst()));
+    InvalidInputException.require(!mapping.identifies(),
+        "This mapping looks instruments up, so it can only be tried in the browser");
     SourceFile export = SourceFile.read(path(args.getLast()));
     logDigest(err).accept(export.sha256());
-    Reading reading = Reading.of(mapping, export);
+    Reading reading = Reading.of(mapping, export, Reading.Context.NONE);
     out.print(ValidationWriter.reading(mapping, reading, export.sha256()));
     return reading.rejected().isEmpty() ? READY : INVALID;
   }

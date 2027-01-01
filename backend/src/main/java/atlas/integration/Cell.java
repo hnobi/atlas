@@ -6,6 +6,7 @@ import static atlas.ingestion.StrictJson.requireOnly;
 import static atlas.ingestion.StrictJson.text;
 
 import atlas.domain.InvalidInputException;
+import atlas.domain.Security.Scheme;
 import atlas.ingestion.Formats;
 import atlas.ingestion.SourceFile;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,6 +19,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -181,6 +183,22 @@ sealed interface Cell {
   }
 
   /**
+   * Looks the instrument up by what the export calls it. Here it is only that name. The reading finds the instrument,
+   * because that needs the date of the row. The venue is null if the identifier does not need one.
+   */
+  record Identified(Scheme scheme, String column, @Nullable Cell venue) implements Cell {
+    @Override
+    public List<String> from() {
+      return venue == null || venue.from().isEmpty() ? List.of(column) : List.of(column, venue.from().getFirst());
+    }
+
+    @Override
+    public String make(Row row) {
+      return row.at(column);
+    }
+  }
+
+  /**
    * For an export without event IDs. The same row gets the same ID in the next export, and a second equal row another
    * one. The ID says that it is derived.
    */
@@ -225,6 +243,10 @@ sealed interface Cell {
           where + " must come from the export, because a fixed date is not evidence");
       return new Constant(value);
     }
+    if (target.equals("instrument_id") && node.has("identifier")) {
+      requireOnly(node, Set.of("identifier", "from", "venue"), where);
+      return identified(node, where);
+    }
     if (target.equals("sequence") && node.has("row_order")) {
       requireOnly(node, Set.of("row_order"), where);
       require(node.get("row_order").asText().equals("AS_LISTED"), where + ".row_order must be AS_LISTED");
@@ -256,6 +278,18 @@ sealed interface Cell {
     requireOnly(node, target.equals("event_id") ? Set.of("from", "suffix") : Set.of("from", "values"), where);
     return new Text(column(node, "from", where), node.has("values") ? lookup(node.get("values"), where) : null,
         suffix(node, where));
+  }
+
+  private static Identified identified(JsonNode node, String where) {
+    String name = text(node, "identifier", where);
+    require(Arrays.stream(Scheme.values()).anyMatch(s -> s.name().equals(name)),
+        where + ".identifier must be one of " + List.of(Scheme.values()));
+    Scheme scheme = Scheme.valueOf(name);
+    require(node.has("venue") == (scheme == Scheme.TICKER),
+        where + " needs a venue for a ticker, and for nothing else");
+    Cell venue = node.has("venue") ? read("venue", node.get("venue"), where + ".venue") : null;
+    require(!(venue instanceof Constant c) || !c.value().isEmpty(), where + ".venue must not be empty");
+    return new Identified(scheme, column(node, "from", where), venue);
   }
 
   private static Moment moment(JsonNode node, String where) {

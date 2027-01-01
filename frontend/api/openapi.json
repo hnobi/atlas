@@ -36,6 +36,208 @@
         "tags" : [ "api-controller" ]
       }
     },
+    "/v1/books/{bookId}/instruments" : {
+      "get" : {
+        "operationId" : "instruments",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/InstrumentsView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "instrument-controller" ]
+      },
+      "post" : {
+        "operationId" : "propose",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/InstrumentBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/InstrumentVersionView"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "instrument-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/instruments/{instrumentId}" : {
+      "get" : {
+        "operationId" : "instrument_1",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "instrumentId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/InstrumentView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "instrument-controller" ]
+      }
+    },
+    "/v1/books/{bookId}/instruments/{instrumentId}/{version}/confirmations" : {
+      "post" : {
+        "operationId" : "confirm_1",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "instrumentId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "version",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/EvidenceBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/InstrumentVersionView"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "instrument-controller" ]
+      }
+    },
     "/v1/books/{bookId}/manifests" : {
       "post" : {
         "operationId" : "importSet",
@@ -2735,6 +2937,71 @@
           }
         },
         "tags" : [ "workspace-controller" ]
+      },
+      "post" : {
+        "operationId" : "readAgain",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "bookId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "path",
+          "name" : "session",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "in" : "path",
+          "name" : "fileId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "If-Match",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SessionFilesView"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description" : "Refused or failed"
+          }
+        },
+        "tags" : [ "workspace-controller" ]
       }
     },
     "/v1/me" : {
@@ -3169,6 +3436,14 @@
         },
         "required" : [ "code", "message", "traceId" ]
       },
+      "EvidenceBody" : {
+        "type" : "object",
+        "properties" : {
+          "evidence" : {
+            "type" : "string"
+          }
+        }
+      },
       "EvidenceView" : {
         "type" : "object",
         "properties" : {
@@ -3300,6 +3575,12 @@
           "current" : {
             "type" : "boolean"
           },
+          "instruments" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
           "mapping" : {
             "type" : "string"
           },
@@ -3312,7 +3593,7 @@
             "format" : "int32"
           }
         },
-        "required" : [ "current", "mapping", "rowsRejected", "rowsSent" ]
+        "required" : [ "current", "instruments", "mapping", "rowsRejected", "rowsSent" ]
       },
       "Holding" : {
         "type" : "object",
@@ -3346,6 +3627,56 @@
           }
         },
         "required" : [ "instrumentId", "localDriversGbp", "overLimit", "priceUsd", "units", "valueGbp", "valueUsd", "weightPct" ]
+      },
+      "IdentifierBody" : {
+        "type" : "object",
+        "properties" : {
+          "scheme" : {
+            "type" : "string"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "validFrom" : {
+            "type" : "string"
+          },
+          "validTo" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          },
+          "venue" : {
+            "type" : "string"
+          }
+        }
+      },
+      "IdentifierView" : {
+        "type" : "object",
+        "properties" : {
+          "scheme" : {
+            "type" : "string",
+            "enum" : [ "ISIN", "TICKER", "FIGI", "SOURCE_CODE" ]
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "validFrom" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "validTo" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "value" : {
+            "type" : "string"
+          },
+          "venue" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "scheme", "validFrom", "value" ]
       },
       "ImportView" : {
         "type" : "object",
@@ -3458,6 +3789,78 @@
         },
         "required" : [ "buildVersion", "files", "manifestSha256" ]
       },
+      "InstrumentBody" : {
+        "type" : "object",
+        "properties" : {
+          "assetClass" : {
+            "type" : "string"
+          },
+          "country" : {
+            "type" : "string"
+          },
+          "identifiers" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/IdentifierBody"
+            }
+          },
+          "instrumentId" : {
+            "type" : "string"
+          },
+          "issuer" : {
+            "type" : "string"
+          },
+          "listings" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ListingBody"
+            }
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "replaces" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "InstrumentIncidentView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "openedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "subject" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "id", "openedAt", "session", "subject" ]
+      },
+      "InstrumentItemView" : {
+        "type" : "object",
+        "properties" : {
+          "current" : {
+            "$ref" : "#/components/schemas/InstrumentVersionView"
+          },
+          "instrumentId" : {
+            "type" : "string"
+          },
+          "proposed" : {
+            "$ref" : "#/components/schemas/InstrumentVersionView"
+          }
+        },
+        "required" : [ "instrumentId" ]
+      },
       "InstrumentTrace" : {
         "type" : "object",
         "properties" : {
@@ -3517,6 +3920,103 @@
           }
         },
         "required" : [ "instrumentId", "opening", "rates", "reported", "steps" ]
+      },
+      "InstrumentVersionView" : {
+        "type" : "object",
+        "properties" : {
+          "assetClass" : {
+            "type" : "string",
+            "enum" : [ "EQUITY", "ETF" ]
+          },
+          "confirmedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "confirmedBy" : {
+            "type" : "string"
+          },
+          "country" : {
+            "type" : "string"
+          },
+          "evidence" : {
+            "type" : "string"
+          },
+          "identifiers" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/IdentifierView"
+            }
+          },
+          "issuer" : {
+            "type" : "string"
+          },
+          "listings" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ListingView"
+            }
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "proposedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "proposedBy" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "assetClass", "identifiers", "issuer", "listings", "name", "proposedAt", "proposedBy", "version" ]
+      },
+      "InstrumentView" : {
+        "type" : "object",
+        "properties" : {
+          "instrumentId" : {
+            "type" : "string"
+          },
+          "mayChange" : {
+            "type" : "boolean"
+          },
+          "versions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/InstrumentVersionView"
+            }
+          }
+        },
+        "required" : [ "instrumentId", "mayChange", "versions" ]
+      },
+      "InstrumentsView" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/InstrumentItemView"
+            }
+          },
+          "mayChange" : {
+            "type" : "boolean"
+          },
+          "sources" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "unknown" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/UnknownInstrumentView"
+            }
+          }
+        },
+        "required" : [ "items", "mayChange", "sources", "unknown" ]
       },
       "InvestigationView" : {
         "type" : "object",
@@ -3583,6 +4083,41 @@
           }
         },
         "required" : [ "calculation", "gbp", "label", "sources" ]
+      },
+      "ListingBody" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "priceUnit" : {
+            "type" : "string"
+          },
+          "primary" : {
+            "type" : "boolean"
+          },
+          "venue" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ListingView" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "priceUnit" : {
+            "type" : "string"
+          },
+          "primary" : {
+            "type" : "boolean"
+          },
+          "venue" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "currency", "priceUnit", "primary", "venue" ]
       },
       "MadeRow" : {
         "type" : "object",
@@ -5313,6 +5848,39 @@
         },
         "required" : [ "eventId", "occurredAt", "source", "type", "unitsAfter" ]
       },
+      "UnknownInstrumentView" : {
+        "type" : "object",
+        "properties" : {
+          "day" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "file" : {
+            "type" : "string"
+          },
+          "found" : {
+            "type" : "boolean"
+          },
+          "scheme" : {
+            "type" : "string",
+            "enum" : [ "ISIN", "TICKER", "FIGI", "SOURCE_CODE" ]
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          },
+          "venue" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "day", "file", "found", "scheme", "session", "value" ]
+      },
       "UnstatedView" : {
         "type" : "object",
         "properties" : {
@@ -5351,6 +5919,12 @@
               "$ref" : "#/components/schemas/IncidentView"
             }
           },
+          "instrumentIncidents" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/InstrumentIncidentView"
+            }
+          },
           "missingSessions" : {
             "type" : "array",
             "items" : {
@@ -5365,7 +5939,7 @@
             }
           }
         },
-        "required" : [ "imports", "incidents", "missingSessions", "rateIncidents" ]
+        "required" : [ "imports", "incidents", "instrumentIncidents", "missingSessions", "rateIncidents" ]
       }
     }
   }

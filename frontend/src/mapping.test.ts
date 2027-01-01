@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import type { MappingField } from './api/client'
 import {
   addKind, definition, describe as says, isDecided, newMapping, parse, readable, removeKind, sentences, shareColumn,
-  splitColumn, undecided, unfinished, withType, type Mapping,
+  splitColumn, undecided, unfinished, usedBy, withType, type Mapping, type Rule,
 } from './mapping'
 
 const field = (name: string, kind: MappingField['kind']): MappingField => ({ name, kind, choices: [] })
@@ -84,4 +84,20 @@ test('rules and problems are sentences', () => {
   const m = { ...activity(), rows: [{ when: { column: '', values: [] }, columns: {} }, { when: { column: 'Kind', values: ['Buy'] }, columns: {} }] }
   expect(readable('mapping.rows[0].columns.fee.from must be a string', m)).toBe('Rows with Buy, fee.from must be a string')
   expect(readable('mapping.columns.occurred_at.zone must be a place', m)).toBe('Occurred at.zone must be a place')
+})
+
+test('an instrument that is looked up is decided, described and uses its columns', () => {
+  const id = ACTIVITY.find((f) => f.name === 'instrument_id')!
+  const ticker = (venue: Rule): Rule => ({ identifier: 'TICKER', from: 'Paper', venue })
+  expect(isDecided({ identifier: 'ISIN', from: 'Paper' }, id)).toBe(true)
+  expect(isDecided({ identifier: 'ISIN', from: '' }, id)).toBe(false)
+  expect(isDecided(ticker({ constant: '' }), id)).toBe(false)
+  expect(isDecided(ticker({ constant: 'XNAS' }), id)).toBe(true)
+  expect(isDecided(ticker({ from: '' }), id)).toBe(false)
+  expect(isDecided(ticker({ from: 'Place' }), id)).toBe(true)
+  expect(usedBy(ticker({ from: 'Place' }))).toEqual(['Paper', 'Place'])
+  expect(says({ identifier: 'ISIN', from: 'Paper' })).toBe('The instrument with the ISIN in column Paper')
+  expect(says(ticker({ constant: 'XNAS' }))).toBe('The instrument with the ticker in column Paper at XNAS')
+  expect(says(ticker({ from: 'Place' }))).toBe('The instrument with the ticker in column Paper at the exchange in column Place')
+  expect(says({ identifier: 'SOURCE_CODE', from: 'Code' })).toBe("The instrument with the source's own code in column Code")
 })

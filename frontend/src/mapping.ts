@@ -1,6 +1,10 @@
 import type { MappingField } from './api/client'
 import { words } from './format'
 
+/** What kind of name an export has for an instrument. */
+export type Scheme = 'ISIN' | 'TICKER' | 'FIGI' | 'SOURCE_CODE'
+export const SCHEMES: Record<Scheme, string> = { ISIN: 'ISIN', TICKER: 'Ticker', FIGI: 'FIGI', SOURCE_CODE: 'Code of the source' }
+
 /** One rule, in the shape that the server reads. */
 export interface Rule {
   constant?: string
@@ -14,6 +18,8 @@ export interface Rule {
   positive?: string[]
   negative?: string[]
   values?: Record<string, string>
+  identifier?: Scheme
+  venue?: Rule
   suffix?: string
 }
 
@@ -58,6 +64,9 @@ export function parse(definition: string): Mapping {
 
 export const columnsOf = (rule: Rule) => (rule.from === undefined ? [] : [rule.from].flat())
 
+/** Also those that say at which exchange it trades. */
+export const usedBy = (rule: Rule) => [...columnsOf(rule), ...(rule.venue ? columnsOf(rule.venue) : []), ...(rule.sign_from ? [rule.sign_from] : [])]
+
 const nonempty = (all?: string[]) => (all?.length ?? 0) > 0
 
 /** Whether a person has said all that this rule needs. The server decides whether it makes sense. */
@@ -67,6 +76,7 @@ export function isDecided(rule: Rule | null | undefined, field: MappingField): b
   if (columnsOf(rule).length === 0 || columnsOf(rule).includes('')) return false
   if (field.kind === 'DATE') return !!rule.pattern
   if (field.kind === 'TIME') return !!rule.pattern && (rule.pattern.includes('X') || !!rule.zone)
+  if (rule.identifier) return rule.identifier !== 'TICKER' || (rule.venue?.constant !== '' && isDecided(rule.venue, field))
   if (rule.sign_from !== undefined) return rule.sign_from !== '' && nonempty(rule.positive) && nonempty(rule.negative)
   return rule.values === undefined || Object.keys(rule.values).length > 0
 }
@@ -171,6 +181,10 @@ const list = (all: string[] = []) => all.join(' or ')
 export function describe(rule: Rule): string {
   if (rule.constant !== undefined) return rule.constant === '' ? 'Left empty' : `Always ${rule.constant}`
   if (rule.row_order) return 'The order of the rows in the export'
+  if (rule.identifier) {
+    const at = rule.venue && (rule.venue.constant ? ` at ${rule.venue.constant}` : ` at the exchange in ${describe(rule.venue).replace(/^C/, 'c')}`)
+    return `The instrument with the ${rule.identifier === 'SOURCE_CODE' ? 'source\'s own code' : SCHEMES[rule.identifier].replace('Ticker', 'ticker')} in column ${columnsOf(rule)[0]}${at ?? ''}`
+  }
   const ending = rule.suffix ? `, followed by ${rule.suffix}` : ''
   if (rule.derived) return `Made from the content of the row${ending}`
   const parts = [`Column ${columnsOf(rule).join(' and ')}`]

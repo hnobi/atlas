@@ -42,10 +42,11 @@ public final class WorkspaceStore {
 
   /**
    * How an export in another layout was read. Without a checksum some rows were rejected. It is not current any more if
-   * another version of the mapping was activated since.
+   * another version of the mapping was activated since, or one of an instrument that it found was confirmed. Instruments
+   * are the versions it found, and the number is the last confirmation it knew.
    */
   public record Read(String mapping, String source, String mappingSha256, @Nullable String sha256, int rowsSent,
-      int rowsRejected, boolean current) {}
+      int rowsRejected, boolean current, long instrumentsAsOf, List<String> instruments) {}
 
   /** Read is null for a file that arrived with the canonical columns. */
   public record Used(Slot slot, RawFile file, Declaration declaration, @Nullable Read read) {
@@ -87,9 +88,16 @@ public final class WorkspaceStore {
           v.sha256 as mapping_sha256, s.name as mapping_source,
           v.id = (select k.mapping_version_id from mapping_activation k join mapping_version w
             on w.id = k.mapping_version_id where w.organisation_id = v.organisation_id and w.name = v.name
-            order by k.id desc limit 1) as is_current
+            order by k.id desc limit 1) and not exists (select from lineage_instrument i
+            join instrument_version old on old.id = i.instrument_version_id
+            join instrument_version later on later.instrument_id = old.instrument_id and later.id > old.id
+            join instrument_confirmation n on n.instrument_version_id = later.id
+            where i.lineage_id = l.id) as is_current,
+          l.instruments_as_of, array(select i.code || '/' || w.version from lineage_instrument a
+            join instrument_version w on w.id = a.instrument_version_id join instrument i on i.id = w.instrument_id
+            where a.lineage_id = l.id order by i.code) as instruments
         from raw_file_use u join raw_file f on f.id = u.raw_file_id
-        left join lineage l on l.raw_file_id = f.id
+        left join lineage l on l.id = (select max(x.id) from lineage x where x.raw_file_id = f.id)
         left join mapping_version v on v.id = l.mapping_version_id
         left join source s on s.id = v.source_id
         where u.workspace_id = ? and u.removed_at is null""",
@@ -101,7 +109,8 @@ public final class WorkspaceStore {
                 r.getString("complete_confirmed_by")),
             r.getString("mapping") == null ? null : new Read(r.getString("mapping"), r.getString("mapping_source"),
                 r.getString("mapping_sha256"), r.getString("read_sha256"), r.getInt("rows_sent"),
-                r.getInt("rows_rejected"), r.getBoolean("is_current"))), h.id())));
+                r.getInt("rows_rejected"), r.getBoolean("is_current"), r.getLong("instruments_as_of"),
+                List.of((String[]) r.getArray("instruments").getArray()))), h.id())));
   }
 
   public static List<Open> all(Connection c, UUID bookId) throws SQLException {
@@ -186,7 +195,7 @@ public final class WorkspaceStore {
     Map<String, SourceFile> files = new HashMap<>();
     many(c, """
         select s.sha256, s.content from raw_file_use u join raw_file f on f.id = u.raw_file_id
-        left join lineage l on l.raw_file_id = f.id
+        left join lineage l on l.id = (select max(x.id) from lineage x where x.raw_file_id = f.id)
         join source_file s on s.organisation_id = f.organisation_id
           and s.sha256 = case when l.raw_file_id is null then f.sha256 else l.sha256 end
         where u.workspace_id = ? and u.removed_at is null""",

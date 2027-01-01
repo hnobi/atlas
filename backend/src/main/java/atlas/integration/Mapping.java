@@ -7,6 +7,7 @@ import static atlas.ingestion.StrictJson.requireOnly;
 import static atlas.ingestion.StrictJson.text;
 
 import atlas.domain.InvalidInputException;
+import atlas.domain.Security.Scheme;
 import atlas.ingestion.CsvReader;
 import atlas.ingestion.CsvRecord;
 import atlas.ingestion.Role;
@@ -74,8 +75,12 @@ public record Mapping(String name, String version, String source, Role role, For
     List<String> detect = texts(root, "detect", "mapping");
     require(!detect.isEmpty(), "mapping.detect must name the columns that tell this export from others");
     Map<String, Cell> shared = root.has("columns") ? cells(root.get("columns"), role, "mapping.columns") : Map.of();
+    List<Rule> rules = rules(root, role, shared);
+    require(role != Role.PRICES || rules.stream().noneMatch(r -> r.columns().get("instrument_id")
+        instanceof Cell.Identified i && i.scheme() == Scheme.ISIN), "mapping cannot find a price by its ISIN, because "
+        + "that does not say at which exchange and in which currency it was formed");
     return new Mapping(name, version, requireText(text(root, "source", "mapping"), "mapping.source"), role, format,
-        detect, rules(root, role, shared));
+        detect, rules);
   }
 
   public static List<Field> fields(Role role) {
@@ -98,6 +103,11 @@ public record Mapping(String name, String version, String source, Role role, For
     } catch (InvalidInputException e) {
       return false;
     }
+  }
+
+  /** Whether it looks instruments up instead of taking what the export calls them. */
+  public boolean identifies() {
+    return rules.stream().anyMatch(r -> r.columns().get("instrument_id") instanceof Cell.Identified);
   }
 
   /** Every column of the export that decides something. One that only tells the export from others does not. */

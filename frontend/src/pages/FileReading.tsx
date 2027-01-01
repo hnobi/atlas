@@ -18,14 +18,15 @@ export function ReadingDetails({ bookId, session, place, file, reading, queryKey
     queryKey,
     queryFn: ({ signal }) => api.reading(bookId, session, file.id, signal),
     enabled: open,
-    staleTime: Infinity, // The file and its mapping never change.
+    staleTime: Infinity, // The file never changes, and every reading of it has its own key.
   })
   return (
     <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{place}: {file.name}, read with {reading.mapping}</summary>
       {!reading.current && (
-        <p role="alert">Another version of this mapping is active now. Take the file out and add it again.</p>
+        <p role="alert">The mapping or an instrument has changed since. Read the file again.</p>
       )}
+      {reading.instruments.length > 0 && <p>Instruments found: {reading.instruments.join(', ')}.</p>}
       {open && (
         <Answer query={query} what="the rows of this file">
           {(r) => (

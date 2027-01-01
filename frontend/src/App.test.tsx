@@ -73,8 +73,8 @@ test('an answer for the previous book that arrives late is not shown', async () 
   let answerA = (_: Response) => {}
   serve({
     'GET /v1/books': { items: [book('a'), book('b')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
-    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [] },
+    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [] },
     'GET /v1/books/a/runs': () => new Promise<Response>((resolve) => (answerA = resolve)),
     'GET /v1/books/b/runs': { items: [run('person of b')] },
   })
@@ -91,8 +91,8 @@ test('an answer for the previous book that arrives late is not shown', async () 
 test('the previous book is not shown while the next one loads', async () => {
   serve({
     'GET /v1/books': { items: [book('a'), book('b')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
-    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [] },
+    'GET /v1/books/b/waiting': { missingSessions: [], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('person of a')] },
     'GET /v1/books/b/runs': () => new Promise<Response>(() => {}),
   })
@@ -106,7 +106,7 @@ test('the previous book is not shown while the next one loads', async () => {
 test('changing a filter never leaves the old rows under the new filter', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -120,7 +120,7 @@ test('changing a filter never leaves the old rows under the new filter', async (
 test('when the session ends, everything private disappears', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -135,7 +135,7 @@ test('when the session ends, everything private disappears', async () => {
 test('after silence, trying again repeats the same request with the same key', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [], rateIncidents: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [], rateIncidents: [], instrumentIncidents: [] },
     'GET /v1/books/a/runs': { items: [] },
     'POST /v1/books/a/runs': () => Promise.reject(new TypeError('network')),
   })
@@ -154,7 +154,7 @@ test('after silence, trying again repeats the same request with the same key', a
 test('a stale book is explained and nothing is retried by itself', async () => {
   const server = serve({
     'GET /v1/books': { items: [book('a')] },
-    'GET /v1/books/a/waiting': { missingSessions: ['2025-01-07'], incidents: [], rateIncidents: [], imports: [waitingImport] },
+    'GET /v1/books/a/waiting': { missingSessions: ['2025-01-07'], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [waitingImport] },
     'GET /v1/books/a/runs': { items: [] },
     'POST /v1/books/a/runs': async () => json({ code: 'BOOK_REVISION_STALE', message: 'x', traceId: 't' }, 409),
   })
@@ -168,7 +168,7 @@ test('a stale book is explained and nothing is retried by itself', async () => {
 test('only the right role is offered an action', async () => {
   serve({
     'GET /v1/books': { items: [book('a', ['REVIEWER'])] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [], rateIncidents: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [waitingImport], incidents: [], rateIncidents: [], instrumentIncidents: [] },
     'GET /v1/books/a/runs': { items: [run('someone')] },
   })
   open('/books/a/runs')
@@ -688,6 +688,7 @@ test('a late session is shown once, as an incident, and other alerts say what to
         incident('m', 'RATE_MISSING', { session: '2025-01-06' }),
         incident('c', 'RATE_REPLACED', { session: '2025-01-07', runId: 'r8' }),
       ],
+      instrumentIncidents: [incident('TICKER AAPL at XNAS, session 2025-01-03', 'INSTRUMENT_UNKNOWN')],
     },
   })
   open('/books/a/runs')
@@ -696,6 +697,7 @@ test('a late session is shown once, as an incident, and other alerts say what to
   expect(screen.queryByText(/no session is missing/)).toBeNull()
   expect(screen.getByText(/inbox folder “monday” was refused/)).toBeTruthy()
   expect(screen.getByText('There is no exchange rate for 2025-01-06.')).toBeTruthy()
+  expect(screen.getByText('Unknown instrument: TICKER AAPL at XNAS, session 2025-01-03.')).toBeTruthy()
   expect(screen.getByRole('link', { name: /2025-01-07 used an exchange rate that was changed/ }).getAttribute('href')).toBe('/books/a/runs/r8')
   expect(screen.getByRole('link', { name: /2025-01-02 is blocked/ }).getAttribute('href')).toBe('/books/a/runs/r9')
 })
@@ -718,7 +720,7 @@ test('a run of a date that is no longer a session has no action, and refused imp
       incidents: ['IMPORT_REFUSED', 'RULES_REPLACED', 'OPENING_SUPERSEDED', 'IMPORT_WAITING'].map((kind) => ({
         id: kind, kind, subject: kind, session: '2025-01-06', openedAt: '2025-01-07T03:00:00Z',
       })),
-      rateIncidents: [],
+      rateIncidents: [], instrumentIncidents: [],
     },
   })
   open('/books/a/runs')
@@ -734,7 +736,7 @@ test('a waiting import of a date that is no longer a session cannot be calculate
   serve({
     ...books,
     'GET /v1/books/a/runs': { items: [] },
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [{ ...waitingImport, sessionRemoved: true }] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [{ ...waitingImport, sessionRemoved: true }] },
   })
   open('/books/a/runs')
   await screen.findByText('No longer a session')
@@ -819,7 +821,7 @@ test('a session that opens from a rejected one says so everywhere, and one not r
     ...books, [at('r1')]: detail('r1', rejected), [at('r1/bridge')]: bridge,
     [at('r1/reviews')]: underReview('v1', { openingUnreviewed: true }),
     'GET /v1/books/a/runs': { items: [{ ...run('ana'), openingRejected: true }] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [], incidents: [], rateIncidents: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [], incidents: [], rateIncidents: [], instrumentIncidents: [] },
     'GET /v1/books/a/publications': {
       items: [{
         id: 'p1', runId: 'r1', openingDate: '2025-01-03', closingDate: '2025-01-06', revision: 1, risk: 'CLEAR',
@@ -904,7 +906,7 @@ test('a list that was still loading when the calculation was requested is asked 
   let asked = 0
   serve({
     ...books,
-    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], imports: [waitingImport] },
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], rateIncidents: [], instrumentIncidents: [], imports: [waitingImport] },
     'GET /v1/books/a/runs': () => (++asked === 1 ? new Promise<Response>(() => {}) : json({ items: [run('the new run')] })),
     'POST /v1/books/a/runs': async () => json({ id: 'r2' }, 202),
   })
@@ -958,7 +960,7 @@ test('an export in another layout shows what was sent beside what was read, and 
   const workspace = '/v1/books/a/workspaces'
   const file = {
     id: 'f1', name: 'Download.csv', sha256: 'x', uploadedBy: 'olga', receivedAt: '2025-01-04T08:00:00Z',
-    producingSystem: 'Broker', complete: true, reading: { mapping: 'broker/1', rowsSent: 3, rowsRejected: 1, current: true },
+    producingSystem: 'Broker', complete: true, reading: { mapping: 'broker/1', rowsSent: 3, rowsRejected: 1, current: true, instruments: [] },
   }
   const session = {
     openingDate: '2025-01-02', closingDate: '2025-01-03', version: '"v1"', ready: false, checked: false, sources: [], mappings: [],
@@ -1197,7 +1199,7 @@ test('a download that failed says so, and one that is turned off is not a fault'
 test('a run that used a rate which was changed says which, in the list and on its page', async () => {
   serve({
     ...books, 'GET /v1/books/a/runs': { items: [{ ...run('ana'), rateReplaced: true }] },
-    'GET /v1/books/a/waiting': { missingSessions: [], imports: [], incidents: [], rateIncidents: [] },
+    'GET /v1/books/a/waiting': { missingSessions: [], imports: [], incidents: [], rateIncidents: [], instrumentIncidents: [] },
     [at('r1')]: detail('r1', { replacedRates: [{ day: '2025-01-03', currency: 'USD', used: '1.0299', now: '1.0300', changedAt: '2025-01-06T15:16:00Z' }] }),
     [at('r1/bridge')]: bridge,
   })
@@ -1208,4 +1210,118 @@ test('a run that used a rate which was changed says which, in the list and on it
   const notice = (await screen.findByText('Exchange rate changed.')).parentElement!
   expect(notice.textContent).toContain('This run used 1.0299 USD for 1 EUR on 2025-01-03')
   expect(notice.textContent).toContain('changed it to 1.0300')
+})
+
+const named = (value: string, from: string, to?: string) => ({ scheme: 'TICKER', value, venue: 'XNAS', validFrom: from, validTo: to })
+const instrumentVersion = (v: number, extra = {}) => ({
+  version: v, name: 'Apple', assetClass: 'EQUITY', issuer: 'Apple Inc.', country: 'US',
+  listings: [{ venue: 'XNAS', currency: 'USD', priceUnit: 'USD', primary: true }],
+  identifiers: [named('OLDX', '2000-01-01')], proposedBy: 'olga', proposedAt: '2025-01-04T08:00:00Z', ...extra,
+})
+const confirmed = { confirmedBy: 'oscar', confirmedAt: '2025-01-04T09:00:00Z', evidence: 'Note 1' }
+const unknownName = { scheme: 'TICKER', value: 'NEWX', venue: 'XNAS', day: '2025-01-03', session: '2025-01-03', file: 'Custody.csv', found: false }
+const instrumentList = (items: unknown[], extra = {}) => ({ items, unknown: [], sources: ['Broker'], mayChange: true, ...extra })
+const LIST = '/v1/books/a/instruments'
+
+test('a name that nobody knows leads to the instrument it belongs to, and the change keeps the version that was seen', async () => {
+  const server = serve({
+    ...operations,
+    [`GET ${LIST}`]: instrumentList([{ instrumentId: 'apple', current: instrumentVersion(3, confirmed) }], { unknown: [unknownName, { ...unknownName, value: 'KNWN', found: true }] }),
+    [`GET ${LIST}/apple`]: { instrumentId: 'apple', versions: [instrumentVersion(3, confirmed)], mayChange: true },
+    [`POST ${LIST}`]: instrumentVersion(4),
+  })
+  open('/books/a/instruments')
+  expect((await screen.findByRole('link', { name: 'Known now. Read the file again' })).getAttribute('href')).toBe('/books/a/data?session=2025-01-03')
+  await userEvent.click(screen.getByRole('link', { name: 'Say which instrument it is' }))
+  await screen.findByRole('heading', { name: 'Ticker NEWX at XNAS' })
+  expect((screen.getByLabelText('Identifier 1: value') as HTMLInputElement).value).toBe('NEWX')
+  await userEvent.type(screen.getByLabelText('Instrument that Atlas knows'), 'apple')
+  await userEvent.click(screen.getByRole('link', { name: 'Add it to Apple' }))
+  await screen.findByRole('heading', { name: 'Change apple' })
+  expect((await screen.findByLabelText('ID in Atlas') as HTMLInputElement).readOnly).toBe(true)
+  await userEvent.type(screen.getByLabelText('Identifier 1: last day, if it ended'), '2025-01-02')
+  await userEvent.type(screen.getByLabelText('Identifier 2: first day'), '2025-01-03')
+  await userEvent.click(screen.getByRole('button', { name: 'Propose it' }))
+  await waitFor(() => expect(server.requests.some((r) => r.method === 'POST')).toBe(true))
+  expect(await server.requests.find((r) => r.method === 'POST')!.json()).toEqual({
+    instrumentId: 'apple', name: 'Apple', assetClass: 'EQUITY', issuer: 'Apple Inc.', country: 'US', replaces: 3,
+    listings: [{ venue: 'XNAS', currency: 'USD', priceUnit: 'USD', primary: true }],
+    identifiers: [named('OLDX', '2000-01-01', '2025-01-02'), named('NEWX', '2025-01-03')],
+  })
+})
+
+test('a proposal is shown beside what is in use, and only another person can confirm it', async () => {
+  const versions = [instrumentVersion(2, { identifiers: [named('OLDX', '2000-01-01', '2025-01-02'), named('NEWX', '2025-01-03')] }), instrumentVersion(1, confirmed)]
+  const server = serve({
+    ...operations, [`GET ${LIST}/apple`]: { instrumentId: 'apple', versions, mayChange: true },
+    [`POST ${LIST}/apple/2/confirmations`]: () => Promise.resolve(json({ code: 'INSTRUMENT_CHANGED', message: 'Somebody proposed a later version', traceId: 't' }, 412)),
+  })
+  open('/books/a/instruments/apple')
+  const old = await screen.findByRole('row', { name: 'Ticker OLDX at XNAS from 2000-01-01 to 2025-01-02 from 2000-01-01' })
+  expect(old.className).toBe('selected')
+  expect(screen.getByRole('row', { name: 'Ticker NEWX at XNAS from 2025-01-03 Not there' }).className).toBe('selected')
+  expect(screen.getByRole('row', { name: 'Name Apple The same' }).className).toBe('')
+  expect(screen.getByText('You proposed this, so somebody else has to confirm it.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull()
+  cleanup()
+
+  server.all['GET /v1/me'] = { subject: 'oscar' }
+  open('/books/a/instruments/apple')
+  const button = (await screen.findByRole('button', { name: 'Confirm version 2' })) as HTMLButtonElement
+  expect(button.disabled).toBe(true)
+  await userEvent.type(screen.getByLabelText('Evidence'), 'Notice 7')
+  await userEvent.click(button)
+  await screen.findByText(/Somebody proposed a later version/)
+  expect(await server.requests.find((r) => r.method === 'POST')!.json()).toEqual({ evidence: 'Notice 7' })
+  await waitFor(() => expect(server.requests.filter((r) => r.method === 'GET' && r.url.endsWith('/apple')).length).toBeGreaterThan(2))
+})
+
+test('without the role on every book instruments can be searched and not changed', async () => {
+  serve({
+    ...operations,
+    [`GET ${LIST}`]: instrumentList([
+      { instrumentId: 'apple', current: instrumentVersion(1, confirmed) },
+      { instrumentId: 'other', proposed: instrumentVersion(1, { name: 'Other', issuer: 'Other plc', identifiers: [named('OTHR', '2000-01-01')] }) },
+    ], { mayChange: false, unknown: [unknownName] }),
+    [`GET ${LIST}/apple`]: { instrumentId: 'apple', versions: [instrumentVersion(1)], mayChange: false },
+  })
+  open('/books/a/instruments')
+  await userEvent.type(await screen.findByLabelText('Search by name, issuer or identifier'), 'plc othr')
+  expect(screen.getByText(/^1 of 2/)).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'apple' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Propose an instrument' })).toBeNull()
+  expect(screen.getByText('Waits for somebody who may change instruments')).toBeTruthy()
+  cleanup()
+  open('/books/a/instruments/apple')
+  await screen.findByRole('row', { name: 'Issuer Apple Inc.' })
+  expect(screen.queryByRole('link', { name: 'Propose a change' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Confirm it' })).toBeNull()
+  cleanup()
+  open('/books/a/instruments/new')
+  await screen.findByText(/Changing them needs the Operations role on all of them/)
+  expect(screen.queryByRole('button', { name: 'Propose it' })).toBeNull()
+})
+
+test('a file that was read with something older is read again with the state of the session', async () => {
+  const session = '/v1/books/a/workspaces/2025-01-03'
+  const file = (current: boolean) => ({
+    id: 'f1', name: 'Download.csv', sha256: 'x', uploadedBy: 'olga', receivedAt: '2025-01-04T08:00:00Z', producingSystem: 'Broker', complete: true,
+    reading: { mapping: 'broker/1', rowsSent: 1, rowsRejected: 0, current, instruments: current ? ['apple/2'] : ['apple/1'] },
+  })
+  const state = (current: boolean) => ({
+    openingDate: '2025-01-02', closingDate: '2025-01-03', version: current ? '"v2"' : '"v1"', ready: current, checked: false, sources: [], mappings: [],
+    places: [{ role: 'CONTROL_POSITIONS', session: '2025-01-03', importName: 'control-positions-2025-01-03.csv', file: file(current) }],
+  })
+  const server = serve({
+    ...operations, 'GET /v1/books/a/workspaces': { open: [] }, [`GET ${session}`]: state(false),
+    [`GET ${session}/files/f1/reading`]: { mapping: 'broker/1', source: 'Broker', originalColumns: [], unusedColumns: [], columns: [], rowsSent: 1, rowsRejected: 0, rowsSkipped: 0, rowsMade: 1, rows: [] },
+    [`POST ${session}/files/f1/reading`]: () => { server.all[`GET ${session}`] = state(true); return Promise.resolve(json(state(true))) },
+  })
+  open('/books/a/data?session=2025-01-03')
+  expect((await screen.findByRole('alert')).textContent).toBe('The mapping or an instrument has changed since. Read the file again.')
+  expect(screen.getByText('Instruments found: apple/1.')).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: 'Read again: Control positions, 2025-01-03' }))
+  await screen.findByText('Instruments found: apple/2.')
+  expect(server.requests.find((r) => r.method === 'POST')!.headers.get('If-Match')).toBe('"v1"')
+  expect(screen.queryByRole('button', { name: /^Read again/ })).toBeNull()
 })

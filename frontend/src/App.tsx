@@ -7,6 +7,9 @@ import { DataPage } from './pages/DataPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { HoldingsPage } from './pages/HoldingsPage'
 import { ImportPage } from './pages/ImportPage'
+import { InstrumentForm } from './pages/InstrumentForm'
+import { InstrumentPage } from './pages/InstrumentPage'
+import { InstrumentsPage } from './pages/InstrumentsPage'
 import { MappingEditor } from './pages/MappingEditor'
 import { MappingPage } from './pages/MappingPage'
 import { MappingsPage } from './pages/MappingsPage'
@@ -67,6 +70,10 @@ export function App() {
             <Route path="mappings/new" element={<MappingEditor key="new" />} />
             <Route path="mappings/:name/:version" element={<MappingPage />} />
             <Route path="mappings/:name/:version/change" element={<MappingEditor key="change" />} />
+            <Route path="instruments" element={<InstrumentsPage />} />
+            <Route path="instruments/new" element={<InstrumentForm key="new" />} />
+            <Route path="instruments/:instrumentId" element={<InstrumentPage />} />
+            <Route path="instruments/:instrumentId/change" element={<InstrumentForm key="change" />} />
             <Route path="imports" element={<ImportPage />} />
           </Route>
           <Route path="*" element={<NotFound what="page" />} />
@@ -172,6 +179,7 @@ function BookLayout() {
             <NavLink to="data">Session files</NavLink>
             <NavLink to="imports">Import</NavLink>
             <NavLink to="mappings">Mappings</NavLink>
+            <NavLink to="instruments">Instruments</NavLink>
           </>
         )}
       </nav>

@@ -2,6 +2,7 @@ package atlas.ingestion;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -27,8 +28,15 @@ public record BatchManifest(
     @Nullable String originalName,
     @Nullable Integer rowsObserved,
     @Nullable Original original) {
-  /** The export that the file was made from, its rows without headers and totals, and the mapping that read it. */
-  public record Original(String sha256, int rowCount, String mappingSha256) {}
+  /**
+   * The export that the file was made from, its rows without headers and totals, and the mapping that read it. The
+   * instruments are the versions it was looked up in, and none if the mapping takes what the export calls them.
+   */
+  public record Original(String sha256, int rowCount, String mappingSha256, List<String> instruments) {
+    public Original {
+      instruments = List.copyOf(instruments);
+    }
+  }
 
   /** A file cannot have been exported after it arrived, so without an export time the arrival is the latest it can be. */
   Instant exportedBy() {

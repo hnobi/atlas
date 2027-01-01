@@ -8,19 +8,23 @@ import static atlas.domain.InvalidInputException.requireText;
 import atlas.adapters.BookStore;
 import atlas.adapters.BookStore.GrantedBook;
 import atlas.adapters.Database;
+import atlas.adapters.InstrumentStore;
 import atlas.adapters.MappingStore;
 import atlas.adapters.MappingStore.Entry;
+import atlas.adapters.ReferenceStore;
 import atlas.adapters.SourceStore;
 import atlas.application.BookRole.Action;
 import atlas.application.RefusedException.Kind;
 import atlas.application.WorkspaceService.ReadExport;
 import atlas.domain.InvalidInputException;
+import atlas.domain.TradingCalendar;
 import atlas.ingestion.Independence;
 import atlas.ingestion.Limits;
 import atlas.ingestion.SourceDeclaration;
 import atlas.ingestion.SourceFile;
 import atlas.integration.Mapping;
 import atlas.integration.Reading;
+import atlas.integration.Reading.Context;
 import atlas.integration.Sample;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -28,6 +32,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -141,12 +146,12 @@ public final class MappingService {
 
   /** Reads an export with a mapping that may not be finished. Stores neither. */
   public Tested test(String actor, UUID bookId, SourceFile definition, SourceFile export) {
-    database.inTransaction(c -> authorise(c, actor, bookId, Action.IMPORT));
+    Context context = database.inTransaction(c -> context(c, authorise(c, actor, bookId, Action.IMPORT)));
     Limits.requireSettings(definition);
     Sample sample = Sample.of(definition, export);
     try {
       Mapping mapping = Mapping.read(definition);
-      return new Tested(sample, null, new ReadExport(mapping, Reading.of(mapping, export)));
+      return new Tested(sample, null, new ReadExport(mapping, Reading.of(mapping, export, context)));
     } catch (InvalidInputException e) {
       return new Tested(sample, e.getMessage(), null);
     }
@@ -187,9 +192,9 @@ public final class MappingService {
       String sampleName, SourceFile sample, String evidence) {
     BookService.requireProse(evidence);
     Stored stored = stored(actor, bookId, name, version);
-    database.inTransaction(c -> change(c, actor, bookId));
+    Context context = database.inTransaction(c -> context(c, change(c, actor, bookId)));
     String proof = evidence.strip() + "\nTested with " + sampleName + ", SHA-256 " + sample.sha256() + ", "
-        + rowsRead(stored.entry().mapping(), sample) + " rows, none rejected.";
+        + rowsRead(stored.entry().mapping(), sample, context) + " rows, none rejected.";
     return database.inTransaction(c -> {
       GrantedBook book = change(c, actor, bookId);
       Entry entry = entry(c, book, name, version);
@@ -209,10 +214,10 @@ public final class MappingService {
     });
   }
 
-  private static int rowsRead(Mapping mapping, SourceFile sample) {
+  private static int rowsRead(Mapping mapping, SourceFile sample, Context context) {
     Reading reading;
     try {
-      reading = Reading.of(mapping, sample);
+      reading = Reading.of(mapping, sample, context);
     } catch (InvalidInputException e) {
       throw rejected("TEST_FAILED", e.getMessage());
     }
@@ -224,6 +229,13 @@ public final class MappingService {
       throw rejected("TEST_FAILED", "This sample has no rows, so it shows nothing about the mapping");
     }
     return reading.dataRows();
+  }
+
+  /** A sample belongs to no session, so each row is judged by its own date. */
+  private static Context context(Connection c, GrantedBook book) throws SQLException {
+    UUID organisation = book.organisationId();
+    return new Context(InstrumentStore.confirmed(c, organisation, InstrumentStore.latestConfirmation(c, organisation)),
+        null, ReferenceStore.latestCalendar(c, book.id()).map(TradingCalendar::zone).orElse(ZoneOffset.UTC));
   }
 
   /** A mapping is for every book of the organisation, so a role on one of them is not enough to change it. */

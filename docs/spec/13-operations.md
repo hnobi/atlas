@@ -10,6 +10,7 @@ Atlas already works out incidents from the database, sends alerts without names 
 | Schedule alive | `schedule_check` | No check for 5 minutes |
 | Missing or late input | Incident | At the deadline |
 | Missing rate | Incident `RATE_MISSING`. Built | 2 hours before the deadline |
+| Unknown instrument in an open session | Incident `INSTRUMENT_UNKNOWN`. Built | On noticing |
 | Rate changed after a run used it | Incident `RATE_REPLACED`. Built | On noticing |
 | Stale or missing price | Market data store | 2 hours before the deadline |
 | Provider failing | Source state | 5 failures in a row |

@@ -6,7 +6,7 @@ import { useBook } from '../App'
 import { words } from '../format'
 import {
   addKind, columnsOf, definition, DELIMITERS, GROUPINGS, kindName, NAME, newMapping, parse, readable, removeKind,
-  shareColumn, splitColumn, undecided, unfinished, withType, type Mapping, type Match, type RowKind, type Rule,
+  SCHEMES, shareColumn, splitColumn, undecided, unfinished, usedBy, withType, type Mapping, type Match, type RowKind, type Rule, type Scheme,
 } from '../mapping'
 import { keys, useSubject } from '../session'
 import { Answer, Failure, PageTitle, TableBox } from '../ui'
@@ -283,7 +283,7 @@ const examples = (c: SampleColumn) => c.values.slice(0, 3).join('; ') + (c.value
 function ExportColumns({ columns, mapping }: { columns: SampleColumn[]; mapping: Mapping }) {
   const rules = [mapping.columns, ...(mapping.rows ?? []).map((k) => k.columns)].flatMap((r) => Object.values(r))
   const used = new Set([
-    ...rules.flatMap((r) => (r ? [...columnsOf(r), r.sign_from] : [])),
+    ...rules.flatMap((r) => (r ? usedBy(r) : [])),
     ...(mapping.rows ?? []).flatMap((k) => [k.when.column, k.unless_zero]), mapping.format.footer?.column,
   ])
   return (
@@ -432,7 +432,7 @@ const HELP: Record<string, string> = {
   occurred_at: 'When it happened, with the time zone.',
   sequence: 'The order within the session. Only use the order of the rows if the source lists events as they happened.',
   type: 'Flow is money paid in or out by the client. Income is a dividend.',
-  instrument_id: 'The ISIN. Empty for money that belongs to no instrument.',
+  instrument_id: 'Atlas can look it up by the name that the export uses. Take it as it is only if the export has the IDs of Atlas. Empty for money that belongs to no instrument.',
   units: 'Negative for a sale.',
   price: 'US dollars for one unit.',
   fee: 'What the trade cost, as a positive number. 0 if there was none.',
@@ -455,7 +455,7 @@ function FieldRule({ field, label, rule, columns, mayDiffer, onChange }: {
 }) {
   const lists = useId()
   const how = rule === 'differs' ? 'differs' : !rule ? '' : rule.constant === '' ? 'empty' : rule.constant !== undefined ? 'constant'
-    : rule.row_order ? 'order' : rule.derived ? 'derived' : 'column'
+    : rule.row_order ? 'order' : rule.derived ? 'derived' : rule.identifier ? 'lookup' : 'column'
   const [typing, setTyping] = useState(false) // A constant that is still empty is not the same as leaving it empty.
   const shown = typing && (how === 'empty' || how === '') ? 'constant' : how
   const dated = field.kind === 'DATE' || field.kind === 'TIME'
@@ -473,11 +473,12 @@ function FieldRule({ field, label, rule, columns, mayDiffer, onChange }: {
           <select value={shown} onChange={(e) => {
             const next = e.target.value
             setTyping(next === 'constant')
-            onChange(next === 'differs' ? 'differs' : next === 'column' ? { from: '' } : next === 'empty' ? { constant: '' }
+            onChange(next === 'differs' ? 'differs' : next === 'column' ? { from: '' } : next === 'lookup' ? { identifier: 'ISIN', from: '' } : next === 'empty' ? { constant: '' }
               : next === 'order' ? { row_order: 'AS_LISTED' } : next === 'derived' ? { derived: true } : null)
           }}>
             <option value="">Not decided</option>
-            <option value="column">From the export</option>
+            {field.name === 'instrument_id' && <option value="lookup">Looked up by its name in the export</option>}
+            <option value="column">{field.name === 'instrument_id' ? 'Taken as it is' : 'From the export'}</option>
             {!dated && <option value="constant">Always the same</option>}
             {field.kind === 'SEQUENCE' && <option value="order">The order of the rows</option>}
             {field.kind === 'EVENT_ID' && <option value="derived">Made from the content of the row</option>}
@@ -499,7 +500,11 @@ function FieldRule({ field, label, rule, columns, mayDiffer, onChange }: {
             <input maxLength={200} value={r.constant ?? ''} onChange={(e) => onChange(e.target.value ? { constant: e.target.value } : null)} />
           </label>
         ))}
-        {shown === 'column' && (
+        {shown === 'lookup' && (
+          <Choice label={`${label}: kind of name`} value={r.identifier!} options={SCHEMES}
+            onChange={(s) => onChange({ identifier: s as Scheme, from: r.from, ...(s === 'TICKER' ? { venue: { constant: '' } } : {}) })} />
+        )}
+        {(shown === 'column' || shown === 'lookup') && (
           <ColumnChoice label={`${label}: column`} value={from[0] ?? ''} columns={columns}
             onChange={(c) => edit({ from: from[1] ? [c, from[1]] : c })} />
         )}
@@ -542,7 +547,8 @@ function FieldRule({ field, label, rule, columns, mayDiffer, onChange }: {
           </label>
         )}
       </div>
-      {shown === 'column' && sampled && <p className="quiet">In the sample: {examples(sampled) || 'always empty'}</p>}
+      {shown === 'lookup' && r.venue && <Venue label={label} rule={r.venue} columns={columns} onChange={(venue) => edit({ venue })} />}
+      {(shown === 'column' || shown === 'lookup') && sampled && <p className="quiet">In the sample: {examples(sampled) || 'always empty'}</p>}
       {shown === 'column' && dated && sampled && (
         <p className="quiet">Day is d, month is M and year is y. {field.kind === 'TIME' && 'Hour is H, minute is m, second is s, and XXX is an offset such as +01:00. '}If a date can be read in two ways, ask the source.</p>
       )}
@@ -557,6 +563,29 @@ function FieldRule({ field, label, rule, columns, mayDiffer, onChange }: {
         <Translate label={label} field={field} rule={r} column={sampled} onChange={(values) => edit({ values })} />
       )}
     </fieldset>
+  )
+}
+
+const VENUE: MappingField = { name: 'venue', kind: 'TEXT', choices: [] }
+
+/** Two companies may have the same ticker at different exchanges. */
+function Venue({ label, rule, columns, onChange }: { label: string; rule: Rule; columns: SampleColumn[]; onChange: (rule: Rule) => void }) {
+  const column = rule.constant === undefined ? columnsOf(rule)[0] ?? '' : undefined
+  return (
+    <>
+      <div className="statement">
+        <Choice label={`${label}: exchange`} value={column === undefined ? 'same' : 'column'}
+          options={{ same: 'Always the same', column: 'From the export' }}
+          onChange={(how) => onChange(how === 'same' ? { constant: '' } : { from: '' })} />
+        {column === undefined ? (
+          <label className="field">
+            {label}: market code, such as XNAS
+            <input maxLength={4} value={rule.constant} onChange={(e) => onChange({ constant: e.target.value.toUpperCase() })} />
+          </label>
+        ) : <ColumnChoice label={`${label}: column with the exchange`} value={column} columns={columns} onChange={(from) => onChange({ from })} />}
+      </div>
+      {column && <Translate label={`${label}, exchange`} field={VENUE} rule={rule} column={columns.find((c) => c.name === column)} onChange={(values) => onChange({ ...rule, values })} />}
+    </>
   )
 }
 

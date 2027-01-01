@@ -120,10 +120,10 @@ The [calculation contract](docs/01-product.md#4-worked-close-with-historical-obs
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Java unit | 811 | Calculation, file validation and the command line |
-| PostgreSQL and HTTP | 246 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
-| React components | 69 | Page behaviour and failures |
-| Browser journeys | 15 | The packaged application in Chrome, with accessibility checks |
+| Java unit | 838 | Calculation, file validation and the command line |
+| PostgreSQL and HTTP | 255 | Real database and server, with the restricted account: races, killed workers, access, replay, backup and restore, sign-in behind an HTTPS proxy |
+| React components | 74 | Page behaviour and failures |
+| Browser journeys | 16 | The packaged application in Chrome, with accessibility checks |
 | Python reference | 18 | The second implementation |
 | Release image | 6 | Which known vulnerabilities stop a build. GitHub also builds, starts and scans the image, and refuses breaking API changes |
 | Google Cloud files | 7 | What would be created, without an account or cost |
@@ -172,6 +172,7 @@ The first measurement took 8.4 s for the bridge. The cause was a repeated search
 ## Limitations
 
 - All evidence comes from fabricated files. Files in other layouts can be read with a [mapping](docs/06-running.md#files-in-another-layout), but no mapping for a real source exists.
+- Different names of one share lead to [one instrument](docs/06-running.md#instruments), but two people have to enter it. No provider of reference data is connected.
 - Reference rates of the European Central Bank can be [downloaded](docs/06-running.md#exchange-rates) and compared. Reports do not use them yet.
 - It covers one long-only US equity portfolio, reported in sterling, at end of day.
 - An old price relabelled with today's date passes unless an independent valuation is supplied.

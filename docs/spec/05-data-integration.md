@@ -92,6 +92,7 @@ The names above are invented to show the shape. No broker's columns are assumed 
 | Number | Decimal sign and grouping of the whole file |
 | Sign | `sign_from` another column, or `sign: NEGATIVE` for an amount that is always a cost |
 | Lookup | `values`, which has to cover every value that occurs |
+| Instrument | `identifier` with `ISIN`, `TICKER`, `FIGI` or `SOURCE_CODE`. A ticker also needs `venue`, a constant or a column. See the [instrument master](07-instruments.md) |
 | One row to several events | Several entries in `rows` with the same `when`. `unless_zero` makes one only if there is an amount, and `suffix` keeps the event IDs apart |
 | Missing event ID | `derived`, from the content of the row and how often it occurred before. The ID says that it is derived |
 | Missing sequence | `row_order`, if the people who agree to the mapping know that the export is in the order of events |
@@ -102,7 +103,7 @@ There are no expressions and no regular expressions from users. The unit scale f
 |---|---|
 | Local time in a clock-change gap or overlap | Refused at that row. A source with UTC offsets avoids it |
 | Unknown event type | Row rejected and named. The set cannot be checked or confirmed |
-| Unknown instrument | Refused by the validator, with the row of the export |
+| Unknown instrument | If the mapping looks it up: row rejected, and the name waits for a person. Otherwise refused by the validator, with the row of the export |
 | Column that no mapping uses | Listed in the preview, so a fee column is not overlooked. Also if it only serves to recognise the export |
 | Rounding | Never silent. More than 12 decimals is refused |
 | Duplicate file | Same digest: the earlier receipt is shown |
