@@ -298,7 +298,7 @@ function Problems({ problems }: { problems: Problem[] }) {
             {problems.map((p, i) => (
               <tr key={i}>
                 <td>{p.file ?? 'Whole set'}</td>
-                <td className="number">{p.row ?? '–'}</td>
+                <td className="number">{p.row ?? '–'}{p.originalRow !== undefined && `, from row ${p.originalRow} of the export`}</td>
                 <td>{p.field ?? '–'}</td>
                 <td>{p.message}</td>
                 <td>{p.code}</td>

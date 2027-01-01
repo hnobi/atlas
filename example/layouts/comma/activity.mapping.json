@@ -1,0 +1,173 @@
+{
+  "mapping_id": "comma-activity",
+  "version": "1",
+  "source": "Fabricated order system",
+  "role": "ACTIVITY",
+  "format": {
+    "delimiter": ",",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ".",
+    "grouping": ","
+  },
+  "detect": [
+    "Ref",
+    "Executed",
+    "Action",
+    "Net"
+  ],
+  "columns": {
+    "occurred_at": {
+      "from": "Executed",
+      "pattern": "yyyy-MM-dd HH:mm:ss XXX"
+    },
+    "sequence": {
+      "row_order": "AS_LISTED"
+    }
+  },
+  "rows": [
+    {
+      "when": {
+        "column": "Action",
+        "values": [
+          "CASH IN",
+          "CASH OUT"
+        ]
+      },
+      "columns": {
+        "event_id": {
+          "from": "Ref"
+        },
+        "type": {
+          "constant": "FLOW"
+        },
+        "instrument_id": {
+          "constant": ""
+        },
+        "units": {
+          "constant": ""
+        },
+        "price": {
+          "constant": ""
+        },
+        "fee": {
+          "constant": ""
+        },
+        "amount": {
+          "from": "Net",
+          "sign_from": "Action",
+          "positive": [
+            "CASH IN"
+          ],
+          "negative": [
+            "CASH OUT"
+          ]
+        }
+      }
+    },
+    {
+      "when": {
+        "column": "Action",
+        "values": [
+          "BUY",
+          "SELL"
+        ]
+      },
+      "columns": {
+        "event_id": {
+          "from": "Ref"
+        },
+        "type": {
+          "constant": "TRADE"
+        },
+        "instrument_id": {
+          "from": "ISIN"
+        },
+        "units": {
+          "from": "Quantity",
+          "sign_from": "Action",
+          "positive": [
+            "BUY"
+          ],
+          "negative": [
+            "SELL"
+          ]
+        },
+        "price": {
+          "from": "Price"
+        },
+        "fee": {
+          "from": "Commission"
+        },
+        "amount": {
+          "constant": ""
+        }
+      }
+    },
+    {
+      "when": {
+        "column": "Action",
+        "values": [
+          "DIVIDEND"
+        ]
+      },
+      "columns": {
+        "event_id": {
+          "from": "Ref"
+        },
+        "type": {
+          "constant": "INCOME"
+        },
+        "instrument_id": {
+          "from": "ISIN"
+        },
+        "units": {
+          "constant": ""
+        },
+        "price": {
+          "constant": ""
+        },
+        "fee": {
+          "constant": ""
+        },
+        "amount": {
+          "from": "Net"
+        }
+      }
+    },
+    {
+      "when": {
+        "column": "Action",
+        "values": [
+          "DIVIDEND"
+        ]
+      },
+      "unless_zero": "Tax withheld",
+      "columns": {
+        "event_id": {
+          "from": "Ref",
+          "suffix": "-tax"
+        },
+        "type": {
+          "constant": "TAX"
+        },
+        "instrument_id": {
+          "from": "ISIN"
+        },
+        "units": {
+          "constant": ""
+        },
+        "price": {
+          "constant": ""
+        },
+        "fee": {
+          "constant": ""
+        },
+        "amount": {
+          "from": "Tax withheld",
+          "sign": "NEGATIVE"
+        }
+      }
+    }
+  ]
+}

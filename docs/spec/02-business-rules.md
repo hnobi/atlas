@@ -157,7 +157,7 @@ stateDiagram-v2
 | Ticker change | No financial effect | New |
 | Merger, spin-off, rights, delisting with proceeds | None | Refused, with the instrument named |
 
-- E1: An event whose type a mapping does not recognise is refused. It is never turned into a flow. Built for the canonical types.
+- E1: An event whose type a mapping does not recognise is refused. It is never turned into a flow. Built.
 - E2: A flow above the book's threshold (default 10% of opening value) is highlighted for the reviewer. **From method 2.** Each flow is compared alone, in USD, and changes no status. The policy may set `large_flow`.
 - E3: Cash may go below zero only if the policy allows an overdraft, up to a stated amount. Method 1 refuses any negative balance after any event.
 - E4: Prices must be raw. A file that carries only adjusted prices is refused, because the action would be counted twice.

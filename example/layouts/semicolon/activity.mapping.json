@@ -1,0 +1,114 @@
+{
+  "mapping_id": "semicolon-activity",
+  "version": "1",
+  "source": "Fabricated order system",
+  "role": "ACTIVITY",
+  "format": {
+    "delimiter": ";",
+    "encoding": "UTF-8",
+    "header_row": 2,
+    "decimal": ",",
+    "grouping": ".",
+    "footer": {
+      "column": "Voucher",
+      "values": [
+        "Total"
+      ]
+    }
+  },
+  "detect": [
+    "Voucher",
+    "Kind",
+    "Pieces"
+  ],
+  "columns": {
+    "event_id": {
+      "from": "Voucher"
+    },
+    "occurred_at": {
+      "from": [
+        "Day",
+        "Clock"
+      ],
+      "pattern": "dd.MM.yyyy HH:mm:ss",
+      "zone": "America/New_York"
+    },
+    "sequence": {
+      "row_order": "AS_LISTED"
+    }
+  },
+  "rows": [
+    {
+      "when": {
+        "column": "Kind",
+        "values": [
+          "Deposit",
+          "Withdrawal"
+        ]
+      },
+      "columns": {
+        "type": {
+          "constant": "FLOW"
+        },
+        "instrument_id": {
+          "constant": ""
+        },
+        "units": {
+          "constant": ""
+        },
+        "price": {
+          "constant": ""
+        },
+        "fee": {
+          "constant": ""
+        },
+        "amount": {
+          "from": "Value",
+          "sign_from": "Kind",
+          "positive": [
+            "Deposit"
+          ],
+          "negative": [
+            "Withdrawal"
+          ]
+        }
+      }
+    },
+    {
+      "when": {
+        "column": "Kind",
+        "values": [
+          "Purchase",
+          "Sale"
+        ]
+      },
+      "columns": {
+        "type": {
+          "constant": "TRADE"
+        },
+        "instrument_id": {
+          "from": "Security"
+        },
+        "units": {
+          "from": "Pieces",
+          "sign_from": "Kind",
+          "positive": [
+            "Purchase"
+          ],
+          "negative": [
+            "Sale"
+          ]
+        },
+        "price": {
+          "from": "Quote"
+        },
+        "fee": {
+          "from": "Charge"
+        },
+        "amount": {
+          "constant": ""
+        }
+      }
+    }
+  ]
+}

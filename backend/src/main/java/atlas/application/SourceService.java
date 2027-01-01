@@ -76,7 +76,7 @@ public final class SourceService {
     return database.inTransaction(c -> SourceStore.latest(c, organisation(c, organisation)));
   }
 
-  private static UUID organisation(Connection c, String name) throws SQLException {
+  static UUID organisation(Connection c, String name) throws SQLException {
     return SourceStore.organisation(c, name)
         .orElseThrow(() -> new InvalidInputException("This organisation is not registered"));
   }

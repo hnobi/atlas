@@ -40,7 +40,24 @@ public final class WorkspaceStore {
     }
   }
 
-  public record Used(Slot slot, RawFile file, Declaration declaration) {}
+  /**
+   * How an export in another layout was read. Without a checksum some rows were rejected. It is not current any more if
+   * another version of the mapping was activated since.
+   */
+  public record Read(String mapping, String source, String mappingSha256, @Nullable String sha256, int rowsSent,
+      int rowsRejected, boolean current) {}
+
+  /** Read is null for a file that arrived with the canonical columns. */
+  public record Used(Slot slot, RawFile file, Declaration declaration, @Nullable Read read) {
+    public boolean isReady() {
+      return declaration.isEnough() && (read == null || read.current() && read.rowsRejected() == 0);
+    }
+
+    /** The file that goes into the import. */
+    public String canonicalSha256() {
+      return read == null ? file.sha256() : read.sha256();
+    }
+  }
 
   /** The cutoff and the checksum are those of the last check, and null if anything has changed since. */
   public record Workspace(UUID id, int version, @Nullable Instant cutoff, @Nullable String checkedSha256,
@@ -65,14 +82,26 @@ public final class WorkspaceStore {
     return Optional.of(new Workspace(h.id(), h.version(), h.cutoff(), h.checked(), many(c, """
         select u.*, f.name, f.sha256, f.size_bytes, f.uploaded_by, f.received_at,
           (select min(e.received_at) from raw_file e where e.book_id = f.book_id and e.sha256 = f.sha256
-            and e.received_at < f.received_at) as arrived_before
-        from raw_file_use u join raw_file f on f.id = u.raw_file_id where u.workspace_id = ? and u.removed_at is null""",
+            and e.received_at < f.received_at) as arrived_before,
+          l.sha256 as read_sha256, l.rows_sent, l.rows_rejected, v.name || '/' || v.version as mapping,
+          v.sha256 as mapping_sha256, s.name as mapping_source,
+          v.id = (select k.mapping_version_id from mapping_activation k join mapping_version w
+            on w.id = k.mapping_version_id where w.organisation_id = v.organisation_id and w.name = v.name
+            order by k.id desc limit 1) as is_current
+        from raw_file_use u join raw_file f on f.id = u.raw_file_id
+        left join lineage l on l.raw_file_id = f.id
+        left join mapping_version v on v.id = l.mapping_version_id
+        left join source s on s.id = v.source_id
+        where u.workspace_id = ? and u.removed_at is null""",
         r -> new Used(new Slot(Role.valueOf(r.getString("role")), r.getObject("session", LocalDate.class)),
             new RawFile(uuid(r, "raw_file_id"), r.getString("name"), r.getString("sha256"), r.getLong("size_bytes"),
                 r.getString("uploaded_by"), instant(r, "received_at"), instant(r, "arrived_before")),
             new Declaration(r.getString("producing_system"), r.getString("export_id"), instant(r, "exported_at"),
                 r.getObject("row_count", Integer.class), r.getBoolean("complete"),
-                r.getString("complete_confirmed_by"))), h.id())));
+                r.getString("complete_confirmed_by")),
+            r.getString("mapping") == null ? null : new Read(r.getString("mapping"), r.getString("mapping_source"),
+                r.getString("mapping_sha256"), r.getString("read_sha256"), r.getInt("rows_sent"),
+                r.getInt("rows_rejected"), r.getBoolean("is_current"))), h.id())));
   }
 
   public static List<Open> all(Connection c, UUID bookId) throws SQLException {
@@ -152,12 +181,14 @@ public final class WorkspaceStore {
     execute(c, "update workspace set manifest_id = ? where id = ?", manifest, workspace);
   }
 
-  /** The content of every file in a workspace, by checksum. */
+  /** The canonical content of every file in a workspace, by checksum. */
   public static Map<String, SourceFile> contents(Connection c, UUID workspace) throws SQLException {
     Map<String, SourceFile> files = new HashMap<>();
     many(c, """
         select s.sha256, s.content from raw_file_use u join raw_file f on f.id = u.raw_file_id
-        join source_file s on s.organisation_id = f.organisation_id and s.sha256 = f.sha256
+        left join lineage l on l.raw_file_id = f.id
+        join source_file s on s.organisation_id = f.organisation_id
+          and s.sha256 = case when l.raw_file_id is null then f.sha256 else l.sha256 end
         where u.workspace_id = ? and u.removed_at is null""",
         r -> files.put(r.getString("sha256"), new SourceFile(r.getBytes("content"), r.getString("sha256"))), workspace);
     return files;

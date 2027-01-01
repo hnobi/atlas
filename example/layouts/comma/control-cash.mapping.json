@@ -1,0 +1,33 @@
+{
+  "mapping_id": "comma-control-cash",
+  "version": "1",
+  "source": "Fabricated custodian",
+  "role": "CONTROL_CASH",
+  "format": {
+    "delimiter": ",",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ".",
+    "grouping": ","
+  },
+  "detect": [
+    "Statement date",
+    "Currency",
+    "Ledger balance"
+  ],
+  "columns": {
+    "as_of": {
+      "from": "Statement date",
+      "pattern": "MM/dd/yyyy"
+    },
+    "currency": {
+      "from": "Currency"
+    },
+    "amount": {
+      "from": "Ledger balance"
+    },
+    "basis": {
+      "constant": "TRADE_DATE"
+    }
+  }
+}

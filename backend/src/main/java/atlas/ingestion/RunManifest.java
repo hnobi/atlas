@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The complete, pinned set of inputs for one run. Version 1 comes from outside and mixes what a source states with what
@@ -74,6 +75,9 @@ public record RunManifest(
       ObjectNode decided = batch.putObject("decided").put("role", b.role().name())
           .put("session", b.session().toString()).put("producing_system", b.producingSystem())
           .put("mapping_version", b.mappingVersion());
+      if (b.original() != null) {
+        decided.put("mapping_sha256", b.original().mappingSha256());
+      }
       if (b.completeConfirmedBy() != null) {
         decided.put("complete_confirmed_by", b.completeConfirmedBy());
       }
@@ -81,6 +85,9 @@ public record RunManifest(
           .put("received_at", b.receivedAt().toString());
       if (b.rowsObserved() != null) {
         observed.put("row_count", b.rowsObserved());
+      }
+      if (b.original() != null) {
+        observed.putObject("original").put("sha256", b.original().sha256()).put("row_count", b.original().rowCount());
       }
       ObjectNode declared = batch.putObject("declared");
       if (b.exportId() != null) {
@@ -130,18 +137,19 @@ public record RunManifest(
         label(node, "book", where), date(node, "session", where), label(node, "file", where),
         label(node, "producing_system", where), label(node, "export_id", where),
         instant(node, "exported_at", where), instant(node, "received_at", where), label(node, "sha256", where),
-        rows(node, where), label(node, "mapping_version", where), label(node, "coverage", where), null, null, null);
+        rows(node, where), label(node, "mapping_version", where), label(node, "coverage", where), null, null, null,
+        null);
   }
 
   private static BatchManifest generated(JsonNode node, String organisation, String book, String where) {
     requireOnly(node, Set.of("file", "decided", "observed", "declared"), where);
     JsonNode decided = node.get("decided");
     String decision = where + ".decided";
-    requireOnly(decided, Set.of("role", "session", "producing_system", "mapping_version", "complete_confirmed_by"),
-        decision);
+    requireOnly(decided, Set.of("role", "session", "producing_system", "mapping_version", "mapping_sha256",
+        "complete_confirmed_by"), decision);
     JsonNode observed = node.get("observed");
     String observation = where + ".observed";
-    requireOnly(observed, Set.of("name", "sha256", "received_at", "row_count"), observation);
+    requireOnly(observed, Set.of("name", "sha256", "received_at", "row_count", "original"), observation);
     JsonNode declared = node.get("declared");
     String declaration = where + ".declared";
     requireOnly(declared, Set.of("export_id", "exported_at", "row_count", "coverage"), declaration);
@@ -152,7 +160,21 @@ public record RunManifest(
         instant(observed, "received_at", observation), label(observed, "sha256", observation),
         declared.has("row_count") ? rows(declared, declaration) : null, label(decided, "mapping_version", decision),
         optionalText(declared, "coverage", declaration), optionalText(decided, "complete_confirmed_by", decision),
-        label(observed, "name", observation), observed.has("row_count") ? rows(observed, observation) : null);
+        label(observed, "name", observation), observed.has("row_count") ? rows(observed, observation) : null,
+        original(decided, observed, where));
+  }
+
+  private static BatchManifest.@Nullable Original original(JsonNode decided, JsonNode observed, String where) {
+    require(decided.has("mapping_sha256") == observed.has("original"),
+        where + " must name both the original and its mapping, or neither");
+    if (!observed.has("original")) {
+      return null;
+    }
+    JsonNode original = observed.get("original");
+    String place = where + ".observed.original";
+    requireOnly(original, Set.of("sha256", "row_count"), place);
+    return new BatchManifest.Original(label(original, "sha256", place), rows(original, place),
+        label(decided, "mapping_sha256", where + ".decided"));
   }
 
   private static int rows(JsonNode node, String where) {

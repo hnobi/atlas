@@ -23,6 +23,7 @@ Why Atlas is built the way it is, and what each choice costs. They were written 
 | [0020](0020-release-in-steps.md) | Release in steps, with a script that people and the pipeline share |
 | [0021](0021-session-workspace.md) | Collect files in a draft, and import only what was checked |
 | [0022](0022-generated-manifest.md) | Keep apart what Atlas saw, what the source stated and what was decided |
+| [0023](0023-mappings.md) | Read other layouts with mappings that are data |
 
 The following were written on 2026-12-31 and are **proposed**. Nothing in them is built.
 

@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
@@ -28,7 +29,7 @@ import org.jspecify.annotations.Nullable;
  * can find rather than stopping at the first. An unusable manifest, calendar or policy stops it at once.
  */
 public final class BatchValidator {
-  /** Files already use the canonical columns. Source-specific mappings arrive with ticket B2. */
+  /** The file arrived with the canonical columns. Any other was made from an original, which the manifest names. */
   public static final String CANONICAL_MAPPING = "canonical-1";
   private static final Set<String> CASH_ENTRIES = Set.of("FEE", "TAX", "INTEREST");
   private static final List<String> FX_QUOTES = List.of("USD", "GBP");
@@ -150,6 +151,25 @@ public final class BatchValidator {
     }
   }
 
+  /** One row of a stored file, counted from 1 after the header. */
+  public static Optional<BatchRow> row(SourceFile file, int number) {
+    try {
+      List<CsvRecord> records = records(file, number + 1);
+      if (number < 1 || records.size() <= number) {
+        return Optional.empty();
+      }
+      List<String> header = records.getFirst().fields();
+      CsvRecord record = records.get(number);
+      Map<String, String> values = new LinkedHashMap<>();
+      for (int i = 0; i < Math.min(header.size(), record.fields().size()); i++) {
+        values.put(header.get(i), record.fields().get(i));
+      }
+      return Optional.of(new BatchRow(number, record.line(), values));
+    } catch (CsvFormatException e) {
+      return Optional.empty();
+    }
+  }
+
   private static List<CsvRecord> records(SourceFile file, int limit) throws CsvFormatException {
     String text = SourceFile.utf8(file.content());
     return CsvReader.read(text.startsWith("\uFEFF") ? text.substring(1) : text, limit);
@@ -260,7 +280,7 @@ public final class BatchValidator {
             + batch.session() + " closed at " + close + ". Export it again after the close");
       }
     }
-    if (!batch.mappingVersion().equals(CANONICAL_MAPPING)) {
+    if (batch.original() == null && !batch.mappingVersion().equals(CANONICAL_MAPPING)) {
       report(Code.UNSUPPORTED_MAPPING, file, "Only mapping " + CANONICAL_MAPPING + " is supported");
     }
     if (!batch.isStatedComplete() && batch.completeConfirmedBy() == null) {
@@ -270,6 +290,11 @@ public final class BatchValidator {
     if (batch.role().isControl() && manifest.batches().stream().anyMatch(other -> other.role().isLedger()
         && other.producingSystem().equalsIgnoreCase(batch.producingSystem()))) {
       report(Code.NOT_INDEPENDENT, file, "Control comes from the same system as the ledger");
+    }
+    // Two mappings can make different rows from one export, so comparing the rows would not find this.
+    if (batch.role().isControl() && manifest.batches().stream().anyMatch(other -> other.role().isLedger()
+        && (batch.original() != null || other.original() != null) && other.sentSha256().equals(batch.sentSha256()))) {
+      report(Code.NOT_INDEPENDENT, file, "Control was made from the same export as the ledger");
     }
   }
 
@@ -318,9 +343,11 @@ public final class BatchValidator {
       }
       rows.add(new BatchRow(rows.size() + 1, record.line(), values));
     }
-    if (batch.rowCount() != null && rows.size() != batch.rowCount()) {
+    // The source counts the rows it sent. One of them can become two here.
+    int sent = batch.original() == null ? rows.size() : batch.original().rowCount();
+    if (batch.rowCount() != null && sent != batch.rowCount()) {
       report(Code.ROW_COUNT_MISMATCH, name,
-          "Manifest declares " + batch.rowCount() + " rows, file has " + rows.size());
+          "Manifest declares " + batch.rowCount() + " rows, file has " + sent);
     }
     return rows;
   }

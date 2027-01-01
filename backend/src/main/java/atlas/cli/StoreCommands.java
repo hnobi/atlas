@@ -7,6 +7,7 @@ import atlas.adapters.Database;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.Result;
 import atlas.adapters.ScheduleStore.Health;
+import atlas.adapters.MappingStore;
 import atlas.adapters.SourceStore;
 import atlas.adapters.http.Server;
 import atlas.application.BookRole;
@@ -16,6 +17,7 @@ import atlas.application.MethodSwitch;
 import atlas.application.RunService;
 import atlas.application.ScheduleService;
 import atlas.application.ScheduleService.Verified;
+import atlas.application.MappingService;
 import atlas.application.SourceService;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.Problem;
@@ -44,7 +46,8 @@ import java.util.function.Consumer;
 final class StoreCommands {
   static final Set<String> NAMES = Set.of(
       "migrate", "register", "register-policy", "register-calendar", "submit", "work", "show", "history", "recheck", "use-method", "check-method", "grant", "revoke", "serve",
-      "schedule", "unschedule", "check", "status", "verify", "register-source", "confirm-source", "sources");
+      "schedule", "unschedule", "check", "status", "verify", "register-source", "confirm-source", "sources",
+      "register-mapping", "activate-mapping", "mappings");
   static final String USAGE = "Stored runs: atlas migrate, register <organisation> <book>,"
       + " register-policy <organisation> <book> <policy.json>,"
       + " register-calendar <organisation> <book> <calendar.json>, submit <manifest.json>,"
@@ -54,6 +57,9 @@ final class StoreCommands {
       + " register-source <organisation> <source.json> <person>,"
       + " confirm-source <organisation> <source> <version> <evidence> <last day> <another person>,"
       + " sources <organisation>,"
+      + " register-mapping <organisation> <mapping.json> <person>,"
+      + " activate-mapping <organisation> <mapping> <version> <evidence> <another person>,"
+      + " mappings <organisation>,"
       + " schedule <organisation> <book> <calendar.json> <first session> <deadline after close, such as PT6H> <inbox>,"
       + " unschedule <organisation> <book>, check, status, or verify";
   private static final long STALLED_SECONDS = 300;
@@ -65,6 +71,7 @@ final class StoreCommands {
   private final ScheduleService schedules;
   private final MethodSwitch methods;
   private final SourceService sources;
+  private final MappingService mappings;
   private final PrintStream out;
 
   StoreCommands(Map<String, String> environment, PrintStream out) {
@@ -74,6 +81,7 @@ final class StoreCommands {
     this.schedules = new ScheduleService(database, Clock.systemUTC());
     this.methods = new MethodSwitch(database, runs);
     this.sources = new SourceService(database);
+    this.mappings = new MappingService(database);
     this.out = out;
   }
 
@@ -81,8 +89,9 @@ final class StoreCommands {
     int expected = switch (command) {
       case "migrate", "work", "serve", "check", "status", "verify" -> 0;
       case "schedule", "confirm-source" -> 6;
+      case "activate-mapping" -> 5;
       case "grant", "revoke", "use-method" -> 4;
-      case "register-policy", "register-calendar", "register-source", "check-method" -> 3;
+      case "register-policy", "register-calendar", "register-source", "register-mapping", "check-method" -> 3;
       case "register", "history", "unschedule" -> 2;
       default -> 1;
     };
@@ -137,6 +146,15 @@ final class StoreCommands {
         yield print(status("CONFIRMED"));
       }
       case "sources" -> sources(args.getFirst());
+      case "register-mapping" -> {
+        mappings.register(args.get(0), Main.path(args.get(1)), args.get(2));
+        yield print(status("REGISTERED"));
+      }
+      case "activate-mapping" -> {
+        mappings.activate(args.get(0), args.get(1), args.get(2), args.get(3), args.get(4));
+        yield print(status("ACTIVATED"));
+      }
+      case "mappings" -> mappings(args.getFirst());
       case "verify" -> verify();
       default -> throw new IllegalArgumentException(command);
     };
@@ -209,6 +227,19 @@ final class StoreCommands {
       one.put("basis", d.basis().name()).put("time_zone", d.zone().getId()).put("licence", d.licence())
           .put("declared_by", s.declaredBy()).put("confirmed_by", s.confirmedBy()).put("evidence", s.evidence())
           .put("confirmed_until", s.confirmedUntil() == null ? null : s.confirmedUntil().toString());
+    }
+    return print(root);
+  }
+
+  private int mappings(String organisation) {
+    ObjectNode root = JSON.createObjectNode();
+    ArrayNode list = root.putArray("mappings");
+    for (MappingStore.Entry e : mappings.list(organisation)) {
+      list.addObject().put("mapping_id", e.mapping().name()).put("version", e.mapping().version())
+          .put("source", e.mapping().source()).put("role", e.mapping().role().name()).put("sha256", e.sha256())
+          .put("active", e.active()).put("edited_by", e.editedBy()).put("activated_by", e.activatedBy())
+          .put("evidence", e.evidence())
+          .put("activated_at", e.activatedAt() == null ? null : e.activatedAt().toString());
     }
     return print(root);
   }

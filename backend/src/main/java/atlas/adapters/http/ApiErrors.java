@@ -7,6 +7,7 @@ import jakarta.servlet.MultipartConfigElement;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,11 +27,20 @@ import tools.jackson.databind.json.JsonMapper;
 /** Turns every failure into the same JSON shape, without repeating input data or internal details. */
 @RestControllerAdvice
 final class ApiErrors {
-  /** One reason a file set was refused. Rows count from 1 after the header. */
+  /**
+   * One reason a file set was refused. Rows count from 1 after the header. The original row is that of the export, if
+   * the file was made from one in another layout.
+   */
   record ProblemView(String code, @Nullable String file, @Nullable Integer row, @Nullable Integer line,
-      @Nullable String field, String message) {
+      @Nullable String field, String message, @Nullable Integer originalRow) {
     static ProblemView of(Problem p) {
-      return new ProblemView(p.code().name(), p.file(), p.row(), p.line(), p.column(), p.message());
+      return of(p, Map.of());
+    }
+
+    static ProblemView of(Problem p, Map<String, List<Integer>> origins) {
+      List<Integer> rows = p.file() == null || p.row() == null ? null : origins.get(p.file());
+      return new ProblemView(p.code().name(), p.file(), p.row(), p.line(), p.column(), p.message(),
+          rows == null ? null : rows.get(p.row() - 1));
     }
   }
 

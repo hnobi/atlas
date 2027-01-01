@@ -34,6 +34,7 @@ export type SessionFiles = Schemas['SessionFilesView']
 export type SessionPlace = Schemas['SessionPlaceView']
 export type SessionFile = Schemas['SessionFileView']
 export type Statement = Schemas['DeclarationBody']
+export type NamedValue = Schemas['NamedValue']
 type ErrorBody = Schemas['ErrorView']
 
 /** A refusal from the server. Status 0 means no answer arrived, so the outcome is unknown. */
@@ -90,13 +91,14 @@ async function answer<T>(call: Promise<{ data?: T; error?: ErrorBody; response: 
   )
 }
 
-/** One file for a session. The place is only named if the file does not tell it or another one is replaced. */
+/** One file for a session. Place and mapping are only named if the file does not tell, or another one is replaced. */
 export interface NewFile {
   key: string
   file: File
   producingSystem?: string
   exportedAt?: string
   place?: Pick<SessionPlace, 'role' | 'session'>
+  mapping?: string
   replaces?: string
 }
 
@@ -105,6 +107,7 @@ function fileForm(added: NewFile): FormData {
   data.append('file', added.file, added.file.name)
   if (added.producingSystem) data.append('producingSystem', added.producingSystem)
   if (added.exportedAt) data.append('exportedAt', added.exportedAt)
+  if (added.mapping) data.append('mapping', added.mapping)
   return data
 }
 
@@ -203,6 +206,22 @@ export const api = {
         body: { file: '' },
         bodySerializer: () => fileForm(added),
         signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  reading: (bookId: string, session: string, fileId: string, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/workspaces/{session}/files/{fileId}/reading', {
+        params: { path: { bookId, session, fileId } },
+        signal,
+      }),
+    ),
+
+  sourceRow: (bookId: string, runId: string, file: string, row: number, signal: AbortSignal) =>
+    answer(
+      client.GET('/v1/books/{bookId}/runs/{runId}/source-row', {
+        params: { path: { bookId, runId }, query: { file, row } },
+        signal,
       }),
     ),
 

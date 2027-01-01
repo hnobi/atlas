@@ -1,15 +1,32 @@
+import { Fragment, type ReactNode } from 'react'
+import { Link, useParams } from 'react-router'
 import type { Cash, CashStep, Instrument, Quote, Source, Stated } from '../api/client'
 import { digits, money, words } from '../format'
 import { Fact, TableBox } from '../ui'
 
-export function Sources({ sources }: { sources: (Source | undefined)[] }) {
-  return sources.map((s) => (s ? `${s.file} row ${s.row}` : 'No row')).join(', ')
+/** Each row leads to what it holds. The run only has to be named outside its own pages. */
+export function Sources({ sources, runId }: { sources: (Source | undefined)[]; runId?: string }) {
+  return sources.map((s, i) => (
+    <Fragment key={i}>
+      {i > 0 && ', '}
+      {s ? <Row file={s.file} row={s.row} runId={runId} /> : 'No row'}
+    </Fragment>
+  ))
+}
+
+function Row({ file, row, runId }: { file: string; row: number; runId?: string }) {
+  const here = useParams()
+  return (
+    <Link to={`/books/${here.bookId}/runs/${runId ?? here.runId}/source?${new URLSearchParams({ file, row: String(row) })}`}>
+      {file} row {row}
+    </Link>
+  )
 }
 
 /** Times are as the source wrote them, with its own offset. */
 const time = (text: string) => text.replace('T', ' ')
 
-const stated = (s: Stated) => (s.source ? `${s.file} row ${s.source.row}, from ${s.producingSystem}` : `No row in ${s.file}`)
+const stated = (s: Stated) => (s.source ? <><Row file={s.file} row={s.source.row} />, from {s.producingSystem}</> : `No row in ${s.file}`)
 
 /** Unfinished says that entries are missing from the middle, so nobody adds up what is shown. */
 export function CashTrace({ cash, steps, unfinished }: { cash: Cash; steps: CashStep[]; unfinished: boolean }) {
@@ -70,7 +87,7 @@ export function CashTrace({ cash, steps, unfinished }: { cash: Cash; steps: Cash
   )
 }
 
-function Compare(p: { expected: string; reported: string; from: string; difference: string }) {
+function Compare(p: { expected: string; reported: string; from: ReactNode; difference: string }) {
   return (
     <>
       <tr className="total">
@@ -193,7 +210,7 @@ function Price({ name, quote }: { name: string; quote?: Quote }) {
       <td className="number">{quote ? digits(quote.price) : 'No price'}</td>
       <td>{quote ? time(quote.observedAt) : '–'}</td>
       <td>{quote ? time(quote.availableAt) : '–'}</td>
-      <td>{quote ? `${quote.source.file} row ${quote.source.row}, ${quote.sourceId}` : '–'}</td>
+      <td>{quote ? <><Row file={quote.source.file} row={quote.source.row} />, {quote.sourceId}</> : '–'}</td>
     </tr>
   )
 }

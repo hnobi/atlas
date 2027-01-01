@@ -14,7 +14,7 @@ public final class Limits {
    * For all files of a set together. The largest book the contract asks to be measured has 10,000 holdings, which is
    * about 50,000 rows and its events. Every row may be wrong in several ways, and each error is kept.
    */
-  static final int MAX_ROWS = 100_000;
+  public static final int MAX_ROWS = 100_000;
   private static final int MAX_SETTINGS_BYTES = 1024 * 1024;
   /** All files of a set are held in memory at once. The server refuses a larger upload as well. */
   public static final int MAX_SET_BYTES = 64 * 1024 * 1024;

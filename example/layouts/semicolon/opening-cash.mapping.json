@@ -1,0 +1,36 @@
+{
+  "mapping_id": "semicolon-opening-cash",
+  "version": "1",
+  "source": "Fabricated order system",
+  "role": "OPENING_CASH",
+  "format": {
+    "delimiter": ";",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ",",
+    "grouping": "."
+  },
+  "detect": [
+    "Money",
+    "Balance",
+    "Balance day"
+  ],
+  "columns": {
+    "as_of": {
+      "from": "Balance day",
+      "pattern": "dd.MM.yyyy"
+    },
+    "currency": {
+      "from": "Money",
+      "values": {
+        "US dollar": "USD"
+      }
+    },
+    "amount": {
+      "from": "Balance"
+    },
+    "basis": {
+      "constant": "TRADE_DATE"
+    }
+  }
+}

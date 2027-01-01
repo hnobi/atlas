@@ -35,9 +35,11 @@ Today the file has 34 operations and 58 schemas, and no summary, description, ex
 | `/v1/books/{id}/grants` | List, grant, revoke | Administrator |
 | `/v1/books/{id}/references` | Policies, calendars, FX policies: list, propose, confirm | Administrator |
 | `/v1/sources`, `/v1/sources/{id}/versions` | Register, declare, pause | Administrator |
-| `/v1/sources/{id}/mappings` | Draft, test, activate | Operations, with a second person |
+| `/v1/sources/{id}/mappings` | Draft, test, activate. So far on the command line | Operations, with a second person |
 | `/v1/books/{id}/workspaces`, `…/{session}` | What is being collected, what is missing, check, confirm. **Built** | Operations |
 | `/v1/books/{id}/workspaces/{session}/files` | Upload one file, state its details, take it out. **Built** | Operations |
+| `…/files/{file}/reading` | How an export in another layout was read, row by row. **Built** | Operations |
+| `/v1/books/{id}/runs/{run}/source-row` | One row of an input file, and the row of the export it was made from. **Built** | Readers |
 | `/v1/instruments` | Search, propose, confirm | Operations |
 | `/v1/market/prices`, `/v1/market/rates` | Read observations | Any role that reads the book |
 | `/v1/books/{id}/overview` | Everything the overview page needs | Readers |

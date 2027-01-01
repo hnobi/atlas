@@ -44,7 +44,7 @@ flowchart LR
     V --> I[Import]
 ```
 
-A **session workspace** collects the inputs of one book and closing session. It is a draft and may change. Confirming it creates an ordinary, immutable import. Files are uploaded one at a time, which also keeps each request below Cloud Run's 32 MiB limit. **Built** for files that already have the Atlas columns.
+A **session workspace** collects the inputs of one book and closing session. It is a draft and may change. Confirming it creates an ordinary, immutable import. Files are uploaded one at a time, which also keeps each request below Cloud Run's 32 MiB limit. **Built**, also for files in another layout that have an active mapping.
 
 ### Opening book
 
@@ -54,42 +54,64 @@ Carrying is not built. The reports of methods 1 and 2 would call a carried book 
 
 ## Mapping
 
-A mapping is data, not code. A version never changes once used.
+A mapping is data, not code. A version never changes once registered. **Built**, see [the decision](../adr/0023-mappings.md) and [how to use it](../06-running.md#files-in-another-layout).
 
 ```json
 {
   "mapping_id": "example-activity",
   "version": "3",
+  "source": "Example broker",
   "role": "ACTIVITY",
-  "format": {"type": "CSV", "delimiter": ",", "encoding": "UTF-8", "header_row": 1},
-  "detect": {"required_columns": ["Trade ID", "Side", "Quantity"]},
+  "format": {"delimiter": ",", "encoding": "UTF-8", "header_row": 1, "decimal": ".", "grouping": ",",
+    "footer": {"column": "Trade ID", "values": ["Total"]}},
+  "detect": ["Trade ID", "Side", "Quantity"],
   "columns": {
     "event_id": {"from": "Trade ID"},
     "occurred_at": {"from": "Executed", "pattern": "dd/MM/yyyy HH:mm:ss", "zone": "Europe/London"},
-    "units": {"from": "Quantity", "sign_from": "Side", "negative": ["Sell"], "positive": ["Buy"]},
-    "price": {"from": "Price"}
+    "sequence": {"row_order": "AS_LISTED"}
   },
-  "types": {"from": "Side", "values": {"Buy": "TRADE", "Sell": "TRADE"}},
-  "instrument": {"from": "ISIN", "scheme": "ISIN"}
+  "rows": [
+    {"when": {"column": "Side", "values": ["Buy", "Sell"]}, "columns": {
+      "type": {"constant": "TRADE"},
+      "instrument_id": {"from": "ISIN"},
+      "units": {"from": "Quantity", "sign_from": "Side", "positive": ["Buy"], "negative": ["Sell"]},
+      "price": {"from": "Price"},
+      "fee": {"from": "Commission"},
+      "amount": {"constant": ""}}}
+  ]
 }
 ```
 
-The names above are invented to show the shape. No broker's columns are assumed anywhere in this specification.
+The names above are invented to show the shape. No broker's columns are assumed anywhere in this specification. Two complete layouts, also invented, are in `example/layouts`.
 
-Allowed operations are a closed list: rename, constant, date pattern with zone, decimal format, sign from a column, value lookup, unit scale from the instrument master, and split of one row into several events. There are no expressions and no regular expressions from users.
+| Operation | How |
+|---|---|
+| Rename | `from` |
+| Constant | `constant`, for text and numbers. Never for a date, which has to come from the export |
+| Date and time | `pattern`, with a `zone` or with the offset in the export. `from` may name several columns, such as a date and a time |
+| Number | Decimal sign and grouping of the whole file |
+| Sign | `sign_from` another column, or `sign: NEGATIVE` for an amount that is always a cost |
+| Lookup | `values`, which has to cover every value that occurs |
+| One row to several events | Several entries in `rows` with the same `when`. `unless_zero` makes one only if there is an amount, and `suffix` keeps the event IDs apart |
+| Missing event ID | `derived`, from the content of the row and how often it occurred before. The ID says that it is derived |
+| Missing sequence | `row_order`, if the people who agree to the mapping know that the export is in the order of events |
+
+There are no expressions and no regular expressions from users. The unit scale from the instrument master comes with the [instrument master](07-instruments.md).
 
 | Rule | Behaviour |
 |---|---|
 | Local time in a clock-change gap or overlap | Refused at that row. A source with UTC offsets avoids it |
-| Unknown event type or instrument | Row rejected and named. The set cannot be confirmed |
-| Column that no mapping uses | Listed in the preview, so a fee column is not overlooked |
+| Unknown event type | Row rejected and named. The set cannot be checked or confirmed |
+| Unknown instrument | Refused by the validator, with the row of the export |
+| Column that no mapping uses | Listed in the preview, so a fee column is not overlooked. Also if it only serves to recognise the export |
 | Rounding | Never silent. More than 12 decimals is refused |
 | Duplicate file | Same digest: the earlier receipt is shown |
-| Duplicate event in overlapping exports | Same source and event ID with equal content: one is kept and the other listed. Different content: refused |
-| Event without an ID | An ID is derived from the row's fields and its occurrence number, and is marked as derived |
+| Duplicate event in one file | Refused. Keeping one of two equal events from overlapping exports is **not built**, because a session takes one file per role |
 | Currency amounts | Never converted by a mapping. Conversion is a calculation |
+| Export without a date for its balances | Cannot be mapped. The date would be a claim by whoever uploads it |
+| Same export for ledger and control | Refused |
 
-A mapping becomes usable for a source only after an authorised, redacted sample has been examined and its fields, time zone, basis, signs and fee treatment are written down. Two people take part: one edits, another activates.
+A mapping becomes usable for a source only after an authorised, redacted sample has been examined and its fields, time zone, basis, signs and fee treatment are written down. Two people take part: one edits, another activates and says where those notes are. No mapping for a real source exists.
 
 **Lineage.** Every canonical row keeps its raw file, row and mapping version, so a figure can be followed from report to canonical row to the line of the original export.
 

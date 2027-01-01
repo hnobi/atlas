@@ -44,13 +44,13 @@ test('codes read as words', () => {
 
 test('the problem list is safe to open in a spreadsheet', () => {
   const csv = problemsCsv([
-    { code: 'X', file: '=cmd.csv', row: 2, line: 3, field: 'basis', message: 'Say "why", please' },
+    { code: 'X', file: '=cmd.csv', row: 2, line: 3, field: 'basis', message: 'Say "why", please', originalRow: 7 },
     { code: 'Y', message: 'No file' },
   ])
   expect(csv.split('\r\n')).toEqual([
-    'file,row,line,column,code,message',
-    `'=cmd.csv,2,3,basis,X,"Say ""why"", please"`,
-    ',,,,Y,No file',
+    'file,row,line,column,code,message,row_of_export',
+    `'=cmd.csv,2,3,basis,X,"Say ""why"", please",7`,
+    ',,,,Y,No file,',
     '',
   ])
 })

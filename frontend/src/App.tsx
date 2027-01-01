@@ -13,6 +13,7 @@ import { RiskPage } from './pages/RiskPage'
 import { RunLayout } from './pages/RunLayout'
 import { RunPage } from './pages/RunPage'
 import { RunsPage } from './pages/RunsPage'
+import { SourceRowPage } from './pages/SourceRowPage'
 import { endSession, keys, ME, WATCH_MS, Subject, useSubject } from './session'
 import { Failure, Loading, PageTitle } from './ui'
 
@@ -53,6 +54,7 @@ export function App() {
               <Route path="breaks" element={<BreaksPage />} />
               <Route path="risk" element={<RiskPage />} />
               <Route path="review" element={<ReviewPage />} />
+              <Route path="source" element={<SourceRowPage />} />
             </Route>
             <Route path="history" element={<HistoryPage />} />
             <Route path="data" element={<DataPage />} />

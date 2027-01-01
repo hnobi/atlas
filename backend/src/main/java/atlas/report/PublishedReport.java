@@ -174,6 +174,10 @@ public record PublishedReport(SourceFile json, SourceFile html) {
         input.put("rows_declared", m.rowCount()).put("rows_read", m.rowsObserved())
             .put("complete_confirmed_by", m.completeConfirmedBy());
       }
+      if (m.original() != null) {
+        input.put("original_name", m.originalName()).put("original_sha256", m.original().sha256())
+            .put("mapping_version", m.mappingVersion()).put("mapping_sha256", m.original().mappingSha256());
+      }
     }
     root.put("calculation_report_sha256", SourceFile.of(storedReport.getBytes(StandardCharsets.UTF_8)).sha256());
     try {
@@ -294,6 +298,12 @@ public record PublishedReport(SourceFile json, SourceFile html) {
       if (i.hasNonNull("complete_confirmed_by")) {
         b.append("<p class=\"q\">").append(text(i, "file")).append(" is complete according to ")
             .append(text(i, "complete_confirmed_by")).append(" and not to its source.</p>\n");
+      }
+    }
+    for (JsonNode i : r.get("inputs")) {
+      if (i.has("original_name")) {
+        b.append("<p class=\"q\">").append(text(i, "file")).append(" was made from ").append(text(i, "original_name"))
+            .append(" with the mapping ").append(text(i, "mapping_version")).append(".</p>\n");
       }
     }
     return b.append("</body></html>\n").toString();

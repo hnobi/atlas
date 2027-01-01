@@ -1,0 +1,34 @@
+{
+  "mapping_id": "comma-opening-cash",
+  "version": "1",
+  "source": "Fabricated order system",
+  "role": "OPENING_CASH",
+  "format": {
+    "delimiter": ",",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ".",
+    "grouping": ","
+  },
+  "detect": [
+    "As at",
+    "Currency",
+    "Cash",
+    "Desk"
+  ],
+  "columns": {
+    "as_of": {
+      "from": "As at",
+      "pattern": "MM/dd/yyyy"
+    },
+    "currency": {
+      "from": "Currency"
+    },
+    "amount": {
+      "from": "Cash"
+    },
+    "basis": {
+      "constant": "TRADE_DATE"
+    }
+  }
+}

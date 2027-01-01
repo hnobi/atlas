@@ -32,9 +32,9 @@ erDiagram
 | `source`, `source_version`, `source_confirmation` | Registered sources, their declarations and who confirmed them. **Built** (V12) | Append-only |
 | `run_independence` | What each check of a run rested on. **Built** (V12) | Append-only |
 | `raw_file` | Digest, original name, size, receipt. Bytes are in `source_file`. **Built** (V13) | Append-only |
-| `mapping_version` | Mapping JSON, author, activated by | Append-only |
+| `mapping_version`, `mapping_activation` | Mapping JSON with its author, and who activated it on what evidence. **Built** (V15) | Append-only |
 | `workspace`, `raw_file_use` | Drafts, with what the source states about each file. **Built** (V13, V14) | Mutable until confirmed. Nothing is deleted, a file is marked as taken out |
-| `lineage` | Canonical row to raw row | Append-only |
+| `lineage` | For each export its mapping, its canonical file and the original row of each canonical row. **Built** (V15) | Append-only |
 | `price_observation`, `fx_observation` | Market data with all times | Append-only |
 | `instrument`, `listing`, `identifier`, `classification`, `corporate_action` | Reference data | Append-only versions |
 | `fx_policy`, `benchmark` | In `book_reference` as further kinds | Append-only |

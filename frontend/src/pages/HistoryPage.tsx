@@ -141,10 +141,10 @@ function Comparison({ changes: c }: { changes: Changes }) {
                     <td>{x.before ?? 'No row'}</td>
                     <td>{x.after ?? 'No row'}</td>
                     <td>
-                      <Sources sources={[x.beforeSource]} />
+                      <Sources sources={[x.beforeSource]} runId={c.before.id} />
                     </td>
                     <td>
-                      <Sources sources={[x.afterSource]} />
+                      <Sources sources={[x.afterSource]} runId={c.after.id} />
                     </td>
                   </tr>
                 ))}

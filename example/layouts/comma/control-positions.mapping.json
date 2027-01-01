@@ -1,0 +1,30 @@
+{
+  "mapping_id": "comma-control-positions",
+  "version": "1",
+  "source": "Fabricated custodian",
+  "role": "CONTROL_POSITIONS",
+  "format": {
+    "delimiter": ",",
+    "encoding": "UTF-8",
+    "header_row": 1,
+    "decimal": ".",
+    "grouping": ","
+  },
+  "detect": [
+    "Statement date",
+    "ISIN",
+    "Units held"
+  ],
+  "columns": {
+    "as_of": {
+      "from": "Statement date",
+      "pattern": "MM/dd/yyyy"
+    },
+    "instrument_id": {
+      "from": "ISIN"
+    },
+    "units": {
+      "from": "Units held"
+    }
+  }
+}

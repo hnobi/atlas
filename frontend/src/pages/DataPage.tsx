@@ -6,6 +6,7 @@ import { useBook } from '../App'
 import { utc, words } from '../format'
 import { keys, useSubject } from '../session'
 import { Answer, Badge, Failure, PageTitle, TableBox } from '../ui'
+import { ReadingDetails } from './FileReading'
 import { PreviewResult, Receipt, Refusal } from './ImportPage'
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -133,9 +134,11 @@ function Collected({ bookId, session, data, onImported }: {
   const busy = add.isPending || change.isPending || check.isPending
   const missing = data.places.filter((p) => !p.file)
   const unstated = data.places.filter((p) => p.file && !isEnough(p.file))
+  const unread = data.places.filter((p) => p.file?.reading && !isRead(p.file))
   const waiting = [
     missing.length > 0 && `${missing.length} ${missing.length === 1 ? 'file is' : 'files are'} missing`,
     unstated.length > 0 && `${unstated.length} ${unstated.length === 1 ? 'file needs' : 'files need'} details`,
+    unread.length > 0 && `${unread.length} ${unread.length === 1 ? 'file could' : 'files could'} not be read in full`,
   ].filter(Boolean)
   return (
     <>
@@ -168,6 +171,8 @@ function Collected({ bookId, session, data, onImported }: {
                   <td>{p.session}</td>
                   <td>
                     {!p.file ? <Badge text="Missing" tone="warn" />
+                      : p.file.reading && !p.file.reading.current ? <Badge text="Mapping replaced" tone="bad" />
+                      : !isRead(p.file) ? <Badge text="Rows rejected" tone="bad" />
                       : isEnough(p.file) ? <Badge text="Ready" tone="good" /> : <Badge text="Needs details" tone="warn" />}
                   </td>
                   <td>{p.file?.name ?? '–'}</td>
@@ -191,6 +196,16 @@ function Collected({ bookId, session, data, onImported }: {
       </section>
 
       {change.isError && <Failure error={change.error} safe="Nothing was lost. Look at the files and try again." />}
+      {data.places.some((p) => p.file?.reading) && (
+        <section aria-labelledby="layouts">
+          <h2 id="layouts">Files in another layout</h2>
+          <p>Atlas made its own rows from these exports. Compare a few of them, and look at the columns that nobody uses.</p>
+          {data.places.map((p) => p.file?.reading && (
+            <ReadingDetails key={p.file.id} bookId={bookId} session={session} place={placeName(p)} file={p.file}
+              reading={p.file.reading} queryKey={[...key, 'reading', p.file.id]} open={!isRead(p.file)} />
+          ))}
+        </section>
+      )}
       {data.places.some((p) => p.file) && (
         <section aria-labelledby="details">
           <h2 id="details">What the sources state</h2>
@@ -304,6 +319,17 @@ function NotTaken({ refused, data, busy, onAdd, onDrop }: {
           </button>{' '}
         </>
       )}
+      {code === 'MAPPING_UNCLEAR' && (
+        <p>
+          Read it with:{' '}
+          {data.mappings.filter((m) => error.message.split(/[:,] /).includes(m.name)).map((m) => (
+            <button type="button" key={m.name} disabled={busy}
+              onClick={() => onAdd({ ...added, key: crypto.randomUUID(), mapping: m.name })}>
+              {m.name}, {words(m.role).toLowerCase()} of {m.source}
+            </button>
+          ))}
+        </p>
+      )}
       {noAnswer && <button type="button" disabled={busy} onClick={() => onAdd(added)}>Try again</button>}{' '}
       <button type="button" onClick={onDrop}>Leave it out</button>
     </section>
@@ -312,6 +338,9 @@ function NotTaken({ refused, data, busy, onAdd, onDrop }: {
 
 /** The rest may be something that the source does not state. */
 const isEnough = (f: SessionFile) => f.producingSystem !== undefined && (f.complete || f.completeConfirmedBy !== undefined)
+
+/** A file with Atlas's own columns is judged by the check. */
+const isRead = (f: SessionFile) => !f.reading || (f.reading.current && f.reading.rowsRejected === 0)
 
 const stated = (f: SessionFile) =>
   [f.producingSystem, f.exportId, f.exportedAt, f.rowCount, f.complete, f.completeConfirmedBy]
@@ -355,7 +384,8 @@ function Details({ place, file, data, busy, onSave }: {
         </datalist>
         <label className="field">
           Source
-          <input list={list} maxLength={200} value={source} onChange={(e) => setSource(e.target.value)} />
+          {/* The mapping belongs to one source, so that is decided. */}
+          <input list={list} maxLength={200} value={source} readOnly={file.reading !== undefined} onChange={(e) => setSource(e.target.value)} />
         </label>
         <label className="field">
           Export ID
