@@ -892,3 +892,16 @@ test('loading session files needs the Operations role', async () => {
   expect(server.requests.some((r) => r.url.includes('workspaces'))).toBe(false)
   expect(screen.queryByRole('link', { name: 'Session files' })).toBeNull()
 })
+
+test('a list that was still loading when the calculation was requested is asked for again', async () => {
+  let asked = 0
+  serve({
+    ...books,
+    'GET /v1/books/a/waiting': { missingSessions: [], incidents: [], imports: [waitingImport] },
+    'GET /v1/books/a/runs': () => (++asked === 1 ? new Promise<Response>(() => {}) : json({ items: [run('the new run')] })),
+    'POST /v1/books/a/runs': async () => json({ id: 'r2' }, 202),
+  })
+  open('/books/a/runs')
+  await userEvent.click(await screen.findByRole('button', { name: /^Calculate/ }))
+  await screen.findByText('the new run')
+})
