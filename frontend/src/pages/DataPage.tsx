@@ -132,7 +132,7 @@ function Collected({ bookId, session, data, onImported }: {
   })
   const busy = add.isPending || change.isPending || check.isPending
   const missing = data.places.filter((p) => !p.file)
-  const unstated = data.places.filter((p) => p.file && !isWhole(p.file))
+  const unstated = data.places.filter((p) => p.file && !isEnough(p.file))
   const waiting = [
     missing.length > 0 && `${missing.length} ${missing.length === 1 ? 'file is' : 'files are'} missing`,
     unstated.length > 0 && `${unstated.length} ${unstated.length === 1 ? 'file needs' : 'files need'} details`,
@@ -168,7 +168,7 @@ function Collected({ bookId, session, data, onImported }: {
                   <td>{p.session}</td>
                   <td>
                     {!p.file ? <Badge text="Missing" tone="warn" />
-                      : isWhole(p.file) ? <Badge text="Complete" tone="good" /> : <Badge text="Needs details" tone="warn" />}
+                      : isEnough(p.file) ? <Badge text="Ready" tone="good" /> : <Badge text="Needs details" tone="warn" />}
                   </td>
                   <td>{p.file?.name ?? '–'}</td>
                   <td>
@@ -194,7 +194,10 @@ function Collected({ bookId, session, data, onImported }: {
       {data.places.some((p) => p.file) && (
         <section aria-labelledby="details">
           <h2 id="details">What the sources state</h2>
-          <p>Enter only what the source itself says. Atlas compares it with what it finds in the file.</p>
+          <p>
+            Enter only what the source itself says, and leave the rest empty. Atlas compares it with the file, and tells
+            the reviewer what was not stated.
+          </p>
           {data.places.map((p) => p.file && (
             // Starts again if someone else changed these details in the meantime.
             <Details key={p.file.id + JSON.stringify(stated(p.file))} place={p} file={p.file} data={data} busy={busy}
@@ -307,10 +310,11 @@ function NotTaken({ refused, data, busy, onAdd, onDrop }: {
   )
 }
 
-const isWhole = (f: SessionFile) =>
-  f.producingSystem !== undefined && f.exportId !== undefined && f.exportedAt !== undefined && f.rowCount !== undefined && f.complete
+/** The rest may be something that the source does not state. */
+const isEnough = (f: SessionFile) => f.producingSystem !== undefined && (f.complete || f.completeConfirmedBy !== undefined)
 
-const stated = (f: SessionFile) => [f.producingSystem, f.exportId, f.exportedAt, f.rowCount, f.complete]
+const stated = (f: SessionFile) =>
+  [f.producingSystem, f.exportId, f.exportedAt, f.rowCount, f.complete, f.completeConfirmedBy]
 
 function Details({ place, file, data, busy, onSave }: {
   place: SessionPlace
@@ -324,10 +328,10 @@ function Details({ place, file, data, busy, onSave }: {
   const [exportId, setExportId] = useState(file.exportId ?? '')
   const [exported, setExported] = useState(before)
   const [rows, setRows] = useState(file.rowCount?.toString() ?? '')
-  const [complete, setComplete] = useState(file.complete)
+  const [says, setSays] = useState(file.complete ? 'source' : file.completeConfirmedBy ? 'person' : '')
   const list = `sources-${place.importName}`
   return (
-    <details open={!isWhole(file)}>
+    <details open={!isEnough(file)}>
       <summary>{placeName(place)}: {file.name}</summary>
       <form
         className="statement"
@@ -339,7 +343,8 @@ function Details({ place, file, data, busy, onSave }: {
             exportId: exportId.trim() || undefined,
             exportedAt: exported === before ? file.exportedAt : instant(exported), // Keeps fractions it cannot show.
             rowCount: rows === '' ? undefined : Number(rows),
-            complete,
+            complete: says === 'source',
+            confirmComplete: says === 'person',
           })
         }}
       >
@@ -364,10 +369,18 @@ function Details({ place, file, data, busy, onSave }: {
           Rows, as the source states them
           <input type="number" min={0} max={1000000} step={1} value={rows} onChange={(e) => setRows(e.target.value)} />
         </label>
-        <label className="check">
-          <input type="checkbox" checked={complete} onChange={(e) => setComplete(e.target.checked)} />
-          The source states that this file is complete
-        </label>
+        <fieldset>
+          <legend>Is the file complete?</legend>
+          <label className="check">
+            <input type="radio" name={`complete-${place.importName}`} checked={says === 'source'} onChange={() => setSays('source')} />
+            The source states that it is
+          </label>
+          <label className="check">
+            <input type="radio" name={`complete-${place.importName}`} checked={says === 'person'} onChange={() => setSays('person')} />
+            The source does not say, and{' '}
+            {file.completeConfirmedBy ? `${file.completeConfirmedBy} has checked it` : 'I have checked it. My name is recorded'}
+          </label>
+        </fieldset>
         <button type="submit" disabled={busy}>Save details</button>
       </form>
     </details>

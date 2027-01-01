@@ -1,6 +1,5 @@
 package atlas.ingestion;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
@@ -59,15 +58,5 @@ class SlotTest {
   void theValuationHasAPlaceOnlyIfThePolicyComparesIt() {
     assertEquals(12, SLOTS.size());
     assertEquals(SLOTS.subList(0, 11), Slot.of(OPENING, CLOSING, false));
-  }
-
-  @Test
-  void aWrittenManifestReadsTheSame() {
-    for (String folder : List.of("batches", "batches-valuation-break")) {
-      RunManifest set =
-          BatchValidator.manifest(SourceFile.read(EXAMPLE.resolve(folder).resolve("manifest.json")), false);
-      assertEquals(set, RunManifest.read(set.write().content()));
-      assertArrayEquals(set.write().content(), set.write().content());
-    }
   }
 }

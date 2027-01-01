@@ -103,9 +103,13 @@ final class Views {
   /** Values are in the order of the batch's columns. */
   record PreviewRow(int row, int line, List<String> values, List<String> errorColumns) {}
 
-  /** Row counts are left out if the file could not be read, because then they are unknown and not zero. */
+  /**
+   * Row counts are left out if the file could not be read, because then they are unknown and not zero. So is whatever
+   * the source did not state.
+   */
   record PreviewBatch(String role, LocalDate session, String file, String producingSystem, String mappingVersion,
-      List<String> basis, int rowsDeclared, @Nullable Integer rowsRead, @Nullable Integer rowsAccepted,
+      List<String> basis, @Nullable String exportId, @Nullable Instant exportedAt, boolean statedComplete,
+      @Nullable String completeConfirmedBy, @Nullable Integer rowsDeclared, @Nullable Integer rowsRead, @Nullable Integer rowsAccepted,
       @Nullable Integer rowsRejected, List<String> columns, List<PreviewRow> rows) {
     private static final int FIRST = 20;
     private static final int REJECTED = 100;
@@ -114,7 +118,7 @@ final class Views {
       BatchManifest m = batch.manifest();
       if (batch.rows() == null) {
         return new PreviewBatch(m.role().name(), m.session(), m.file(), m.producingSystem(), m.mappingVersion(),
-            List.of(), m.rowCount(), null, null, null, List.of(), List.of());
+            List.of(), m.exportId(), m.exportedAt(), m.isStatedComplete(), m.completeConfirmedBy(), m.rowCount(), null, null, null, List.of(), List.of());
       }
       Map<Integer, List<Problem>> problems = set.rowProblems(batch);
       List<String> columns = batch.rows().stream().map(r -> List.copyOf(r.values().keySet()))
@@ -128,7 +132,7 @@ final class Views {
       List<String> basis = batch.rows().stream().map(r -> r.values().get("basis")).filter(Objects::nonNull)
           .distinct().toList();
       return new PreviewBatch(m.role().name(), m.session(), m.file(), m.producingSystem(), m.mappingVersion(), basis,
-          m.rowCount(), batch.rows().size(), batch.rows().size() - problems.size(), problems.size(), columns, rows);
+          m.exportId(), m.exportedAt(), m.isStatedComplete(), m.completeConfirmedBy(), m.rowCount(), batch.rows().size(), batch.rows().size() - problems.size(), problems.size(), columns, rows);
     }
   }
 
@@ -162,12 +166,13 @@ final class Views {
   /** The source's statements are left out until somebody enters them. */
   record SessionFileView(UUID id, String name, String sha256, String uploadedBy, Instant receivedAt,
       @Nullable Instant arrivedBefore, @Nullable String producingSystem, @Nullable String exportId,
-      @Nullable Instant exportedAt, @Nullable Integer rowCount, boolean complete) {
+      @Nullable Instant exportedAt, @Nullable Integer rowCount, boolean complete,
+      @Nullable String completeConfirmedBy) {
     static @Nullable SessionFileView of(@Nullable Used u) {
       return u == null ? null : new SessionFileView(u.file().id(), u.file().name(), u.file().sha256(),
           u.file().uploadedBy(), u.file().receivedAt(), u.file().arrivedBefore(), u.declaration().producingSystem(),
           u.declaration().exportId(), u.declaration().exportedAt(), u.declaration().rowCount(),
-          u.declaration().complete());
+          u.declaration().complete(), u.declaration().completeConfirmedBy());
     }
   }
 
@@ -246,7 +251,7 @@ final class Views {
       @Nullable UUID openedFrom, String currency, @Nullable String openingValue, @Nullable String netFlow,
       @Nullable String closingValue, @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
       List<ExceptionView> exceptions, List<LargeFlowView> largeFlows, @Nullable EvidenceView evidence,
-      @Nullable RateGapView rateGap, List<StrengthView> independence) {
+      @Nullable RateGapView rateGap, List<StrengthView> independence, List<UnstatedView> unstated) {
     static RunView of(RunDetail detail) {
       HistoryEntry r = detail.run();
       JsonNode report = detail.result() == null ? JSON.createObjectNode() : read(detail.result().report());
@@ -257,7 +262,8 @@ final class Views {
           text(report, "flow_gbp"), text(report, "closing_gbp"), text(report, "pnl_gbp"),
           text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()),
           Views.largeFlows(report), EvidenceView.of(report.path("evidence")),
-          RateGapView.of(report.path("fx_fixing_to_close")), detail.strengths().stream().map(StrengthView::of).toList());
+          RateGapView.of(report.path("fx_fixing_to_close")), detail.strengths().stream().map(StrengthView::of).toList(),
+          UnstatedView.of(detail.manifest()));
     }
   }
 
@@ -284,6 +290,16 @@ final class Views {
     static StrengthView of(Strength s) {
       return new StrengthView(s.then().fact().name(), s.then().level().name(), s.then().reason(),
           s.now() == null ? null : s.now().level().name(), s.now() == null ? null : s.now().reason());
+    }
+  }
+
+  /** A file whose source left something out. Without an export time nobody can tell whether it was exported too early. */
+  record UnstatedView(@Schema(allowableValues = {"INSTRUMENTS", "OPENING_POSITIONS", "OPENING_CASH", "ACTIVITY", "CONTROL_POSITIONS", "CONTROL_CASH", "PRICES", "FX", "ACTIONS", "EXTERNAL_VALUATION"}) String role,
+      LocalDate session, boolean exportTime, boolean rowCount, @Nullable String completeConfirmedBy) {
+    static List<UnstatedView> of(RunManifest m) {
+      return m.batches().stream().map(b -> new UnstatedView(b.role().name(), b.session(), b.exportedAt() == null,
+              b.rowCount() == null, b.completeConfirmedBy()))
+          .filter(u -> u.exportTime() || u.rowCount() || u.completeConfirmedBy() != null).toList();
     }
   }
 

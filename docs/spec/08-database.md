@@ -33,7 +33,7 @@ erDiagram
 | `run_independence` | What each check of a run rested on. **Built** (V12) | Append-only |
 | `raw_file` | Digest, original name, size, receipt. Bytes are in `source_file`. **Built** (V13) | Append-only |
 | `mapping_version` | Mapping JSON, author, activated by | Append-only |
-| `workspace`, `raw_file_use` | Drafts, with what the source states about each file. **Built** (V13) | Mutable until confirmed. Nothing is deleted, a file is marked as taken out |
+| `workspace`, `raw_file_use` | Drafts, with what the source states about each file. **Built** (V13, V14) | Mutable until confirmed. Nothing is deleted, a file is marked as taken out |
 | `lineage` | Canonical row to raw row | Append-only |
 | `price_observation`, `fx_observation` | Market data with all times | Append-only |
 | `instrument`, `listing`, `identifier`, `classification`, `corporate_action` | Reference data | Append-only versions |

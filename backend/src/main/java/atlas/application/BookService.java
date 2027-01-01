@@ -28,6 +28,7 @@ import atlas.application.RunService.Judged;
 import atlas.domain.ClosingBook;
 import atlas.domain.InvalidInputException;
 import atlas.domain.Shocks;
+import atlas.ingestion.BatchValidator;
 import atlas.ingestion.InputFiles;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
@@ -64,7 +65,8 @@ public final class BookService {
       UUID manifestId, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff, long bookRevision) {}
 
   /** The result is null until the run has been calculated. Owners are by exception ID. */
-  public record RunDetail(HistoryEntry run, Result result, Map<String, String> owners, List<Strength> strengths) {}
+  public record RunDetail(HistoryEntry run, Result result, Map<String, String> owners, List<Strength> strengths,
+      RunManifest manifest) {}
 
   interface Store {
     UUID run(Connection c, GrantedBook book, long revision) throws SQLException;
@@ -136,6 +138,13 @@ public final class BookService {
 
   /** Checks a set exactly as an import would, and stores nothing. Row problems are part of the answer. */
   public ValidationResult preview(String actor, UUID bookId, SourceFile manifest, Map<String, SourceFile> files) {
+    database.inTransaction(c -> authorise(c, actor, bookId, Action.IMPORT)); // Before anything is said about the file.
+    requireFromOutside(manifest);
+    return check(actor, bookId, manifest, files);
+  }
+
+  /** The same for a manifest that Atlas wrote itself. */
+  ValidationResult check(String actor, UUID bookId, SourceFile manifest, Map<String, SourceFile> files) {
     GrantedBook book = database.inTransaction(c -> authorise(c, actor, bookId, Action.IMPORT));
     ValidationResult set = judge(bookId, true, manifest, files, new HashMap<>()).set();
     requireSameBook(book, set.manifest());
@@ -166,6 +175,7 @@ public final class BookService {
       return earlier.get();
     }
 
+    requireFromOutside(manifest);
     HashMap<String, SourceFile> used = new HashMap<>();
     RunManifest set = accepted(judge(bookId, true, manifest, files, used).set());
     return once(request, payload, Action.IMPORT, (c, book, revision) -> {
@@ -221,7 +231,7 @@ public final class BookService {
   public RunDetail run(String actor, UUID bookId, UUID runId) {
     return database.inTransaction(c -> new RunDetail(
         readable(c, actor, bookId, runId), RunStore.result(c, runId).orElse(null), owners(c, runId),
-        SourceStore.strengths(c, runId)));
+        SourceStore.strengths(c, runId), SourceStore.manifest(c, runId)));
   }
 
   /** The latest assignment of each exception. One that was handed back has none. */
@@ -424,6 +434,14 @@ public final class BookService {
           "This Idempotency-Key was already used for a different request");
     }
     return receipt.map(Receipt::resultId);
+  }
+
+  private static void requireFromOutside(SourceFile manifest) {
+    try {
+      BatchValidator.requireFromOutside(manifest);
+    } catch (InvalidInputException e) {
+      throw rejected("INVALID_MANIFEST", e.getMessage());
+    }
   }
 
   /** Refuses a set with a file the manifest does not mention. Used receives the files that it does. */

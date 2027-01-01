@@ -29,7 +29,7 @@ table { width: 100%; border-collapse: collapse; }
 caption { padding: 10px 14px; color: var(--quiet); text-align: left; }
 th, td { padding: 9px 14px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; }
 td:last-child:not(.number), caption { white-space: normal; }
-thead th { color: var(--quiet); font-size: 13px; }
+thead th { color: var(--quiet); font-size: 13px; } .groups th + th, .groups + tr th:is(:nth-child(4), :nth-child(7), :nth-child(12)) { border-left: 1px solid var(--line); }
 td.number, th.number { text-align: right; }
 td.wrong { background: #fde8e6; }
 .badge { display: inline-block; margin-right: 6px; padding: 1px 9px; border: 1px solid; border-radius: 99px; font-size: 13px; font-weight: 600; }
@@ -38,6 +38,7 @@ td > .badge:not(:first-child), td .badge + .badge { margin-left: 0; }
 .good { background: #e0f2e9; color: #155b3b; } .plain { background: #eaeff1; color: #38505b; }
 dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 dt { color: var(--quiet); font-size: 13px; } dd { margin: 0; font-weight: 600; }
+dl > div:has(ul) { grid-column: 1 / -1; } dd > ul { margin: 0; padding-left: 20px; font-weight: 400; }
 details { margin-bottom: 10px; } summary { padding: 6px 0; cursor: pointer; }
 .failure { padding: 4px 16px 12px; border-left: 4px solid #8f1d14; background: #fff; }
 .quiet, .loading { color: var(--quiet); }
@@ -73,4 +74,4 @@ fieldset { margin: 0 0 16px; padding: 4px 16px; border: 1px solid var(--line); b
 tr:target > * { background: #eaf3f6; }
 @media (max-width: 600px) { th, td { padding: 8px 10px; white-space: normal; } td.number { white-space: nowrap; } main, header { padding-left: 14px; padding-right: 14px; } header .who { margin-left: 0; } }
 @media print { header, nav, .filters, button { display: none; } body { background: #fff; } }
-.statement { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 16px; align-items: end; padding: 4px 0 12px; border-bottom: 1px solid var(--line); } .statement .check { grid-column: 1 / -1; margin-top: 0; } .statement button { justify-self: start; }
+.statement { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 16px; align-items: end; padding: 4px 0 12px; border-bottom: 1px solid var(--line); } .statement fieldset { grid-column: 1 / -1; } .statement .check { margin: 6px 0; } .statement button { justify-self: start; }

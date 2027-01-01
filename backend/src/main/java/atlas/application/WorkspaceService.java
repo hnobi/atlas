@@ -50,7 +50,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Collects the files of one session, one at a time, until they can be imported together. What a source states about a
- * file is typed by a person. Atlas never fills it in from what it read, because that comparison would always pass.
+ * file is typed by a person, and may be nothing. Atlas never fills it in from what it read, because that comparison would always pass.
  */
 public final class WorkspaceService {
   /** One person's uploads in all books within a day. They are kept for ever, also when they are not used. */
@@ -63,7 +63,8 @@ public final class WorkspaceService {
 
   public record Place(Slot slot, @Nullable Used used) {}
 
-  /** The version goes back with every change. It is ready once each place has a file with everything stated. */
+  /** The version goes back with every change. It is ready once each place has a file, its source and somebody who
+   * says that it is complete. */
   public record Detail(LocalDate opening, LocalDate closing, String version, boolean ready, boolean checked,
       List<Place> places, List<SourceDeclaration> sources) {}
 
@@ -106,7 +107,7 @@ public final class WorkspaceService {
     String name = upload.name();
     requireText(name, "File name");
     require(name.length() <= MAX_NAME, "A file name may have at most " + MAX_NAME + " characters");
-    Declaration stated = checked(new Declaration(upload.producingSystem(), null, upload.exportedAt(), null, false));
+    Declaration stated = checked(new Declaration(upload.producingSystem(), null, upload.exportedAt(), null, false, null));
     String payload = digest(closing + " " + upload.file().sha256() + " " + name + " " + upload.slot() + " "
         + upload.replaces() + " " + stated);
     return books.once(new RequestKey(bookId, actor, "UPLOAD", key), payload, Action.IMPORT, (c, book, revision) -> {
@@ -131,7 +132,7 @@ public final class WorkspaceService {
       UUID id = workspace == null ? WorkspaceStore.create(c, book.key(), closing) : workspace.id();
       UUID file = WorkspaceStore.store(c, book.key(), upload.file(), name, actor, now);
       if (there != null) {
-        WorkspaceStore.remove(c, id, there.file().id());
+        WorkspaceStore.remove(c, there.file().id());
       }
       WorkspaceStore.use(c, book.key(), id, slot, file, stated);
       WorkspaceStore.changed(c, id);
@@ -139,16 +140,25 @@ public final class WorkspaceService {
     });
   }
 
-  /** Records what the source states about a file. */
-  public Detail declare(
-      String actor, UUID bookId, LocalDate closing, UUID file, String version, Declaration declaration) {
-    Declaration stated = checked(declaration);
-    return change(actor, bookId, closing, version, file, (c, w) -> WorkspaceStore.declare(c, w.id(), file, stated));
+  /**
+   * Records what the source states about a file. If it does not say that the file is complete, the person may confirm
+   * it. Whoever did so first stays named while others correct the rest.
+   */
+  public Detail declare(String actor, UUID bookId, LocalDate closing, UUID file, String version,
+      Declaration declaration, boolean confirmed) {
+    Declaration d = checked(declaration);
+    require(!confirmed || !d.complete(), "Either the source states that a file is complete, or a person confirms it");
+    return change(actor, bookId, closing, version, file, (c, used) -> {
+      String before = used.declaration().completeConfirmedBy();
+      String by = !confirmed ? null : before == null ? actor : before;
+      WorkspaceStore.declare(c, file, new Declaration(
+          d.producingSystem(), d.exportId(), d.exportedAt(), d.rowCount(), d.complete(), by));
+    });
   }
 
   /** Takes a file out of the session. It stays stored, because it arrived. */
   public Detail remove(String actor, UUID bookId, LocalDate closing, UUID file, String version) {
-    return change(actor, bookId, closing, version, file, (c, w) -> WorkspaceStore.remove(c, w.id(), file));
+    return change(actor, bookId, closing, version, file, (c, used) -> WorkspaceStore.remove(c, file));
   }
 
   /**
@@ -167,7 +177,7 @@ public final class WorkspaceService {
       WorkspaceStore.checked(c, w.id(), cutoff, made.manifest().sha256());
       return new Draft(current(c, bookId, closing, null), made.manifest(), made.files());
     });
-    return new Checked(version(draft.workspace()), books.preview(actor, bookId, draft.manifest(), draft.files()));
+    return new Checked(version(draft.workspace()), books.check(actor, bookId, draft.manifest(), draft.files()));
   }
 
   /** Imports what was checked and returns the manifest ID. After that the session can be collected again. */
@@ -199,7 +209,7 @@ public final class WorkspaceService {
   }
 
   private interface Change {
-    void apply(Connection c, Workspace workspace) throws SQLException;
+    void apply(Connection c, Used file) throws SQLException;
   }
 
   private Detail change(String actor, UUID bookId, LocalDate closing, String version, UUID file, Change change) {
@@ -207,10 +217,8 @@ public final class WorkspaceService {
       GrantedBook book = authorise(c, actor, bookId, Action.IMPORT);
       BookStore.lock(c, bookId);
       Workspace w = current(c, bookId, closing, version);
-      if (w.files().stream().noneMatch(u -> u.file().id().equals(file))) {
-        throw new RefusedException(RefusedException.Kind.NOT_FOUND, "NOT_FOUND", "This session has no such file");
-      }
-      change.apply(c, w);
+      change.apply(c, w.files().stream().filter(u -> u.file().id().equals(file)).findFirst().orElseThrow(
+          () -> new RefusedException(RefusedException.Kind.NOT_FOUND, "NOT_FOUND", "This session has no such file")));
       WorkspaceStore.changed(c, w.id());
       return detail(c, book, closing);
     });
@@ -226,7 +234,7 @@ public final class WorkspaceService {
     List<Place> places = new ArrayList<>(session.slots().stream().map(s -> new Place(s, used.remove(s))).toList());
     used.values().forEach(u -> places.add(new Place(u.slot(), u))); // The rules changed, and it has to be taken out.
     return new Detail(session.opening(), closing, w == null ? "new" : version(w),
-        used.isEmpty() && places.stream().allMatch(p -> p.used() != null && p.used().declaration().isWhole()),
+        used.isEmpty() && places.stream().allMatch(p -> p.used() != null && p.used().declaration().isEnough()),
         w != null && w.cutoff() != null, places,
         SourceStore.latest(c, book.organisationId()).stream().map(SourceStore.Latest::declaration).toList());
   }
@@ -319,7 +327,7 @@ public final class WorkspaceService {
     }
     Draft draft = draft(c, book, closing, w, w.cutoff());
     if (!draft.manifest().sha256().equals(w.checkedSha256())) {
-      throw stale("The policy or calendar of this book has changed since the check");
+      throw stale("The policy, the calendar or Atlas itself has changed since the check");
     }
     return draft;
   }
@@ -328,7 +336,7 @@ public final class WorkspaceService {
   private static Draft draft(Connection c, GrantedBook book, LocalDate closing, Workspace w, Instant cutoff)
       throws SQLException {
     if (!detail(c, book, closing).ready()) {
-      throw rejected("SESSION_INCOMPLETE", "A file is missing, or not everything is stated about one");
+      throw rejected("SESSION_INCOMPLETE", "A file is missing, or nobody has said where one comes from and that it is complete");
     }
     LocalDate opening = session(c, book.id(), closing).opening();
     Reference calendar = ReferenceStore.all(c, book.id(), Kind.CALENDAR).getLast();
@@ -344,9 +352,11 @@ public final class WorkspaceService {
           files.put(u.slot().fileName(), contents.get(u.file().sha256()));
           batches.add(new BatchManifest(u.slot().role(), book.organisation(), book.name(), u.slot().session(),
               u.slot().fileName(), d.producingSystem(), d.exportId(), d.exportedAt(), u.file().receivedAt(),
-              u.file().sha256(), d.rowCount(), BatchValidator.CANONICAL_MAPPING, "COMPLETE"));
+              u.file().sha256(), d.rowCount(), BatchValidator.CANONICAL_MAPPING, d.complete() ? "COMPLETE" : null,
+              d.completeConfirmedBy(), u.file().name(),
+              BatchValidator.countRows(contents.get(u.file().sha256()))));
         });
-    return new Draft(w, new RunManifest(book.organisation(), book.name(), opening, closing, cutoff, "calendar.json",
+    return new Draft(w, new RunManifest(RunManifest.GENERATED, book.organisation(), book.name(), opening, closing, cutoff, "calendar.json",
         calendar.file().sha256(), "policy.json", policySha256, batches).write(), files);
   }
 

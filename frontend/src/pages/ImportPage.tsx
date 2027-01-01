@@ -176,16 +176,24 @@ export function PreviewResult({ preview }: { preview: Preview }) {
       <TableBox label="Files">
         <table>
           <thead>
+            <tr className="groups">
+              <th scope="colgroup" colSpan={3}>Used as</th>
+              <th scope="colgroup" colSpan={3}>Stated by the source</th>
+              <th scope="colgroup" colSpan={5}>Found in the file</th>
+              <th scope="col">Read with</th>
+            </tr>
             <tr>
               <th scope="col">Role</th>
               <th scope="col">Session</th>
-              <th scope="col">Basis</th>
-              <th scope="col">Rows declared</th>
+              <th scope="col">From</th>
+              <th scope="col">Rows</th>
+              <th scope="col">Exported</th>
+              <th scope="col">Complete</th>
               <th scope="col">Read</th>
               <th scope="col">Accepted</th>
               <th scope="col">Rejected</th>
+              <th scope="col">Basis</th>
               <th scope="col">File</th>
-              <th scope="col">From</th>
               <th scope="col">Mapping</th>
             </tr>
           </thead>
@@ -194,14 +202,16 @@ export function PreviewResult({ preview }: { preview: Preview }) {
               <tr key={b.file}>
                 <th scope="row">{words(b.role)}</th>
                 <td>{b.session}</td>
-                <td>{b.basis.map(words).join(', ') || '–'}</td>
-                <td className="number">{b.rowsDeclared}</td>
+                <td>{b.producingSystem}</td>
+                <td className="number">{b.rowsDeclared ?? 'Not stated'}</td>
+                <td>{b.exportedAt ? utc(b.exportedAt) : 'Not stated'}</td>
+                <td>{b.statedComplete ? 'Yes' : b.completeConfirmedBy ? `Only by ${b.completeConfirmedBy}` : 'Not stated'}</td>
                 <td className="number">{b.rowsRead ?? 'Unreadable'}</td>
                 <td className="number">{b.rowsAccepted ?? '–'}</td>
                 <td className={b.rowsRejected ? 'number wrong' : 'number'}>{b.rowsRejected ?? '–'}</td>
+                <td>{b.basis.map(words).join(', ') || '–'}</td>
                 <td>{b.file}</td>
-                <td>{b.producingSystem}</td>
-                <td>{b.mappingVersion}</td>
+                <td><code>{b.mappingVersion}</code></td>
               </tr>
             ))}
           </tbody>

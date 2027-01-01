@@ -134,6 +134,7 @@ public final class RunService {
     SourceFile manifestFile = SourceFile.read(path);
     digests.accept(manifestFile.sha256());
     HashMap<String, SourceFile> files = new HashMap<>();
+    BatchValidator.requireFromOutside(manifestFile);
     RunManifest declared = BatchValidator.manifest(manifestFile, true);
     UUID bookId = database.inTransaction(c -> RunStore.lockBook(c, declared.organisation(), declared.book()))
         .map(BookKey::bookId).orElse(null);
@@ -213,7 +214,7 @@ public final class RunService {
             .put("sha256", b.sha256())
             .put("producing_system", b.producingSystem())
             .put("export_id", b.exportId())
-            .put("exported_at", b.exportedAt().toString())
+            .put("exported_at", b.exportedAt() == null ? null : b.exportedAt().toString())
             .put("received_at", b.receivedAt().toString())
             .put("mapping_version", b.mappingVersion()));
     return root.toString();

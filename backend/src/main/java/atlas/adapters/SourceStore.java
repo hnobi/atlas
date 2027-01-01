@@ -110,17 +110,21 @@ public final class SourceStore {
     if (stored.isEmpty()) {
       return List.of();
     }
-    record Stored(UUID organisation, SourceFile manifest) {}
-    Stored run = one(c, """
-        select r.organisation_id, f.sha256, f.content from run r
-        join source_file f on f.organisation_id = r.organisation_id and f.sha256 = r.manifest_sha256 where r.id = ?""",
-        r -> new Stored(uuid(r, "organisation_id"), new SourceFile(r.getBytes("content"), r.getString("sha256"))),
-        runId).orElseThrow();
+    UUID organisation = one(c, "select organisation_id from run where id = ?", r -> uuid(r, "organisation_id"), runId)
+        .orElseThrow();
     List<Strength> all = new ArrayList<>();
-    for (Grounds now : judge(c, run.organisation(), BatchValidator.manifest(run.manifest(), false))) {
+    for (Grounds now : judge(c, organisation, manifest(c, runId))) {
       Grounds then = stored.get(now.fact());
       all.add(new Strength(then, now.level() == then.level() ? null : now));
     }
     return all;
+  }
+
+  /** What a run was told about its files. */
+  public static RunManifest manifest(Connection c, UUID runId) throws SQLException {
+    return BatchValidator.manifest(one(c, """
+        select f.sha256, f.content from run r
+        join source_file f on f.organisation_id = r.organisation_id and f.sha256 = r.manifest_sha256 where r.id = ?""",
+        r -> new SourceFile(r.getBytes("content"), r.getString("sha256")), runId).orElseThrow(), false);
   }
 }
