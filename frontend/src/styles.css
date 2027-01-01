@@ -68,8 +68,9 @@ tr.selected > * { background: #eaf3f6; } tr.total > * { border-top-color: #78909
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 24px; }
 .incidents { padding: 0; list-style: none; }
 fieldset { margin: 0 0 16px; padding: 4px 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; } legend { font-weight: 600; }
-.field textarea { font-weight: 400; }
+.field textarea, .field input { font-weight: 400; }
 .decision { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0; } .decision ul { margin: 0; padding-left: 18px; }
 tr:target > * { background: #eaf3f6; }
 @media (max-width: 600px) { th, td { padding: 8px 10px; white-space: normal; } td.number { white-space: nowrap; } main, header { padding-left: 14px; padding-right: 14px; } header .who { margin-left: 0; } }
 @media print { header, nav, .filters, button { display: none; } body { background: #fff; } }
+.statement { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 16px; align-items: end; padding: 4px 0 12px; border-bottom: 1px solid var(--line); } .statement .check { grid-column: 1 / -1; margin-top: 0; } .statement button { justify-self: start; }

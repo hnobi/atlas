@@ -16,7 +16,7 @@ public final class Limits {
   private static final int MAX_ROWS = 100_000;
   private static final int MAX_SETTINGS_BYTES = 1024 * 1024;
   /** All files of a set are held in memory at once. The server refuses a larger upload as well. */
-  private static final int MAX_SET_BYTES = 64 * 1024 * 1024;
+  public static final int MAX_SET_BYTES = 64 * 1024 * 1024;
 
   private Limits() {}
 

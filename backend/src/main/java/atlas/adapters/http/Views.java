@@ -11,13 +11,17 @@ import atlas.adapters.ReviewStore.EarlierRejection;
 import atlas.adapters.ReviewStore.Publication;
 import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.NamedDigest;
+import atlas.adapters.ScheduleStore.Incident;
+import atlas.adapters.SourceStore.Strength;
+import atlas.adapters.WorkspaceStore.Used;
 import atlas.adapters.http.ApiErrors.ProblemView;
 import atlas.application.BookService.BookOverview;
 import atlas.application.BookService.Changes;
 import atlas.application.BookService.RunDetail;
-import atlas.adapters.ScheduleStore.Incident;
-import atlas.adapters.SourceStore.Strength;
 import atlas.application.ReviewService.Review;
+import atlas.application.WorkspaceService.Checked;
+import atlas.application.WorkspaceService.Detail;
+import atlas.application.WorkspaceService.Overview;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
 import atlas.ingestion.Problem;
@@ -142,6 +146,53 @@ final class Views {
   }
 
   record ManifestView(UUID manifestId) {}
+
+  record FileAddedView(UUID fileId) {}
+
+  record OpenSessionView(LocalDate closingDate, int files) {}
+
+  /** The next session is left out if nothing was imported before or the calendar ends. */
+  record SessionsView(@Nullable LocalDate next, List<OpenSessionView> open) {
+    static SessionsView of(Overview o) {
+      return new SessionsView(o.next(),
+          o.open().stream().map(w -> new OpenSessionView(w.closingSession(), w.files())).toList());
+    }
+  }
+
+  /** The source's statements are left out until somebody enters them. */
+  record SessionFileView(UUID id, String name, String sha256, String uploadedBy, Instant receivedAt,
+      @Nullable Instant arrivedBefore, @Nullable String producingSystem, @Nullable String exportId,
+      @Nullable Instant exportedAt, @Nullable Integer rowCount, boolean complete) {
+    static @Nullable SessionFileView of(@Nullable Used u) {
+      return u == null ? null : new SessionFileView(u.file().id(), u.file().name(), u.file().sha256(),
+          u.file().uploadedBy(), u.file().receivedAt(), u.file().arrivedBefore(), u.declaration().producingSystem(),
+          u.declaration().exportId(), u.declaration().exportedAt(), u.declaration().rowCount(),
+          u.declaration().complete());
+    }
+  }
+
+  /** One file the session needs. The name is the one it gets in the import. */
+  record SessionPlaceView(@Schema(allowableValues = {"INSTRUMENTS", "OPENING_POSITIONS", "OPENING_CASH", "ACTIVITY", "CONTROL_POSITIONS", "CONTROL_CASH", "PRICES", "FX", "ACTIONS", "EXTERNAL_VALUATION"}) String role,
+      LocalDate session, String importName, @Nullable SessionFileView file) {}
+
+  record SourceOptionView(String name, List<String> roles) {}
+
+  record SessionFilesView(LocalDate openingDate, LocalDate closingDate, String version, boolean ready, boolean checked,
+      List<SessionPlaceView> places, List<SourceOptionView> sources) {
+    static SessionFilesView of(Detail d) {
+      return new SessionFilesView(d.opening(), d.closing(), "\"" + d.version() + "\"", d.ready(), d.checked(),
+          d.places().stream().map(p -> new SessionPlaceView(p.slot().role().name(), p.slot().session(),
+              p.slot().fileName(), SessionFileView.of(p.used()))).toList(),
+          d.sources().stream().map(s -> new SourceOptionView(s.name(), s.roles().stream().map(Enum::name).toList()))
+              .toList());
+    }
+  }
+
+  record SessionCheckView(String version, PreviewView preview) {
+    static SessionCheckView of(Checked c) {
+      return new SessionCheckView("\"" + c.version() + "\"", PreviewView.of(c.set()));
+    }
+  }
 
   record RunAcceptedView(UUID id, String statusUrl) {}
 

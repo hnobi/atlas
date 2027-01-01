@@ -44,11 +44,13 @@ flowchart LR
     V --> I[Import]
 ```
 
-A **session workspace** collects the inputs of one book and closing session. It is a draft and may change. Confirming it creates an ordinary, immutable import. Files are uploaded one at a time, which also keeps each request below Cloud Run's 32 MiB limit.
+A **session workspace** collects the inputs of one book and closing session. It is a draft and may change. Confirming it creates an ordinary, immutable import. Files are uploaded one at a time, which also keeps each request below Cloud Run's 32 MiB limit. **Built** for files that already have the Atlas columns.
 
 ### Opening book
 
 For every session after the first, Atlas already has the previous close. The workspace offers it as the opening book, marked `CARRIED` with the run it came from. This is not a check: comparing a value with itself proves nothing. A supplied opening book is still compared as today and marked `VERIFIED`. The first session needs an opening statement.
+
+Carrying is not built. The reports of methods 1 and 2 would call a carried book `VERIFIED`, so it needs a new method. Until then every session needs an opening book from its source.
 
 ## Mapping
 

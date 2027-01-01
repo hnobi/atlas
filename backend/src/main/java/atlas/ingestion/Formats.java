@@ -11,7 +11,7 @@ import java.time.OffsetDateTime;
 import java.util.regex.Pattern;
 
 /** The text formats every source must use. Messages never repeat the value, which may be private. */
-final class Formats {
+public final class Formats {
   private static final Pattern DECIMAL = Pattern.compile("[+-]?[0-9]{1,18}(\\.[0-9]{1,12})?");
   private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
   private static final Pattern INSTANT = Pattern.compile(
@@ -38,7 +38,7 @@ final class Formats {
     }
   }
 
-  static Instant instant(String value, String what) {
+  public static Instant instant(String value, String what) {
     require(INSTANT.matcher(value).matches(), what + " must be a date and time with a UTC offset");
     try {
       OffsetDateTime time = OffsetDateTime.parse(value);

@@ -7,7 +7,7 @@ import java.util.List;
 public final class RefusedException extends RuntimeException {
   private static final long serialVersionUID = 1L;
 
-  public enum Kind { NOT_FOUND, FORBIDDEN, CONFLICT, REJECTED, STALE }
+  public enum Kind { NOT_FOUND, FORBIDDEN, CONFLICT, REJECTED, STALE, TOO_MANY }
 
   private final Kind kind;
   private final String code;

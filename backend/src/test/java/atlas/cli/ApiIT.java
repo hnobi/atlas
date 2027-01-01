@@ -424,7 +424,9 @@ class ApiIT extends ApiTestBase {
     String run = "/v1/books/{bookId}/runs/{runId}";
     assertEquals(new TreeSet<>(Set.of("/v1/me", "/v1/books", "/v1/books/{bookId}/manifests",
         "/v1/books/{bookId}/manifests/preview", "/v1/books/{bookId}/manifests/{manifestId}",
-        "/v1/books/{bookId}/waiting",
+        "/v1/books/{bookId}/waiting", "/v1/books/{bookId}/workspaces", "/v1/books/{bookId}/workspaces/{session}",
+        "/v1/books/{bookId}/workspaces/{session}/files", "/v1/books/{bookId}/workspaces/{session}/files/{fileId}",
+        "/v1/books/{bookId}/workspaces/{session}/checks", "/v1/books/{bookId}/workspaces/{session}/confirmations",
         "/v1/books/{bookId}/runs", run, run + "/report", run + "/holdings", run + "/exceptions", run + "/drivers",
         run + "/inputs", run + "/history", run + "/reviews", run + "/publications",
         run + "/publications/{publicationId}", run + "/publications/{publicationId}/report.json",
@@ -453,13 +455,20 @@ class ApiIT extends ApiTestBase {
     conforms(api, error, operations.upload(key(), EXAMPLES.resolve("batches-rejected")).json(), "error");
     conforms(api, error, new Session().get("/v1/books").json(), "error");
     conforms(api, preview, operations.preview(EXAMPLES.resolve("batches-rejected")).json(), "preview");
+    String session = "/v1/books/" + bookId + "/workspaces/2025-01-03";
+    Reply added = operations.send(operations.mutation(session + "/files", key())
+        .header("Content-Type", "multipart/form-data; boundary=x").POST(BodyPublishers.ofString(
+            "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"activity.csv\"\r\n\r\n"
+                + Files.readString(dir.resolve("activity.csv")) + "\r\n--x--\r\n")));
+    assertEquals(201, added.status());
     for (String path : paths) {
       JsonNode get = api.get("paths").get(path).get("get");
       if (get == null || path.contains("/report")) {
         continue;
       }
       JsonNode schema = get.get("responses").get("200").get("content").elements().next().get("schema");
-      Reply reply = analyst.get(path.replace("{bookId}", bookId).replace("{runId}", id)
+      Session who = path.contains("/workspaces") ? operations : analyst; // Collecting files is for Operations.
+      Reply reply = who.get(path.replace("{bookId}", bookId).replace("{runId}", id).replace("{session}", "2025-01-03")
           .replace("{manifestId}", body.get("manifestId").asText()).replace("{instrumentId}", AAPL)
           .replace("{exceptionId}", "x1").replace("{scenarioId}", scenario).replace("{publicationId}", publication)
           + (path.endsWith("/changes") ? "?since=" + id : path.endsWith("/lines") ? "?driver=MARKET" : ""));

@@ -10,6 +10,10 @@ import static atlas.ingestion.StrictJson.text;
 
 import atlas.domain.InvalidInputException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -34,8 +38,28 @@ public record RunManifest(
       "producing_system", "export_id", "exported_at", "received_at", "sha256", "row_count", "mapping_version",
       "coverage");
 
+  private static final ObjectMapper JSON = new ObjectMapper();
+
   public RunManifest {
     batches = List.copyOf(batches);
+  }
+
+  /** The file that says this. The same set always gives the same bytes. */
+  public SourceFile write() {
+    ObjectNode root = JSON.createObjectNode().put("organisation", organisation).put("book", book)
+        .put("opening_session", openingSession.toString()).put("closing_session", closingSession.toString())
+        .put("knowledge_cutoff", knowledgeCutoff.toString());
+    root.putObject("calendar").put("file", calendarFile).put("sha256", calendarSha256);
+    root.putObject("policy").put("file", policyFile).put("sha256", policySha256);
+    ArrayNode all = root.putArray("batches");
+    for (BatchManifest b : batches) {
+      all.addObject().put("role", b.role().name()).put("organisation", b.organisation()).put("book", b.book())
+          .put("session", b.session().toString()).put("file", b.file()).put("producing_system", b.producingSystem())
+          .put("export_id", b.exportId()).put("exported_at", b.exportedAt().toString())
+          .put("received_at", b.receivedAt().toString()).put("sha256", b.sha256()).put("row_count", b.rowCount())
+          .put("mapping_version", b.mappingVersion()).put("coverage", b.coverage());
+    }
+    return SourceFile.of((root.toPrettyString() + "\n").getBytes(StandardCharsets.UTF_8));
   }
 
   static RunManifest read(byte[] content) {

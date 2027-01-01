@@ -33,6 +33,10 @@ begin
     grant update (revoked_at) on book_grant to atlas_app;
     grant update (resolved_at, open_alert_at, resolved_alert_at) on incident to atlas_app;
     grant update (checked_at) on schedule_check to atlas_app;
+    -- Drafts. A trigger refuses changes once they are confirmed.
+    grant update (version, knowledge_cutoff, checked_sha256, manifest_id) on workspace to atlas_app;
+    grant update (producing_system, export_id, exported_at, row_count, complete, removed_at) on raw_file_use
+      to atlas_app;
   end if;
 
   if exists (select from pg_roles where rolname = 'atlas_reader') then

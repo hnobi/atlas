@@ -92,6 +92,12 @@ export default async function start() {
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER'], ['mo', 'PORTFOLIO_MANAGER']] as const) {
       atlas('grant', ORGANISATION, 'Rules book', who, role)
     }
+    atlas('register', ORGANISATION, 'Collected book')
+    register('Collected book', exampleFor('Collected book'))
+    atlas('register-source', ORGANISATION, '../example/sources/custodian.json', 'First person')
+    for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST']] as const) {
+      atlas('grant', ORGANISATION, 'Collected book', who, role)
+    }
     atlas('register', ORGANISATION, 'Rejected book')
     register('Rejected book', exampleFor('Rejected book'))
     for (const [who, role] of [['olga', 'OPERATIONS'], ['ana', 'ANALYST'], ['rita', 'REVIEWER']] as const) {

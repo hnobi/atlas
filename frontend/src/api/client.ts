@@ -29,6 +29,11 @@ export type Incident = Schemas['IncidentView']
 export type Review = Schemas['ReviewView']
 export type Decision = Schemas['DecisionView']
 export type Publication = Schemas['PublicationView']
+export type Sessions = Schemas['SessionsView']
+export type SessionFiles = Schemas['SessionFilesView']
+export type SessionPlace = Schemas['SessionPlaceView']
+export type SessionFile = Schemas['SessionFileView']
+export type Statement = Schemas['DeclarationBody']
 type ErrorBody = Schemas['ErrorView']
 
 /** A refusal from the server. Status 0 means no answer arrived, so the outcome is unknown. */
@@ -83,6 +88,24 @@ async function answer<T>(call: Promise<{ data?: T; error?: ErrorBody; response: 
     error?.traceId,
     error?.problems,
   )
+}
+
+/** One file for a session. The place is only named if the file does not tell it or another one is replaced. */
+export interface NewFile {
+  key: string
+  file: File
+  producingSystem?: string
+  exportedAt?: string
+  place?: Pick<SessionPlace, 'role' | 'session'>
+  replaces?: string
+}
+
+function fileForm(added: NewFile): FormData {
+  const data = new FormData()
+  data.append('file', added.file, added.file.name)
+  if (added.producingSystem) data.append('producingSystem', added.producingSystem)
+  if (added.exportedAt) data.append('exportedAt', added.exportedAt)
+  return data
 }
 
 /** The files of one set, and the key that makes repeating its import safe. */
@@ -160,6 +183,64 @@ export const api = {
       client.POST('/v1/books/{bookId}/manifests', {
         params: { path: { bookId }, header: { 'Idempotency-Key': set.key } },
         ...upload(set, reason),
+      }),
+    ),
+
+  sessionsToCollect: (bookId: string, signal: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/workspaces', { params: { path: { bookId } }, signal })),
+
+  sessionFiles: (bookId: string, session: string, signal?: AbortSignal) =>
+    answer(client.GET('/v1/books/{bookId}/workspaces/{session}', { params: { path: { bookId, session } }, signal })),
+
+  addFile: (bookId: string, session: string, added: NewFile) =>
+    answer(
+      client.POST('/v1/books/{bookId}/workspaces/{session}/files', {
+        params: {
+          path: { bookId, session },
+          header: { 'Idempotency-Key': added.key },
+          query: { role: added.place?.role, roleSession: added.place?.session, replaces: added.replaces },
+        },
+        body: { file: '' },
+        bodySerializer: () => fileForm(added),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  /** The version is that of the session the person was looking at, here and below. */
+  stateFile: (bookId: string, session: string, fileId: string, version: string, body: Statement) =>
+    answer(
+      client.PUT('/v1/books/{bookId}/workspaces/{session}/files/{fileId}', {
+        params: { path: { bookId, session, fileId }, header: { 'If-Match': version } },
+        body,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  removeFile: (bookId: string, session: string, fileId: string, version: string) =>
+    answer(
+      client.DELETE('/v1/books/{bookId}/workspaces/{session}/files/{fileId}', {
+        params: { path: { bookId, session, fileId }, header: { 'If-Match': version } },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  checkSession: (bookId: string, session: string, version: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/workspaces/{session}/checks', {
+        params: {
+          path: { bookId, session },
+          header: { 'Idempotency-Key': crypto.randomUUID(), 'If-Match': version },
+        },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }),
+    ),
+
+  confirmSession: (bookId: string, session: string, key: string, version: string, reason: string) =>
+    answer(
+      client.POST('/v1/books/{bookId}/workspaces/{session}/confirmations', {
+        params: { path: { bookId, session }, header: { 'Idempotency-Key': key, 'If-Match': version } },
+        body: { reason: reason || undefined },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       }),
     ),
 

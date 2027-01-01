@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes, useMatch, useNavigate, 
 import { api, ApiError, type Book } from './api/client'
 import { BooksPage } from './pages/BooksPage'
 import { BreaksPage } from './pages/BreaksPage'
+import { DataPage } from './pages/DataPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { HoldingsPage } from './pages/HoldingsPage'
 import { ImportPage } from './pages/ImportPage'
@@ -54,6 +55,7 @@ export function App() {
               <Route path="review" element={<ReviewPage />} />
             </Route>
             <Route path="history" element={<HistoryPage />} />
+            <Route path="data" element={<DataPage />} />
             <Route path="imports" element={<ImportPage />} />
           </Route>
           <Route path="*" element={<NotFound what="page" />} />
@@ -153,7 +155,12 @@ function BookLayout() {
           </>
         )}
         <NavLink to="published">Published reports</NavLink>
-        {book.roles.includes('OPERATIONS') && <NavLink to="imports">Import</NavLink>}
+        {book.roles.includes('OPERATIONS') && (
+          <>
+            <NavLink to="data">Session files</NavLink>
+            <NavLink to="imports">Import</NavLink>
+          </>
+        )}
       </nav>
       <Outlet context={book} />
     </div>

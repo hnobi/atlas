@@ -10,6 +10,7 @@ import atlas.adapters.Alerts;
 import atlas.application.ReviewService;
 import atlas.application.RunService;
 import atlas.application.ScheduleService;
+import atlas.application.WorkspaceService;
 import com.zaxxer.hikari.HikariDataSource;
 import java.time.Clock;
 import java.util.HashMap;
@@ -126,7 +127,7 @@ public final class Server implements AutoCloseable {
 
   @Configuration(proxyBeanMethods = false)
   @EnableAutoConfiguration
-  @Import({SecurityConfiguration.class, ApiController.class, ReviewController.class, ApiErrors.class, TraceFilter.class,
+  @Import({SecurityConfiguration.class, ApiController.class, ReviewController.class, WorkspaceController.class, ApiErrors.class, TraceFilter.class,
       Health.class, WebApp.class, OpenApi.class})
   static class Application {
     @Bean
@@ -142,6 +143,11 @@ public final class Server implements AutoCloseable {
     @Bean
     BookService bookService(Database database) {
       return new BookService(database);
+    }
+
+    @Bean
+    WorkspaceService workspaceService(Database database, BookService books) {
+      return new WorkspaceService(database, books);
     }
 
     @Bean

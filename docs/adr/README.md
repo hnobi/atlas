@@ -21,6 +21,7 @@ Why Atlas is built the way it is, and what each choice costs. They were written 
 | [0018](0018-stop-at-known-vulnerabilities.md) | Stop a build at a serious known vulnerability, and let exceptions end |
 | [0019](0019-private-database-address.md) | Reach the hosted database at a private address, and wait for it |
 | [0020](0020-release-in-steps.md) | Release in steps, with a script that people and the pipeline share |
+| [0021](0021-session-workspace.md) | Collect files in a draft, and import only what was checked |
 
 The following were written on 2026-12-31 and are **proposed**. Nothing in them is built.
 

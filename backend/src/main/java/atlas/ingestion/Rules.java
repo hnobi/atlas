@@ -52,7 +52,7 @@ public record Rules(List<Policy> policies, List<Calendar> calendars) {
   }
 
   /** The policy that applies to a session, going by what had been recorded at a time. */
-  private Optional<Policy> inForce(LocalDate closing, Instant known) {
+  public Optional<Policy> inForce(LocalDate closing, Instant known) {
     return policies.stream()
         .filter(p -> !p.mandate().effectiveFrom().isAfter(closing) && !p.mandate().recordedAt().isAfter(known))
         .reduce((a, b) -> PRECEDENCE.compare(b, a) >= 0 ? b : a);
