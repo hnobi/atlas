@@ -18,15 +18,17 @@ GBX is a unit and never a currency. There is no GBX balance and no GBX exchange 
 
 ## Types
 
+**Built** in the calculation, as a draft of method 3. Files can still hold dollars only.
+
 ```java
 record Currency(String code) {}                            // from a registered list
 record QuotationUnit(String code, Currency currency, BigDecimal perUnit) {}  // GBX, GBP, 0.01
 record Money(BigDecimal amount, Currency currency) {}      // adding two currencies is an error
 record Quote(BigDecimal value, QuotationUnit unit) {}      // toPrice() is the only way to Money
-interface FxTable { BigDecimal toBase(Currency c); }       // one coherent fixing, exactly 1 for the base
+interface FxTable { Currency base(); BigDecimal toBase(Currency c); }  // one coherent fixing, exactly 1 for the base
 ```
 
-`FxFix`, whose two fields are USD and GBP per euro, becomes one implementation of `FxTable`. A field name with `Usd` or `Gbp` stays only in method 1.
+`FxFix`, whose two fields are USD and GBP per euro, is one implementation of `FxTable`, and `FxRates` the one for any number of currencies. A field name with `Usd` or `Gbp` stays only in method 1.
 
 Adding a currency means registering it with its minor unit and an FX source. No calculation code changes. Displayed decimals follow the minor unit, while calculations keep every digit.
 

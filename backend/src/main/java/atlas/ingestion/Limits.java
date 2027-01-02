@@ -21,7 +21,7 @@ public final class Limits {
 
   private Limits() {}
 
-  /** For a manifest, policy or calendar. None is ever large, and parsing takes many times its size in memory. */
+  /** For a manifest, policy, FX policy or calendar. None is ever large, and parsing takes many times its size in memory. */
   public static void requireSettings(SourceFile file) {
     require(file.content().length <= MAX_SETTINGS_BYTES, "A manifest, policy or calendar is larger than 1 MB");
   }

@@ -13,6 +13,7 @@ Why Atlas is built the way it is, and what each choice costs. They were written 
 | [0007](0007-independent-reference.md) | Check the calculation with a second implementation |
 | [0008](0008-methods.md) | Give each run the version of the rules that judged it |
 | [0010](0010-declared-independence.md) | Judge independence by origin, per fact |
+| [0011](0011-currency-tables.md) | Calculate per currency with one coherent rate table |
 | [0012](0012-one-cloud-run-instance.md) | Host one Cloud Run instance with its worker inside |
 | [0014](0014-knowledge-and-ingestion-time.md) | Show knowledge time and ingestion time apart |
 | [0015](0015-method-by-session.md) | Let a book use a new method from a session on |
@@ -26,11 +27,11 @@ Why Atlas is built the way it is, and what each choice costs. They were written 
 | [0023](0023-mappings.md) | Read other layouts with mappings that are data |
 | [0024](0024-ecb-rates.md) | Download reference rates and keep every version |
 | [0025](0025-instruments.md) | Look instruments up by their names on a date |
+| [0026](0026-fx-policy.md) | Let the firm decide which exchange rate counts |
 
 The following were written on 2026-12-31 and are **proposed**. Nothing in them is built.
 
 | Record | Decision |
 |---|---|
 | [0009](0009-canonical-set.md) | Keep one canonical set between sources and calculation |
-| [0011](0011-currency-tables.md) | Calculate per currency with one coherent rate table |
 | [0013](0013-own-grid-and-charts.md) | Use a headless table library and draw charts as SVG |

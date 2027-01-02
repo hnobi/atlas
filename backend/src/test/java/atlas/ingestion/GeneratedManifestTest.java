@@ -37,7 +37,7 @@ class GeneratedManifestTest {
   private static RunManifest generated(Path folder, UnaryOperator<BatchManifest> change) {
     RunManifest m = example(folder);
     return new RunManifest(2, m.organisation(), m.book(), m.openingSession(), m.closingSession(), m.knowledgeCutoff(),
-        m.calendarFile(), m.calendarSha256(), m.policyFile(), m.policySha256(), m.batches().stream()
+        m.calendarFile(), m.calendarSha256(), m.policyFile(), m.policySha256(), m.fxPolicies(), m.batches().stream()
             .map(b -> with(b, b.exportedAt(), b.receivedAt(), b.rowCount(),
                 BatchValidator.countRows(SourceFile.read(folder.resolve(b.file()))))).map(change).toList());
   }
@@ -77,6 +77,23 @@ class GeneratedManifestTest {
     }
   }
 
+  /** Method 3 needs FX policies, which older methods do not know. */
+  @Test
+  void itKeepsTheFxPoliciesOfBothCloses() {
+    SourceFile policy = SourceFile.read(EXAMPLE.resolve("fx-policy.json"));
+    RunManifest.Pin opening = new RunManifest.Pin("opening.json", policy.sha256());
+    RunManifest.Pin closing = new RunManifest.Pin("closing.json", policy.sha256());
+    SourceFile trial = RunManifest.with(generated(FRIDAY, b -> b).write(), new RunManifest.FxPolicyFiles(opening, closing),
+        Instant.parse("2025-01-05T00:00:00Z"));
+    RunManifest set = RunManifest.read(trial.content());
+    assertEquals(new RunManifest.FxPolicyFiles(opening, closing), set.fxPolicies());
+    assertEquals(Instant.parse("2025-01-05T00:00:00Z"), set.knowledgeCutoff());
+    assertEquals(set, RunManifest.read(set.write().content()));
+    InputFiles files = name -> name.equals("opening.json") || name.equals("closing.json") ? policy
+        : InputFiles.in(FRIDAY).open(name);
+    assertEquals(List.of(), BatchValidator.validate(set.write(), files, true, Rules.THREE).problems());
+  }
+
   @Test
   void whatTheSourceDoesNotSayIsNotThere() throws Exception {
     JsonNode batch = JSON.readTree(generated(FRIDAY, b -> silent(b, "olga")).write().content()).get("batches").get(0);
@@ -87,7 +104,7 @@ class GeneratedManifestTest {
 
   @Test
   void bothVersionsOfTheExampleAreJudgedTheSame() {
-    for (Rules rules : Rules.values()) {
+    for (Rules rules : List.of(Rules.ONE, Rules.TWO)) {
       ValidationResult one = BatchValidator.validate(
           SourceFile.read(FRIDAY.resolve("manifest.json")), InputFiles.in(FRIDAY), true, rules);
       ValidationResult two = judge(generated(FRIDAY, b -> b), rules);
@@ -100,7 +117,7 @@ class GeneratedManifestTest {
 
   @Test
   void aSourceMayStateNothingIfAPersonAnswersForTheFile() {
-    for (Rules rules : Rules.values()) {
+    for (Rules rules : List.of(Rules.ONE, Rules.TWO)) {
       assertEquals(List.of(), problems(b -> silent(b, "olga"), rules));
     }
     assertEquals(List.of("INCOMPLETE_COVERAGE activity.csv"),

@@ -2,7 +2,8 @@
 
 Run from the atlas folder after building the jar. The seed is fixed, so a failure repeats.
     python3 model-validation/tests/crosscheck_java.py [cases] [method]
-JSON books always use method 1.
+JSON books always use method 1. For method 3 the amounts are those of method 2, and the effect of the currency is worked
+out a second time by currencies.py.
 """
 import copy, csv, io, json, os, random, subprocess, sys, tempfile
 from collections import Counter
@@ -15,11 +16,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "model-validation"))
 from close import run as reference
+from currencies import calculate as by_currency
 
 JAR = ROOT / "backend/target/atlas.jar"
 JAVA = str(Path(os.environ["JAVA_HOME"]) / "bin/java") if "JAVA_HOME" in os.environ else "java"
 EXAMPLE = json.loads((ROOT / "example/book.json").read_text(encoding="utf-8"))
-NUMERIC = {"expected", "reported", "units", "amount_usd", "large_flow"}
+NUMERIC = {"expected", "reported", "units", "amount_usd", "large_flow", "opening", "effect"}
 METHOD = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 CHOSEN = [] if METHOD == 1 else ["--method", str(METHOD)]
 
@@ -51,7 +53,7 @@ def generate(rng, previous=None, end="2025-01-03"):
         assets.append({"id": f"I{n}", "opening_units": plain(held), "prices": [plain(first), plain(last)]})
     events = []
     for n in range(rng.randint(0, 8)):
-        entries = ["FEE", "TAX", "INTEREST"] if METHOD == 2 else []
+        entries = ["FEE", "TAX", "INTEREST"] if METHOD >= 2 else []
         kinds = ["FLOW", "TRADE", "TRADE", "INCOME", *entries] if assets else ["FLOW", *entries]
         kind = rng.choice(kinds) if len(kinds) > 1 else kinds[0]  # No draw without a choice, so the books stay the same.
         event = {"id": f"e{n}", "type": kind}
@@ -91,7 +93,7 @@ def generate(rng, previous=None, end="2025-01-03"):
              opening_cash=plain(opening), reported_cash=plain(cash), assets=assets, events=events,
              max_weight=rng.choice(["0.05", "0.25", "0.5", "1"]),
              equity_shock=dec(rng, -1, 1, 2), usd_shock=rng.choice(["-0.5", "-0.05", "0", "0.1"]))
-    if METHOD == 2 and rng.random() < 0.5:
+    if METHOD >= 2 and rng.random() < 0.5:
         b["large_flow"] = rng.choice(["0.001", "0.05", "1"])
     if previous:
         b.update(start=previous["end"], end=end)
@@ -117,10 +119,29 @@ def generate(rng, previous=None, end="2025-01-03"):
 
 def python(book, method=1):
     try:
-        r = reference(copy.deepcopy(book), method)
+        r = reference(copy.deepcopy(book), min(method, 2))
+        if method == 3:
+            r.update(currencies(book))
         return int(r["status"] == "BLOCKED"), r
     except (LookupError, ValueError, ArithmeticError, TypeError):
         return 2, None
+
+
+def currencies(b):
+    """What method 3 reports besides. Every total must be that of method 2, which the reference has worked out."""
+    holdings = [[a["id"], a["opening_units"], *a["prices"]] for a in b["assets"]]
+    events = [["TRADE", e["asset"], e["units"], e["price"], e["fee"]] if e["type"] == "TRADE" else [e["type"], e["amount"]]
+              for e in b["events"]]
+    rates = [{"USD": D(b["usd_per_eur"][n]), "GBP": D(b["gbp_per_eur"][n])} for n in (0, 1)]
+    result, effects = by_currency({"USD": dict(cash=b["opening_cash"], holdings=holdings, events=events)}, "GBP", "EUR", *rates)
+    two = reference(copy.deepcopy(b), 2)
+    drivers = {k: format(result[k], ".2f") for k in two["drivers_gbp"]}
+    assert {k: D(v) for k, v in drivers.items()} == {k: D(v) for k, v in two["drivers_gbp"].items()}, (drivers, two)
+    for name in ("opening", "closing", "flow", "pnl"):
+        assert D(format(result[name], ".2f")) == D(two[name + "_gbp"]), name
+    opening = D(b["opening_cash"]) + sum(D(a["opening_units"]) * D(a["prices"][0]) for a in b["assets"])
+    return dict(currency_effects=[dict(currency="USD", opening=plain(opening), effect=format(effects["USD"], ".2f"),
+                                       base_currency="GBP")], carried_rates=[], late_rates=[], fx_policy_changes=[])
 
 
 def java(book, folder, name):
@@ -192,13 +213,18 @@ def write_batches(b, folder, rng):
         owner, policy_id="p", version="1", source="generated", effective_from="2025-01-01",
         recorded_at="2025-01-01T00:00:00Z", profile="POSITIONS_ONLY", max_weight=b["max_weight"],
         equity_shock=b["equity_shock"], usd_shock=b["usd_shock"], **{k: b[k] for k in b if k == "large_flow"})))
+    fx_policies = {}
+    if METHOD == 3:
+        both = json.loads((ROOT / "example/fx-policy.json").read_text(encoding="utf-8"))
+        both = pin("fx-policy.json", json.dumps(dict(both, **owner, producing_system="market")))
+        fx_policies = dict(fx_policy=dict(opening=both, closing=both))
     listed = [dict(owner, **pin(f"b{n}.csv", csv_text(header, rows)), role=role, session=day, producing_system=system,
                    export_id=str(n), exported_at=f"{morning_after}T01:00:00Z", received_at=f"{morning_after}T02:00:00Z",
                    row_count=len(rows), mapping_version="canonical-1", coverage="COMPLETE")
               for n, (role, day, system, header, rows) in enumerate(batches)]
     manifest = folder / "manifest.json"
     manifest.write_text(json.dumps(dict(owner, opening_session=start, closing_session=end,
-        knowledge_cutoff=f"{morning_after}T08:00:00Z", calendar=calendar, policy=policy, batches=listed)), encoding="utf-8")
+        knowledge_cutoff=f"{morning_after}T08:00:00Z", calendar=calendar, policy=policy, batches=listed, **fx_policies)), encoding="utf-8")
     return manifest
 
 
@@ -208,6 +234,8 @@ def normal(x, key=""):
         return {k: normal(v, k) for k, v in x.items()}
     if isinstance(x, list):
         return [normal(v) for v in x]
+    if key == "currency" and str(x).isalpha():  # The name of one, and not the effect of all.
+        return x
     return D(x) if key in NUMERIC or key.endswith(("_gbp", "_pct")) or key in {
         "market", "execution", "income", "fees", "currency", "interest", "taxes"} else x
 
@@ -253,7 +281,7 @@ def agree(book, name, got_exit, got, source, method=1):
         assert got["status"] == "INVALID", name
         return "INVALID"
     assert got.pop("external_valuation") == "UNVERIFIED", name
-    if method == 2:
+    if method >= 2:
         # Rates at 13:15 UTC and a close at 16:00 in New York, which is 21:00 UTC on every generated date.
         assert got.pop("fx_fixing_to_close") == {"opening": "PT7H45M", "closing": "PT7H45M"}, name
         assert got.pop("evidence") == {"units": "DECLARED", "cash": "DECLARED", "external_valuation": "MISSING"}, name

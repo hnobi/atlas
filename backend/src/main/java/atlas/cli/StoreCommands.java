@@ -47,11 +47,11 @@ import java.util.function.Consumer;
 /** The commands that need a database. */
 final class StoreCommands {
   static final Set<String> NAMES = Set.of(
-      "migrate", "register", "register-policy", "register-calendar", "submit", "work", "show", "history", "recheck", "use-method", "check-method", "grant", "revoke", "serve",
+      "migrate", "register", "register-policy", "register-calendar", "register-fx-policy", "submit", "work", "show", "history", "recheck", "use-method", "check-method", "grant", "revoke", "serve",
       "schedule", "unschedule", "check", "status", "verify", "register-source", "confirm-source", "sources",
       "register-mapping", "activate-mapping", "mappings", "collect-rates", "stop-rates");
   static final String USAGE = "Stored runs: atlas migrate, register <organisation> <book>,"
-      + " register-policy <organisation> <book> <policy.json>,"
+      + " register-policy <organisation> <book> <policy.json>, register-fx-policy <organisation> <book> <fx-policy.json>,"
       + " register-calendar <organisation> <book> <calendar.json>, submit <manifest.json>,"
       + " work, show <run>, history <organisation> <book>, recheck <run>,"
       + " check-method <organisation> <book> <method>, use-method <organisation> <book> <method> <first session>,"
@@ -96,7 +96,7 @@ final class StoreCommands {
       case "schedule", "confirm-source" -> 6;
       case "activate-mapping" -> 5;
       case "grant", "revoke", "use-method" -> 4;
-      case "register-policy", "register-calendar", "register-source", "register-mapping", "check-method" -> 3;
+      case "register-policy", "register-calendar", "register-fx-policy", "register-source", "register-mapping", "check-method" -> 3;
       case "register", "history", "unschedule", "collect-rates" -> 2;
       default -> 1;
     };
@@ -116,6 +116,10 @@ final class StoreCommands {
       }
       case "register-calendar" -> {
         runs.registerCalendar(args.get(0), args.get(1), Main.path(args.get(2)));
+        yield print(status("REGISTERED"));
+      }
+      case "register-fx-policy" -> {
+        runs.registerFxPolicy(args.get(0), args.get(1), Main.path(args.get(2)));
         yield print(status("REGISTERED"));
       }
       case "submit" -> submit(args.getFirst(), digests);

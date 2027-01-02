@@ -44,7 +44,7 @@ public final class ReportWriter {
 
   /** What method 2 reports besides, always present. A large flow is for the reviewer and changes no status. */
   public static void addCashEntries(ObjectNode report, CloseResult result, BigDecimal largeFlow) {
-    Attribution a = result.valuation().attribution();
+    Attribution a = result.figures().attribution();
     ((ObjectNode) report.get("drivers_gbp"))
         .put("interest", display(a.interest()))
         .put("taxes", display(a.taxes()));
@@ -75,6 +75,29 @@ public final class ReportWriter {
     gap.put("closing", fixingToClose(set, set.manifest().closingSession()).toString());
   }
 
+  /**
+   * The effect of each currency, because two can hide each other in one figure, and what is unusual about the rates. The
+   * names of these fields are not final before method 3 is released.
+   */
+  public static void addCurrencies(ObjectNode report, CloseResult result, ValidationResult set) {
+    ArrayNode effects = report.putArray("currency_effects");
+    result.currencies().effects().forEach(e -> effects.addObject()
+        .put("currency", e.opening().currency().code())
+        .put("opening", e.opening().amount().toPlainString())
+        .put("effect", display(e.effect().amount()))
+        .put("base_currency", e.effect().currency().code()));
+    FxNotes notes = FxNotes.of(set);
+    ArrayNode carried = report.putArray("carried_rates");
+    notes.carried().forEach(c -> carried.addObject().put("session", c.session().toString())
+        .put("currency", c.currency()).put("fixed_on", c.fixedOn().toString()).put("age_days", c.ageDays()));
+    ArrayNode late = report.putArray("late_rates");
+    notes.late().forEach(l -> late.addObject().put("session", l.session().toString()).put("currency", l.currency())
+        .put("published_after", l.publishedAfter().toString()));
+    ArrayNode changes = report.putArray("fx_policy_changes");
+    notes.policyChanges().forEach(c -> changes.addObject().put("setting", c.setting()).put("before", c.before())
+        .put("after", c.after()));
+  }
+
   private static Duration fixingToClose(ValidationResult set, LocalDate session) {
     String observed = set.batches().stream()
         .filter(b -> b.manifest().role() == Role.FX && b.manifest().session().equals(session))
@@ -100,10 +123,10 @@ public final class ReportWriter {
     root.put("external_valuation", result.externalStatus().name());
     ArrayNode exceptions = root.putArray("exceptions");
     result.findings().forEach(f -> write(exceptions.addObject(), f));
-    root.put("opening_gbp", display(v.openingGbp()));
-    root.put("closing_gbp", display(v.closingGbp()));
-    root.put("flow_gbp", display(v.flowGbp()));
-    Attribution a = v.attribution();
+    root.put("opening_gbp", display(result.figures().opening()));
+    root.put("closing_gbp", display(result.figures().closing()));
+    root.put("flow_gbp", display(result.figures().flow()));
+    Attribution a = result.figures().attribution();
     root.put("pnl_gbp", display(a.economicPnl()));
     root.putObject("drivers_gbp")
         .put("market", display(a.market()))

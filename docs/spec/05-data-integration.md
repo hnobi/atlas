@@ -118,7 +118,7 @@ A mapping becomes usable for a source only after an authorised, redacted sample 
 
 ## Generated manifest
 
-Manifest version 2 separates who knows what. **Built**, without control totals and FX policy. Only Atlas writes it. Version 1 stays accepted from outside.
+Manifest version 2 separates who knows what. **Built**, without control totals. The FX policy is there for method 3, but a session collected in the browser does not name one yet. Only Atlas writes it. Version 1 stays accepted from outside.
 
 | Observed by Atlas | Declared by the source | Decided in Atlas |
 |---|---|---|

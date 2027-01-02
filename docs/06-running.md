@@ -378,6 +378,8 @@ atlas use-method "Example organisation" "Training mandate" 2 2025-01-06    # for
 
 **Before the first run of method 2 on a database, stop every Atlas process of an earlier release.** A release without methods would calculate such a run with the old rules. Make a backup, because from that run on the earlier release cannot be put back.
 
+`register-fx-policy` is there for [method 3](spec/18-fx-policy.md) and refuses every file until that method is released.
+
 Files outside a book use method 1. For the other one, give the option first:
 
 ```sh

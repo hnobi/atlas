@@ -15,6 +15,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 public interface Method {
   int number();
 
+  /** Whether its sets have to name the FX policies of both closes. */
+  default boolean needsFxPolicy() {
+    return false;
+  }
+
   /** The settings this method takes from a policy file. It refuses a file with a setting it does not know. */
   Mandate policy(byte[] content);
 

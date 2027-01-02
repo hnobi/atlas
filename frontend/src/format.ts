@@ -104,7 +104,7 @@ const isZero = (value: string) => /^[+-]?0*\.?0*$/.test(value)
 export const isNegative = (value: string) => value.startsWith('-') && !isZero(value)
 
 /** An amount with its currency sign. A signed one also shows a plus, so direction never depends on colour. */
-export function money(value: string | undefined, symbol: '£' | '$', signed = false): string {
+export function money(value: string | undefined, symbol: string, signed = false): string {
   if (value === undefined) return '–'
   const text = digits(value)
   const plus = signed && !text.startsWith('−') && !isZero(value) ? '+' : ''

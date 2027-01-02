@@ -27,8 +27,8 @@ erDiagram
 |---|---|---|
 | `run.method` | Method of the run. Existing rows are 1. **Built** (V10) | Column |
 | `book_method` | From which session on a book uses a newer method. **Built** (V11) | Append-only |
-| `run_measure` | Unrounded opening, closing, flow, P&L and drivers in base currency | Append-only |
-| `cash_result` | Closing cash per currency | Append-only |
+| `run_measure` | Unrounded opening, closing, flow, P&L and drivers in base currency, for every new run. **Built** (V18) | Append-only |
+| `cash_result`, `fx_result` | Closing cash and quoted rates per currency, for methods from 3 on. **Built** (V18) | Append-only |
 | `source`, `source_version`, `source_confirmation` | Registered sources, their declarations and who confirmed them. **Built** (V12) | Append-only |
 | `run_independence` | What each check of a run rested on. **Built** (V12) | Append-only |
 | `raw_file` | Digest, original name, size, receipt. Bytes are in `source_file`. **Built** (V13) | Append-only |
@@ -43,13 +43,13 @@ erDiagram
 | `instrument`, `instrument_version`, `listing`, `identifier`, `instrument_confirmation` | Instruments with dated names, and who confirmed them. **Built** (V17) | Append-only |
 | `lineage_instrument`, `lineage_unresolved` | Which versions a reading of an export used, and which names it did not find. **Built** (V17) | Append-only |
 | `classification`, `corporate_action` | Reference data | Append-only versions |
-| `fx_policy`, `benchmark` | In `book_reference` as further kinds | Append-only |
+| `fx_policy`, `benchmark` | In `book_reference` as further kinds. FX policy **built** (V18) | Append-only |
 | `person` | Subject, display name, last seen | Mutable |
 | `admin_event` | Every change of grants, sources and settings | Append-only |
 
-Money columns in new tables carry a currency column. `closing_cash_usd`, `closing_price_usd` and the two euro rates stay for method 1. A later method leaves them null and writes the new tables, which needs their check constraint to become conditional on the method.
+Money columns in new tables carry a currency column. `closing_cash_usd`, `closing_price_usd` and the two euro rates stay for method 1. Method 3 leaves them null, names the base currency in `run_result.base_currency` and writes the new tables. A check constraint allows one or the other. `closing_price_usd` stays until shares can have another currency.
 
-`run_result` keeps only rounded report text plus closing inputs, so a performance series cannot be built from it exactly. `run_measure` fills that gap. For old runs it is filled by recalculation, which first proves that the stored report is reproduced.
+`run_result` keeps only rounded report text plus closing inputs, so a performance series cannot be built from it exactly. `run_measure` fills that gap. Runs from before V18 have no rows. They can be filled by recalculation, which is **not built**, which first proves that the stored report is reproduced.
 
 ## Indexes to prove
 

@@ -35,7 +35,11 @@ final class MethodTwo implements Method {
 
   @Override
   public CloseResult calculate(ValidationResult accepted) {
-    CloseResult result = one.calculate(accepted);
+    return judge(accepted, one.calculate(accepted));
+  }
+
+  /** An external valuation made from the same prices or rates proves nothing. */
+  static CloseResult judge(ValidationResult accepted, CloseResult result) {
     return Evidence.ofValuation(accepted.manifest()) == Evidence.SHARED_SOURCE ? result.withSharedValuation() : result;
   }
 

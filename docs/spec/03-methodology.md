@@ -41,6 +41,8 @@ Both close at the same value. Only the fee shows the cost of £4.03. Neither the
 
 ## Several currencies
 
+**Built** as a draft of method 3, without conversions.
+
 **Purpose.** Explain the result of a book with securities and cash in several currencies.
 
 For currency `c`, let `V(c,t)` be cash plus securities in `c`, `F` flows, `M` market, `E` execution, `I` income, `T` taxes, `C` fees and `K` the net amount received from conversions.

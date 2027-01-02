@@ -143,6 +143,18 @@ abstract class DatabaseTestBase extends BatchSetTestBase {
     }
   }
 
+  /** The first column of every row. */
+  List<String> texts(String query) throws SQLException {
+    List<String> found = new ArrayList<>();
+    try (Connection c = asOwner(); Statement s = c.createStatement();
+        ResultSet r = s.executeQuery(query)) {
+      while (r.next()) {
+        found.add(r.getString(1));
+      }
+    }
+    return found;
+  }
+
   void sql(String statement) throws SQLException {
     try (Connection c = asOwner(); Statement s = c.createStatement()) {
       s.execute(statement);

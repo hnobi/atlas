@@ -1,6 +1,6 @@
 # 0011. Calculate per currency with one coherent rate table
 
-Status: proposed
+Status: accepted. Built as a draft of method 3 without conversions. Rules for the rates are in [0026](0026-fx-policy.md)
 
 ## Context
 

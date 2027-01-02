@@ -3150,6 +3150,27 @@
         },
         "required" : [ "closingClose", "closingGbp", "closingUsd", "drivers", "externalValuation", "netFlowGbp", "netFlowUsd", "openingBook", "openingClose", "openingGbp", "openingUsd", "pnlGbp", "residualGbp", "roundingGbp", "timeZone" ]
       },
+      "CarriedRateView" : {
+        "type" : "object",
+        "properties" : {
+          "ageDays" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "fixedOn" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "ageDays", "currency", "fixedOn", "session" ]
+      },
       "Cash" : {
         "type" : "object",
         "properties" : {
@@ -3292,6 +3313,48 @@
             "type" : "string"
           }
         }
+      },
+      "CurrenciesView" : {
+        "type" : "object",
+        "properties" : {
+          "carriedRates" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CarriedRateView"
+            }
+          },
+          "effects" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CurrencyEffectView"
+            }
+          },
+          "lateRates" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/LateRateView"
+            }
+          },
+          "policyChanges" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FxPolicyChangeView"
+            }
+          }
+        },
+        "required" : [ "carriedRates", "effects", "lateRates", "policyChanges" ]
+      },
+      "CurrencyEffectView" : {
+        "type" : "object",
+        "properties" : {
+          "effect" : {
+            "$ref" : "#/components/schemas/MoneyView"
+          },
+          "opening" : {
+            "$ref" : "#/components/schemas/MoneyView"
+          }
+        },
+        "required" : [ "effect", "opening" ]
       },
       "DecisionView" : {
         "type" : "object",
@@ -3594,6 +3657,21 @@
           }
         },
         "required" : [ "current", "instruments", "mapping", "rowsRejected", "rowsSent" ]
+      },
+      "FxPolicyChangeView" : {
+        "type" : "object",
+        "properties" : {
+          "after" : {
+            "type" : "string"
+          },
+          "before" : {
+            "type" : "string"
+          },
+          "setting" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "after", "before", "setting" ]
       },
       "Holding" : {
         "type" : "object",
@@ -4060,6 +4138,22 @@
         },
         "required" : [ "amountUsd", "eventId", "openingPct" ]
       },
+      "LateRateView" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "publishedAfter" : {
+            "type" : "string"
+          },
+          "session" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "currency", "publishedAfter", "session" ]
+      },
       "Line" : {
         "type" : "object",
         "properties" : {
@@ -4277,6 +4371,18 @@
           }
         },
         "required" : [ "subject" ]
+      },
+      "MoneyView" : {
+        "type" : "object",
+        "properties" : {
+          "amount" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "amount", "currency" ]
       },
       "NamedDigest" : {
         "type" : "object",
@@ -5306,6 +5412,9 @@
           },
           "closingValue" : {
             "type" : "string"
+          },
+          "currencies" : {
+            "$ref" : "#/components/schemas/CurrenciesView"
           },
           "currency" : {
             "type" : "string"

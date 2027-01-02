@@ -19,17 +19,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
@@ -188,41 +182,6 @@ class MethodTwoTest extends BatchSetTestBase {
   void theExamplesGetTheSameAnswerFromBothMethods(String example) {
     Function<Method, List<Problem>> judged = m -> problems(m, EXAMPLES.resolve(example));
     assertEquals(judged.apply(Methods.RELEASED.choose(1)), judged.apply(TWO));
-  }
-
-  private void rates(String file, LocalDate session, String usd, String gbp) throws IOException {
-    StringBuilder text = new StringBuilder("session_date,source_id,observed_at,available_at,base_ccy,quote_ccy,rate\n");
-    text.append(session).append(',').append(usd.replace('|', ',')).append(",EUR,USD,1.03\n");
-    text.append(session).append(',').append(gbp.replace('|', ',')).append(",EUR,GBP,0.83\n");
-    supply(file, text.toString(), 2);
-  }
-
-  /** Moves the whole set to other sessions. Local times stay, so offsets follow the clocks of each place. */
-  private void moveTo(LocalDate opening, LocalDate closing) throws IOException {
-    Map<String, LocalDate> days = Map.of(
-        "2025-01-02", opening, "2025-01-03", closing, "2025-01-04", closing.plusDays(1));
-    String calendar = "{\"calendar_id\":\"XNYS\",\"version\":\"moved\",\"source\":\"test\",\"zone\":\"America/New_York\","
-        + "\"fx_fixing_zone\":\"Europe/Berlin\",\"sessions\":[{\"date\":\"" + opening + "\",\"close\":\"16:00\"},"
-        + "{\"date\":\"" + closing + "\",\"close\":\"16:00\"}],\"closures\":[]}";
-    Files.writeString(dir.resolve("calendar.json"), calendar);
-    Path manifest = dir.resolve("manifest.json");
-    Files.writeString(manifest, move(Files.readString(manifest), days));
-    editManifest(m -> ((ObjectNode) m.get("calendar")).put("sha256", sha256(calendar.getBytes(StandardCharsets.UTF_8))));
-    try (Stream<Path> files = Files.list(dir)) {
-      for (Path f : files.filter(f -> f.toString().endsWith(".csv")).toList()) {
-        String text = move(Files.readString(f), days);
-        supply(f.getFileName().toString(), text, (int) text.lines().count() - 1);
-      }
-    }
-  }
-
-  private static String move(String text, Map<String, LocalDate> days) {
-    String moved = Pattern.compile("(2025-01-0[234])(T[0-9:]{8})([+-]0[15]:00)").matcher(text).replaceAll(m -> {
-      ZoneId zone = ZoneId.of(m.group(3).startsWith("-") ? "America/New_York" : "Europe/Berlin");
-      return days.get(m.group(1)).atTime(LocalTime.parse(m.group(2).substring(1))).atZone(zone)
-          .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
-    });
-    return Pattern.compile("2025-01-0[234]").matcher(moved).replaceAll(m -> days.get(m.group()).toString());
   }
 
   private List<Problem> problems(Method method) {

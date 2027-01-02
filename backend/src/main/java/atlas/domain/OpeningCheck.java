@@ -28,8 +28,8 @@ public final class OpeningCheck {
       compare(previous, today.book(), findings);
     }
     findings.addAll(today.findings());
-    return new CloseResult(today.book(), today.policy(), today.valuation(), today.external(), true, findings,
-        today.stressedGbp());
+    return new CloseResult(today.book(), today.policy(), today.valuation(), today.currencies(), today.external(), true,
+        findings, today.stressedGbp());
   }
 
   private static void compare(ClosingBook closed, Book today, List<Finding> findings) {

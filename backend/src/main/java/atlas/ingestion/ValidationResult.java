@@ -4,12 +4,14 @@ import atlas.domain.TradingCalendar;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /** Accepted means the inputs are well formed and complete. It says nothing about whether they reconcile. */
 public record ValidationResult(
     RunManifest manifest,
     TradingCalendar calendar,
     Mandate mandate,
+    @Nullable FxPolicies fxPolicies,
     List<BatchResult> batches,
     List<ExcludedEvent> excluded,
     List<Problem> problems) {

@@ -4,6 +4,7 @@ import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchResult;
 import atlas.ingestion.BatchRow;
 import atlas.ingestion.ExcludedEvent;
+import atlas.ingestion.FxPolicy;
 import atlas.ingestion.Problem;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.ValidationResult;
@@ -87,6 +88,20 @@ public final class ValidationWriter {
         .put("source", set.mandate().source())
         .put("profile", set.mandate().profile().name())
         .put("sha256", set.manifest().policySha256());
+    if (set.fxPolicies() != null) {
+      ObjectNode both = node.putObject("fx_policy");
+      writeFxPolicy(both.putObject("opening"), set.fxPolicies().opening(), set.manifest().fxPolicies().opening());
+      writeFxPolicy(both.putObject("closing"), set.fxPolicies().closing(), set.manifest().fxPolicies().closing());
+    }
+  }
+
+  private static void writeFxPolicy(ObjectNode node, FxPolicy policy, RunManifest.Pin file) {
+    node.put("id", policy.id())
+        .put("version", policy.version())
+        .put("source", policy.source())
+        .put("fixing", policy.fixing())
+        .put("rate_type", policy.rateType().name())
+        .put("sha256", file.sha256());
   }
 
   /** How a mapping reads an export. Every row that did not become a canonical one is listed. */

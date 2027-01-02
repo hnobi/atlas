@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { api, type Bridge, type Driver, type RunDetail } from '../api/client'
 import { isNegative, money, words } from '../format'
-import { Answer, Fact, Loading, PageTitle, TableBox } from '../ui'
+import { Amount, Answer, Fact, Loading, PageTitle, TableBox } from '../ui'
 import { CheckFacts } from './Checks'
 import { useRun } from './RunLayout'
 import { Sources } from './Trace'
@@ -34,6 +34,7 @@ export function RunPage() {
       <Answer query={bridge} what="the drivers">
         {(b) => <Drivers bridge={b} rateGap={run.rateGap} />}
       </Answer>
+      {run.currencies && <CurrencyEffects of={run.currencies.effects} />}
       <section aria-labelledby="quality">
         <h2 id="quality">Checks on the data</h2>
         <dl>
@@ -54,6 +55,35 @@ export function RunPage() {
         </dl>
       </section>
     </>
+  )
+}
+
+function CurrencyEffects({ of }: { of: NonNullable<RunDetail['currencies']>['effects'] }) {
+  if (of.length === 0) return null
+  return (
+    <section aria-labelledby="currencies">
+      <h2 id="currencies">Effect of each currency</h2>
+      <TableBox label="Value and effect by currency">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Currency</th>
+              <th scope="col" className="number">Value at the opening</th>
+              <th scope="col" className="number">Effect of the exchange rate</th>
+            </tr>
+          </thead>
+          <tbody>
+            {of.map((e) => (
+              <tr key={e.opening.currency}>
+                <th scope="row">{e.opening.currency}</th>
+                <td className="number"><Amount of={e.opening} /></td>
+                <td className="number"><Amount of={e.effect} signed /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableBox>
+    </section>
   )
 }
 

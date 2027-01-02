@@ -283,6 +283,38 @@ test('fees, taxes and interest have lines of their own, and a large flow is poin
   expect(await screen.findByRole('row', { name: /out-1/ })).toBeTruthy()
 })
 
+test('old rates, late rates and another FX policy are pointed out, and each currency has its own effect', async () => {
+  const day = { session: '2025-04-21', currency: 'USD' }
+  const currencies = {
+    effects: [
+      { opening: { amount: '10000', currency: 'USD' }, effect: { amount: '5.07', currency: 'GBP' } },
+      { opening: { amount: '1000', currency: 'EUR' }, effect: { amount: '-1.25', currency: 'GBP' } },
+      { opening: { amount: '20', currency: 'CHF' }, effect: { amount: '0.00', currency: 'GBP' } },
+    ],
+    carriedRates: [{ ...day, fixedOn: '2025-04-17', ageDays: 4 }],
+    lateRates: [{ ...day, publishedAfter: '1 day 2 hours after the fixing' }],
+    policyChanges: [{ setting: 'fixing_time', before: '14:15', after: '16:00' }],
+  }
+  serve({
+    ...books, [at('r1')]: detail('r1', { method: 3, currencies }), [at('r1/bridge')]: bridge,
+    [at('r2')]: detail('r2', { method: 2 }), [at('r2/bridge')]: bridge,
+  })
+  open('/books/a/runs/r1')
+  const table = within(await screen.findByRole('region', { name: 'Value and effect by currency' }))
+  expect(table.getByRole('row', { name: 'USD $10,000 +£5.07' })).toBeTruthy()
+  expect(table.getByRole('row', { name: 'EUR €1,000 −£1.25' })).toBeTruthy()
+  expect(table.getByRole('row', { name: 'CHF CHF 20 £0.00' })).toBeTruthy()
+  const note = (title: string) => screen.getByText(title).closest('p')?.textContent
+  expect(note('Older exchange rate.')).toContain('2025-04-21 uses the USD rate of 2025-04-17, 4 days old, because nothing was fixed on 2025-04-21.')
+  expect(note('Late exchange rate.')).toContain('was published 1 day 2 hours after the fixing')
+  expect(note('FX policy changed.')).toContain('Fixing time was 14:15 at the opening and is 16:00 at the close')
+  cleanup()
+  open('/books/a/runs/r2')
+  await screen.findByRole('region', { name: 'Drivers of the P&L' })
+  expect(screen.queryByText('Effect of each currency')).toBeNull()
+  expect(screen.queryByText('Older exchange rate.')).toBeNull()
+})
+
 test('registered sources say how independent each check is, and what has changed since', async () => {
   const strength = (check: string, level: string, reason: string, now: object = {}) => ({ check, level, reason, ...now })
   const independence = [

@@ -39,12 +39,19 @@ public record RunManifest(
     String calendarSha256,
     String policyFile,
     String policySha256,
+    @Nullable FxPolicyFiles fxPolicies,
     List<BatchManifest> batches) {
+  /** A file and its content. */
+  public record Pin(String file, String sha256) {}
+
+  /** Only for a method that has FX policies. */
+  public record FxPolicyFiles(Pin opening, Pin closing) {}
+
   /** The version that Atlas writes. */
   public static final int GENERATED = 2;
 
   private static final Set<String> FIELDS = Set.of("organisation", "book", "opening_session", "closing_session",
-      "knowledge_cutoff", "calendar", "policy", "batches");
+      "knowledge_cutoff", "calendar", "policy", "fx_policy", "batches");
   private static final Set<String> GENERATED_FIELDS =
       Stream.concat(FIELDS.stream(), Stream.of("manifest_version")).collect(Collectors.toUnmodifiableSet());
   private static final Set<String> BATCH_FIELDS = Set.of("role", "organisation", "book", "session", "file",
@@ -69,6 +76,9 @@ public record RunManifest(
         .put("closing_session", closingSession.toString()).put("knowledge_cutoff", knowledgeCutoff.toString());
     root.putObject("calendar").put("file", calendarFile).put("sha256", calendarSha256);
     root.putObject("policy").put("file", policyFile).put("sha256", policySha256);
+    if (fxPolicies != null) {
+      write(root, fxPolicies);
+    }
     ArrayNode all = root.putArray("batches");
     for (BatchManifest b : batches) {
       ObjectNode batch = all.addObject().put("file", b.file());
@@ -109,6 +119,19 @@ public record RunManifest(
     return SourceFile.of((root.toPrettyString() + "\n").getBytes(StandardCharsets.UTF_8));
   }
 
+  private static void write(ObjectNode root, FxPolicyFiles policies) {
+    ObjectNode both = root.putObject("fx_policy");
+    both.putObject("opening").put("file", policies.opening().file()).put("sha256", policies.opening().sha256());
+    both.putObject("closing").put("file", policies.closing().file()).put("sha256", policies.closing().sha256());
+  }
+
+  /** The manifest of a stored run with the FX policies it did not need, to try a newer method on it. */
+  public static SourceFile with(SourceFile manifest, FxPolicyFiles policies, Instant knowledgeCutoff) {
+    ObjectNode root = (ObjectNode) StrictJson.parse(manifest.content());
+    write(root.put("knowledge_cutoff", knowledgeCutoff.toString()), policies);
+    return SourceFile.of(root.toString().getBytes(StandardCharsets.UTF_8));
+  }
+
   static RunManifest read(byte[] content) {
     JsonNode root = StrictJson.parse(content);
     JsonNode version = root.get("manifest_version");
@@ -131,7 +154,17 @@ public record RunManifest(
         date(root, "opening_session", "manifest"), date(root, "closing_session", "manifest"),
         instant(root, "knowledge_cutoff", "manifest"), label(calendar, "file", "calendar"),
         label(calendar, "sha256", "calendar"), label(policy, "file", "policy"), label(policy, "sha256", "policy"),
-        batches);
+        root.has("fx_policy") ? fxPolicies(root.get("fx_policy")) : null, batches);
+  }
+
+  private static FxPolicyFiles fxPolicies(JsonNode node) {
+    requireOnly(node, Set.of("opening", "closing"), "fx_policy");
+    return new FxPolicyFiles(pin(node.get("opening"), "fx_policy.opening"), pin(node.get("closing"), "fx_policy.closing"));
+  }
+
+  private static Pin pin(JsonNode node, String where) {
+    requireOnly(node, Set.of("file", "sha256"), where);
+    return new Pin(label(node, "file", where), label(node, "sha256", where));
   }
 
   private static BatchManifest batch(JsonNode node, String where) {

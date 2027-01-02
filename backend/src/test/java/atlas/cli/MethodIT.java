@@ -321,13 +321,15 @@ class MethodIT extends DatabaseTestBase {
   /** Only for this table, because others had a column named kind all along. */
   private static final String JOB_ADDED = " - '{kind,rate_collection_id,from_day,to_day,planned_at}'::text[]";
 
+  private static final String RESULT_ADDED = " - 'base_currency'";
+
   /** A digest of every table as text, without what later migrations added and Flyway's own table. */
   private Map<String, String> contents() throws SQLException {
     Map<String, String> digests = new TreeMap<>();
     for (String table : texts("select tablename from pg_tables where schemaname = 'public' "
         + "and tablename not in ('flyway_schema_history', 'book_method')")) {
       digests.put(table, texts("select coalesce(md5(string_agg(j, ',' order by j)), 'empty') from "
-          + "(select (to_jsonb(t) - 'method'" + (table.equals("job") ? JOB_ADDED : "") + ")::text as j from " + table
+          + "(select (to_jsonb(t) - 'method'" + (table.equals("job") ? JOB_ADDED : table.equals("run_result") ? RESULT_ADDED : "") + ")::text as j from " + table
           + " t) x").getFirst());
     }
     return digests;
@@ -341,16 +343,6 @@ class MethodIT extends DatabaseTestBase {
     assertEquals(expected, after);
     assertEquals(0, count("job where kind <> 'CALCULATION' or num_nonnulls(rate_collection_id, from_day, to_day, "
         + "planned_at) > 0"), "every job that was there calculates a run");
-  }
-
-  private List<String> texts(String query) throws SQLException {
-    List<String> found = new ArrayList<>();
-    try (Connection c = asOwner(); Statement s = c.createStatement();
-        ResultSet r = s.executeQuery(query)) {
-      while (r.next()) {
-        found.add(r.getString(1));
-      }
-    }
-    return found;
+    assertEquals(0, count("run_result where base_currency is not null"), "older runs keep cash and rates where they were");
   }
 }

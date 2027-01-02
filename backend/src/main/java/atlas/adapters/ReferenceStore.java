@@ -8,6 +8,7 @@ import atlas.adapters.RunStore.BookKey;
 import atlas.domain.TradingCalendar;
 import atlas.ingestion.BatchValidator;
 import atlas.ingestion.CalendarReader;
+import atlas.ingestion.FxPolicy;
 import atlas.ingestion.Mandate;
 import atlas.ingestion.Rules;
 import atlas.ingestion.SourceFile;
@@ -24,7 +25,7 @@ import java.util.function.Predicate;
 
 /** SQL for the policies and calendars registered for a book. Callers own the transaction. */
 public final class ReferenceStore {
-  public enum Kind { POLICY, CALENDAR }
+  public enum Kind { POLICY, CALENDAR, FX_POLICY }
 
   public record Reference(String name, String version, SourceFile file) {}
 
@@ -44,9 +45,11 @@ public final class ReferenceStore {
   public static Rules rules(Connection c, UUID bookId) throws SQLException {
     return new Rules(
         all(c, bookId, Kind.POLICY).stream()
-            .map(r -> new Rules.Policy(r.file().sha256(), Mandate.read(r.file().content(), BatchValidator.Rules.TWO))).toList(),
+            .map(r -> new Rules.Policy(r.file().sha256(), Mandate.read(r.file().content(), BatchValidator.Rules.THREE))).toList(),
         all(c, bookId, Kind.CALENDAR).stream()
-            .map(r -> new Rules.Calendar(r.file().sha256(), CalendarReader.read(r.file().content()))).toList());
+            .map(r -> new Rules.Calendar(r.file().sha256(), CalendarReader.read(r.file().content()))).toList(),
+        all(c, bookId, Kind.FX_POLICY).stream()
+            .map(r -> new Rules.Fx(r.file().sha256(), FxPolicy.read(r.file().content()))).toList());
   }
 
   /** The calendar that decides what is a session, or empty if none is registered. */
@@ -71,10 +74,10 @@ public final class ReferenceStore {
   private static List<Used> used(Connection c, UUID bookId) throws SQLException {
     return many(c, """
         select id, opening_session, closing_session, body ->> 'policy_sha256' as policy,
-          body ->> 'calendar_sha256' as calendar, body ->> 'knowledge_cutoff' as cutoff
+          body ->> 'calendar_sha256' as calendar, body #>> '{fx_policy,closing,sha256}' as fx, body ->> 'knowledge_cutoff' as cutoff
         from run cross join lateral (select canonical_input::jsonb as body offset 0) j
         where book_id = ? and not exists (select 1 from run later where later.supersedes_id = run.id)""",
-        r -> new Used(uuid(r, "id"), new Rules.Use(r.getString("policy"), r.getString("calendar"),
+        r -> new Used(uuid(r, "id"), new Rules.Use(r.getString("policy"), r.getString("calendar"), r.getString("fx"),
             r.getObject("opening_session", LocalDate.class), r.getObject("closing_session", LocalDate.class),
             Instant.parse(r.getString("cutoff")))), bookId);
   }
@@ -94,8 +97,8 @@ public final class ReferenceStore {
     return changed;
   }
 
-  /** The policy that the cutoff of a current run leaves out, if there is one. */
-  public static Optional<Mandate> laterPolicy(Connection c, UUID bookId, UUID runId) throws SQLException {
+  /** The policy or FX policy that the cutoff of a current run leaves out, if there is one. */
+  public static Optional<String> laterPolicy(Connection c, UUID bookId, UUID runId) throws SQLException {
     Rules rules = rules(c, bookId);
     return used(c, bookId).stream().filter(u -> u.run().equals(runId)).findFirst()
         .flatMap(u -> rules.laterPolicy(u.use()));
