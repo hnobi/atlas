@@ -70,10 +70,12 @@ class DatabaseWaitIT extends DatabaseTestBase {
     Map<String, String> settings = at(port);
     settings.put("ATLAS_DB_WAIT", "60");
     Database database = Database.from(settings);
+    Thread relay;
     try (ServerSocket door = new ServerSocket(port, 50, InetAddress.getLoopbackAddress())) {
-      Thread.ofVirtual().start(() -> relay(door));
+      relay = Thread.ofVirtual().start(() -> relay(door));
       database.open().close();
     }
+    relay.join(); // Until it ends, it can still accept one connection, although the door is closed.
     long start = System.nanoTime();
     assertThrows(SQLException.class, database::open);
     assertTrue(Duration.ofNanos(System.nanoTime() - start).toMillis() < SOON_MILLIS);
