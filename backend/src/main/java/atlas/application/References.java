@@ -10,6 +10,7 @@ import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.BookKey;
 import atlas.domain.TradingCalendar;
 import atlas.ingestion.CalendarReader;
+import atlas.ingestion.FxPolicy;
 import atlas.ingestion.Limits;
 import atlas.ingestion.Mandate;
 import atlas.ingestion.Rules;
@@ -44,6 +45,19 @@ final class References {
     // It would be registered and never apply, while everyone believes the limit has changed.
     require(!policy.recordedAt().isAfter(Instant.now()), "The policy's recorded_at is in the future");
     register(c, book, Kind.POLICY, new Reference(policy.id(), policy.version(), file));
+  }
+
+  /** Nothing would use it before this version has a method that does, while everyone believes that it applies. */
+  static void registerFxPolicy(Connection c, Methods methods, BookKey book, String organisation, String name,
+      SourceFile file) throws SQLException {
+    require(methods.known().stream().anyMatch(Method::needsFxPolicy),
+        "No calculation method of this version of Atlas uses an FX policy");
+    Limits.requireSettings(file);
+    FxPolicy policy = FxPolicy.read(file.content());
+    require(policy.organisation().equals(organisation) && policy.book().equals(name),
+        "FX policy belongs to another organisation or book");
+    require(!policy.recordedAt().isAfter(Instant.now()), "The FX policy's recorded_at is in the future");
+    register(c, book, Kind.FX_POLICY, new Reference(policy.id(), policy.version(), file));
   }
 
   /**
@@ -100,6 +114,26 @@ final class References {
       throw BookService.rejected(refusal.get().code(), refusal.get().message());
     }
     requireLatestPolicy(c, book, set, rules);
+    if (set.fxPolicies() != null) {
+      requireFxPolicyOfPreviousClose(c, book, set, rules);
+    }
+  }
+
+  /**
+   * The opening rates are those of the previous close, so the policy is the one that close was made with. The first
+   * session with FX policies follows from a close without one, so there it is the one that applied on that day.
+   */
+  private static void requireFxPolicyOfPreviousClose(Connection c, BookKey book, RunManifest set, Rules rules)
+      throws SQLException {
+    String used = set.fxPolicies().opening().sha256();
+    Optional<String> previous = RunStore.closingFxPolicy(c, book, set.openingSession());
+    Rules.Fx expected = previous.isPresent()
+        ? rules.fxPolicies().stream().filter(p -> p.sha256().equals(previous.get())).findFirst().orElse(null)
+        : rules.fxInForce(set.openingSession(), set.knowledgeCutoff()).orElse(null);
+    Optional<Refusal> refusal = rules.fxRefusal(used, expected, set.openingSession());
+    if (refusal.isPresent()) {
+      throw BookService.rejected(refusal.get().code(), refusal.get().message());
+    }
   }
 
   /** The importer chooses the cutoff, so an earlier one must not bring back a policy that has been replaced. */
@@ -114,6 +148,7 @@ final class References {
   }
 
   private static Use use(RunManifest set, Instant cutoff) {
-    return new Use(set.policySha256(), set.calendarSha256(), set.openingSession(), set.closingSession(), cutoff);
+    return new Use(set.policySha256(), set.calendarSha256(),
+        set.fxPolicies() == null ? null : set.fxPolicies().closing().sha256(), set.openingSession(), set.closingSession(), cutoff);
   }
 }

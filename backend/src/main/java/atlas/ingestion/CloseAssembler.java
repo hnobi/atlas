@@ -2,9 +2,13 @@ package atlas.ingestion;
 
 import atlas.domain.Book;
 import atlas.domain.Control;
+import atlas.domain.Currency;
+import atlas.domain.CurrencyBook;
+import atlas.domain.CurrencyValuation;
 import atlas.domain.Event;
 import atlas.domain.ExternalValuation;
 import atlas.domain.FxFix;
+import atlas.domain.FxRates;
 import atlas.domain.Instrument;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -15,6 +19,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** Turns an accepted batch set into calculator input. Every cell read here has already been validated. */
 public final class CloseAssembler {
@@ -33,6 +38,19 @@ public final class CloseAssembler {
       throw new IllegalArgumentException("Only an accepted batch set can be calculated");
     }
     return new CloseAssembler(set).assemble();
+  }
+
+  /** For a method with FX policies. Until files can hold another currency, the whole book is in dollars. */
+  public static CurrencyValuation currencies(ValidationResult set, Book book) {
+    CloseAssembler files = new CloseAssembler(set);
+    FxPolicies policies = Objects.requireNonNull(set.fxPolicies());
+    return CurrencyValuation.calculate(
+        List.of(new CurrencyBook(Currency.USD, book.openingCash(), book.instruments(), book.events())),
+        files.rates(book.start(), policies.opening()), files.rates(book.end(), policies.closing()));
+  }
+
+  private FxRates rates(LocalDate session, FxPolicy policy) {
+    return new FxRates(session, policy.baseCurrency(), policy.quoteBase(), column(Role.FX, session, "quote_ccy", "rate"));
   }
 
   private CloseInput assemble() {

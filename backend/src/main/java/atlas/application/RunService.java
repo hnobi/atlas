@@ -6,6 +6,7 @@ import atlas.adapters.BookStore.StoredManifest;
 import atlas.adapters.Database;
 import atlas.adapters.JobStore;
 import atlas.adapters.MethodStore;
+import atlas.adapters.ReferenceStore;
 import atlas.adapters.RunStore;
 import atlas.adapters.RunStore.Accepted;
 import atlas.adapters.RunStore.BookKey;
@@ -13,11 +14,12 @@ import atlas.adapters.RunStore.HistoryEntry;
 import atlas.adapters.RunStore.Inputs;
 import atlas.adapters.SourceStore;
 import atlas.application.RefusedException.Kind;
-import atlas.domain.ClosingBook;
+import atlas.domain.CloseResult;
 import atlas.domain.InvalidInputException;
 import atlas.ingestion.BatchManifest;
 import atlas.ingestion.BatchValidator;
 import atlas.ingestion.InputFiles;
+import atlas.ingestion.Rules;
 import atlas.ingestion.RunManifest;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
@@ -31,6 +33,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -41,6 +44,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 /** Accepts batch sets as stored runs and calculates them. Calculation happens outside any transaction. */
 public final class RunService {
@@ -60,7 +64,7 @@ public final class RunService {
     }
   }
 
-  private record Calculated(RunStore.Result result, ClosingBook close, RunManifest manifest) {}
+  private record Calculated(RunStore.Result result, @Nullable CloseResult close, RunManifest manifest) {}
 
   /**
    * Part of what identifies a run. It was the build version, which has always been this one. It is fixed now, so
@@ -95,9 +99,46 @@ public final class RunService {
     return new Judged(method, method.validate(manifest, files, arriving));
   }
 
-  /** A stored run as another method would have it. */
-  BatchSession under(int method, UUID runId) {
-    return session(methods.choose(method), inputs(runId));
+  /** A stored run as another method would have it. Files from before FX policies get those that apply now. */
+  BatchSession under(int number, UUID runId) {
+    Method method = methods.choose(number);
+    Inputs inputs = inputs(runId);
+    RunManifest manifest = BatchValidator.manifest(inputs.manifest(), false);
+    if (!method.needsFxPolicy() || manifest.fxPolicies() != null) {
+      return session(method, inputs);
+    }
+    try {
+      return session(method, withFxPolicies(inputs, manifest));
+    } catch (InvalidInputException e) {
+      return new BatchSession(method, inputs.manifest(), null, null, e.getMessage());
+    }
+  }
+
+  /** The cutoff moves to when the policies were recorded, which is after the run if they are new. */
+  private Inputs withFxPolicies(Inputs inputs, RunManifest manifest) {
+    record Applied(RunManifest.Pin pin, SourceFile file, Instant recordedAt) {}
+    List<Applied> applied = database.inTransaction(c -> {
+      BookKey book = registered(c, manifest.organisation(), manifest.book());
+      Rules rules = ReferenceStore.rules(c, book.bookId());
+      List<Applied> both = new ArrayList<>();
+      for (LocalDate session : List.of(manifest.openingSession(), manifest.closingSession())) {
+        Rules.Fx policy = rules.fxInForce(session, Instant.MAX).orElseThrow(
+            () -> new InvalidInputException("No registered FX policy applied on " + session));
+        SourceFile file = ReferenceStore.all(c, book.bookId(), ReferenceStore.Kind.FX_POLICY).stream().map(ReferenceStore.Reference::file)
+            .filter(f -> f.sha256().equals(policy.sha256())).findFirst().orElseThrow();
+        both.add(new Applied(new RunManifest.Pin("fx-policy-" + session + ".json", policy.sha256()), file,
+            policy.policy().recordedAt()));
+      }
+      return both;
+    });
+    Map<String, SourceFile> files = new HashMap<>(inputs.files());
+    Instant cutoff = manifest.knowledgeCutoff();
+    for (Applied a : applied) {
+      files.put(a.pin().file(), a.file());
+      cutoff = a.recordedAt().isAfter(cutoff) ? a.recordedAt() : cutoff;
+    }
+    return new Inputs(inputs.organisationId(), inputs.previousRunId(), inputs.method(), RunManifest.with(
+        inputs.manifest(), new RunManifest.FxPolicyFiles(applied.getFirst().pin(), applied.getLast().pin()), cutoff), files);
   }
 
   public void register(String organisation, String book) {
@@ -113,6 +154,14 @@ public final class RunService {
     SourceFile file = SourceFile.read(path);
     database.inTransaction(c -> {
       References.registerPolicy(c, methods, registered(c, organisation, book), organisation, book, file);
+      return null;
+    });
+  }
+
+  public void registerFxPolicy(String organisation, String book, Path path) {
+    SourceFile file = SourceFile.read(path);
+    database.inTransaction(c -> {
+      References.registerFxPolicy(c, methods, registered(c, organisation, book), organisation, book, file);
       return null;
     });
   }
@@ -201,6 +250,11 @@ public final class RunService {
         .put("calendar_sha256", m.calendarSha256())
         .put("policy_file", m.policyFile())
         .put("policy_sha256", m.policySha256());
+    if (m.fxPolicies() != null) {
+      ObjectNode both = root.putObject("fx_policy");
+      both.putObject("opening").put("file", m.fxPolicies().opening().file()).put("sha256", m.fxPolicies().opening().sha256());
+      both.putObject("closing").put("file", m.fxPolicies().closing().file()).put("sha256", m.fxPolicies().closing().sha256());
+    }
     if (repeatedImport != null) {
       root.put("repeated_import", repeatedImport.toString());
     }
@@ -359,7 +413,7 @@ public final class RunService {
       return new Calculated(new RunStore.Result("INVALID", "UNAVAILABLE", report), null, null);
     }
     return new Calculated(new RunStore.Result(session.result().dataStatus().name(),
-        session.result().riskStatus().name(), report), session.result().closingBook(), session.set().manifest());
+        session.result().riskStatus().name(), report), session.result(), session.set().manifest());
   }
 
   private static String digest(String report) {

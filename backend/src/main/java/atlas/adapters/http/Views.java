@@ -459,7 +459,7 @@ final class Views {
       @Nullable String closingValue, @Nullable String pnl, @Nullable String externalValuation, @Nullable String reason,
       List<ExceptionView> exceptions, List<LargeFlowView> largeFlows, @Nullable EvidenceView evidence,
       @Nullable RateGapView rateGap, List<StrengthView> independence, List<UnstatedView> unstated,
-      List<ReplacedRateView> replacedRates) {
+      List<ReplacedRateView> replacedRates, @Nullable CurrenciesView currencies) {
     static RunView of(RunDetail detail) {
       HistoryEntry r = detail.run();
       JsonNode report = detail.result() == null ? JSON.createObjectNode() : read(detail.result().report());
@@ -471,7 +471,8 @@ final class Views {
           text(report, "external_valuation"), text(report, "reason"), Views.exceptions(report, detail.owners()),
           Views.largeFlows(report), EvidenceView.of(report.path("evidence")),
           RateGapView.of(report.path("fx_fixing_to_close")), detail.strengths().stream().map(StrengthView::of).toList(),
-          UnstatedView.of(detail.manifest()), detail.replacedRates().stream().map(ReplacedRateView::of).toList());
+          UnstatedView.of(detail.manifest()), detail.replacedRates().stream().map(ReplacedRateView::of).toList(),
+          CurrenciesView.of(report));
     }
   }
 
@@ -523,6 +524,42 @@ final class Views {
     static RatesView of(RateService.Rates r) {
       return new RatesView(RateStore.PROVIDER, RateService.CURRENCIES, r.firstDay(), r.from(), r.to(),
           r.days().stream().map(RateDayView::of).toList(), r.last() == null ? null : RateDownloadView.of(r.last()));
+    }
+  }
+
+  /** An exact or rounded amount with its currency, so no field has to have one in its name. */
+  record MoneyView(String amount, String currency) {}
+
+  /** What a change of the exchange rate did to the value in one currency at the opening. */
+  record CurrencyEffectView(MoneyView opening, MoneyView effect) {}
+
+  /** Nothing was fixed on the day of the session, so the FX policy takes the rate of an earlier one. */
+  record CarriedRateView(LocalDate session, String currency, LocalDate fixedOn, int ageDays) {}
+
+  record LateRateView(LocalDate session, String currency, String publishedAfter) {}
+
+  record FxPolicyChangeView(String setting, String before, String after) {}
+
+  /** Left out for methods 1 and 2, which know neither an FX policy nor a second currency. */
+  record CurrenciesView(List<CurrencyEffectView> effects, List<CarriedRateView> carriedRates,
+      List<LateRateView> lateRates, List<FxPolicyChangeView> policyChanges) {
+    static @Nullable CurrenciesView of(JsonNode report) {
+      if (!report.has("currency_effects")) {
+        return null;
+      }
+      List<CurrencyEffectView> effects = new ArrayList<>();
+      report.get("currency_effects").forEach(e -> effects.add(new CurrencyEffectView(
+          new MoneyView(text(e, "opening"), text(e, "currency")), new MoneyView(text(e, "effect"), text(e, "base_currency")))));
+      List<CarriedRateView> carried = new ArrayList<>();
+      report.get("carried_rates").forEach(r -> carried.add(new CarriedRateView(LocalDate.parse(text(r, "session")),
+          text(r, "currency"), LocalDate.parse(text(r, "fixed_on")), r.get("age_days").asInt())));
+      List<LateRateView> late = new ArrayList<>();
+      report.get("late_rates").forEach(r -> late.add(new LateRateView(LocalDate.parse(text(r, "session")),
+          text(r, "currency"), Timing.words(Duration.parse(text(r, "published_after")), "the fixing"))));
+      List<FxPolicyChangeView> changes = new ArrayList<>();
+      report.get("fx_policy_changes").forEach(
+          c -> changes.add(new FxPolicyChangeView(text(c, "setting"), text(c, "before"), text(c, "after"))));
+      return new CurrenciesView(effects, carried, late, changes);
     }
   }
 

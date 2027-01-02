@@ -220,6 +220,7 @@ public record PublishedReport(SourceFile json, SourceFile html) {
           .append(money(f, "amount_usd")).append(", which is ").append(money(f, "opening_pct"))
           .append("% of the opening value. It is counted as money moved in or out and not as profit.</p>\n");
     }
+    rates(b, r.get("calculation_report"));
     JsonNode v = r.get("value");
     section(b, "Value in GBP");
     row(b, "Opening value", money(v, "opening_gbp"));
@@ -322,6 +323,30 @@ public record PublishedReport(SourceFile json, SourceFile html) {
     }
   }
 
+  /** Only reports of a method with an FX policy have any of this. */
+  private static void rates(StringBuilder b, JsonNode report) {
+    for (JsonNode c : report.path("carried_rates")) {
+      b.append("<p class=\"note\"><strong>Older exchange rate.</strong> The session of ").append(text(c, "session"))
+          .append(" uses the ").append(text(c, "currency")).append(" rate of ").append(text(c, "fixed_on")).append(", ")
+          .append(c.get("age_days").asInt()).append(c.get("age_days").asInt() == 1 ? " day" : " days").append(" old, because nothing was fixed on ").append(text(c, "session")).append(".</p>\n");
+    }
+    for (JsonNode l : report.path("late_rates")) {
+      b.append("<p class=\"note\"><strong>Late exchange rate.</strong> The ").append(text(l, "currency"))
+          .append(" rate for ").append(text(l, "session")).append(" was published ")
+          .append(Timing.words(Duration.parse(l.get("published_after").asText()), "the fixing")).append(".</p>\n");
+    }
+    for (JsonNode c : report.path("fx_policy_changes")) {
+      b.append("<p class=\"note\"><strong>FX policy changed.</strong> ").append(words(c.get("setting").asText()))
+          .append(" was ").append(text(c, "before")).append(" at the opening and is ").append(text(c, "after"))
+          .append(" at the close. Part of the currency effect can come from that.</p>\n");
+    }
+    if (report.path("currency_effects").size() > 0) {
+      section(b, "Effect of each currency");
+      report.get("currency_effects").forEach(e -> row(b, text(e, "currency") + " at the opening, effect in "
+          + text(e, "base_currency"), money(e, "effect")));
+    }
+  }
+
   private static String beforeClose(JsonNode gap, String session) {
     return Timing.words(Duration.parse(gap.get(session).asText()).negated(), "the close");
   }
@@ -381,7 +406,7 @@ public record PublishedReport(SourceFile json, SourceFile html) {
   }
 
   private static String words(String code) {
-    return code.charAt(0) + code.substring(1).replace('_', ' ').toLowerCase(Locale.ROOT);
+    return Character.toUpperCase(code.charAt(0)) + code.substring(1).replace('_', ' ').toLowerCase(Locale.ROOT);
   }
 
   private static String money(JsonNode node, String field) {

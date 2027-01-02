@@ -1,0 +1,25 @@
+{
+  "fx_policy_id": "training-fx",
+  "version": "1",
+  "source": "Fabricated for this example",
+  "organisation": "Example organisation",
+  "book": "Training mandate",
+  "effective_from": "2024-12-31",
+  "recorded_at": "2024-12-31T09:00:00Z",
+  "base_currency": "GBP",
+  "producing_system": "Fabricated FX file",
+  "fixing": "ECB_REFERENCE",
+  "rate_type": "REFERENCE",
+  "quote_base": "EUR",
+  "fixing_time": "14:15",
+  "fixing_zone": "Europe/Berlin",
+  "window_minutes": 5,
+  "late_after_hours": 24,
+  "no_fixing": "CARRY_PREVIOUS",
+  "max_carry_days": 4,
+  "fixing_calendar": {
+    "from": "2024-12-31",
+    "to": "2025-12-31",
+    "closures": ["2025-01-01", "2025-04-18", "2025-04-21", "2025-05-01", "2025-12-25", "2025-12-26"]
+  }
+}

@@ -22,6 +22,10 @@ public record Valuation(
     holdings = List.copyOf(holdings);
   }
 
+  public BaseFigures figures() {
+    return new BaseFigures(Currency.GBP, openingGbp(), closingGbp(), flowGbp(), attribution);
+  }
+
   public BigDecimal openingGbp() {
     return openingUsd.multiply(openingFx);
   }

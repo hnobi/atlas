@@ -34,7 +34,7 @@ An arrow means "not later than".
 | T6 | Positions, cash, external valuation | exported ≥ close of the session they describe | **From method 2** |
 | T7 | Activity, actions with complete coverage | exported ≥ closing close, because a day cannot be complete before it ends | **From method 2** |
 | T8 | Closing prices | observed on the session date and not before the close | Built |
-| T9 | FX | observed inside the window of the FX policy | **New**, replaces "same date" |
+| T9 | FX | observed inside the window of the FX policy | **Draft of method 3**, replaces "same date" |
 | T10 | All files | The delay from the cutoff to the arrival in Atlas is shown | Built |
 
 T10 informs and decides nothing, because replaying history is legitimate. Every set arrives after its cutoff, so a mark would be on every run, while the length of the delay tells three minutes from two years. Nobody but the sender vouches for what was known at the cutoff. See [decision 0014](../adr/0014-knowledge-and-ingestion-time.md).
@@ -55,22 +55,22 @@ A book uses method 1 until an administrator names the first session of a newer o
 
 ## FX fixings
 
-An FX policy is registered per book, like a mandate, and is versioned.
+An FX policy is registered per book, like a mandate, and is versioned. **Built as a draft of method 3.** The file, every rule and worked examples are in [FX policy](18-fx-policy.md).
 
 | Field | Example | Rule |
 |---|---|---|
 | Provider and fixing | `ECB`, `ECB_REFERENCE` | X1: every rate of a session comes from one fixing |
-| Fixing time and zone | 14:10, Europe/Brussels | X2: all legs of a cross rate have the same observed time |
-| Window | ±10 minutes | X3: observed outside it is refused |
+| Fixing time and zone | 14:15, Europe/Berlin | X2: all legs of a cross rate have the same observed time |
+| Window | ±5 minutes | X3: observed outside it is refused |
 | Publication limit | 24 hours | X4: published later is flagged |
-| Rate type | `REFERENCE`, `MID`, `BID`, `ASK` | X5: types are never mixed |
+| Rate type | `REFERENCE`, `MID`, `BID`, `ASK` | X5: the policy states it. Files do not, so Atlas cannot check it |
 | Quote base | EUR | X6: a cross is formed only through this base |
-| No-fixing day | `REFUSE` or `CARRY_PREVIOUS` | X7: a carried rate keeps its original date and marks the run |
-| Source version | revision of the observation | X8: opening and closing sessions use the same policy, or the change is shown |
+| No-fixing day | `REFUSE` or `CARRY_PREVIOUS` | X7: a carried rate keeps its original date and is pointed out |
+| Policy of each close | `opening`, `closing` | X8: the opening keeps the rates and the policy of the previous close, and a change is shown |
 
 X7 matters in practice. The ECB publishes no rates on TARGET closing days, and US exchanges trade on some of them, such as 1 May and Easter Monday.
 
-ECB reference rates are taken near 14:10 CET, hours before the US close, and the ECB publishes them for information only. They are suitable for demonstration and for a firm that has agreed to them. A book valued against a 16:00 London benchmark needs that fixing under licence.
+ECB reference rates are fixed at 14:15 in Frankfurt, hours before the US close, and the ECB publishes them for information only. They are suitable for demonstration and for a firm that has agreed to them. A book valued against a 16:00 London benchmark needs that fixing under licence.
 
 **From method 2:** before FX policies exist, a minimal rule applies: the two legs of one session must share `source_id`, `observed_at` and `available_at`, and both sessions must use the same local fixing time in the calendar's `fx_fixing_zone`. A different `source_id` between sessions is accepted, because it can name a single export. The report states the time from the fixing to the close of each session in `fx_fixing_to_close`. It is negative if the close came first, as it can on a day with an early close.
 

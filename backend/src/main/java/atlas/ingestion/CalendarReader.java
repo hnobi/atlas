@@ -30,7 +30,7 @@ public final class CalendarReader {
     for (JsonNode session : array(root, "sessions", "calendar")) {
       requireOnly(session, Set.of("date", "close"), "session");
       LocalDate day = date(session, "date", "session");
-      require(closes.put(day, time(text(session, "close", "session"))) == null, "Calendar repeats " + day);
+      require(closes.put(day, time(text(session, "close", "session"), "Session close")) == null, "Calendar repeats " + day);
     }
     Set<LocalDate> closures = new HashSet<>();
     for (JsonNode closure : array(root, "closures", "calendar")) {
@@ -38,22 +38,22 @@ public final class CalendarReader {
       closures.add(Formats.date(closure.textValue(), "Calendar closure"));
     }
     return new TradingCalendar(text(root, "calendar_id", "calendar"), text(root, "version", "calendar"),
-        text(root, "source", "calendar"), zone(root, "zone"), zone(root, "fx_fixing_zone"), closes, closures);
+        text(root, "source", "calendar"), zone(root, "zone", "calendar"), zone(root, "fx_fixing_zone", "calendar"), closes, closures);
   }
 
-  private static LocalTime time(String value) {
-    require(value.matches("[0-9]{2}:[0-9]{2}"), "Session close must be HH:MM");
+  static LocalTime time(String value, String what) {
+    require(value.matches("[0-9]{2}:[0-9]{2}"), what + " must be HH:MM");
     try {
       return LocalTime.parse(value);
     } catch (DateTimeException e) {
-      throw new InvalidInputException("Session close is not a real time");
+      throw new InvalidInputException(what + " is not a real time");
     }
   }
 
-  private static ZoneId zone(JsonNode root, String field) {
-    String name = text(root, field, "calendar");
+  static ZoneId zone(JsonNode root, String field, String where) {
+    String name = text(root, field, where);
     // A fixed offset such as -05:00 would be wrong for half the year.
-    require(ZoneId.getAvailableZoneIds().contains(name), "calendar." + field + " is not a named time zone");
+    require(ZoneId.getAvailableZoneIds().contains(name), where + "." + field + " is not a named time zone");
     return ZoneId.of(name);
   }
 }

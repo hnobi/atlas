@@ -11,8 +11,6 @@ import java.util.stream.Stream;
 
 /** The separate data checks: control statement, P&L explanation and external valuation. */
 public final class Reconciliation {
-  private static final BigDecimal TOLERANCE_GBP = new BigDecimal("0.01");
-
   private Reconciliation() {}
 
   /** Compares cash and the union of instruments exactly. There is no tolerance. */
@@ -35,15 +33,17 @@ public final class Reconciliation {
   }
 
   /**
-   * Compares both sides at reporting precision, as the contract asks, and reports gaps above one penny. The
-   * flow is compared too, because a different flow would mean the two profits measure different things.
+   * Compares both sides at reporting precision, as the contract asks, and reports gaps above the smallest unit of the
+   * currency, such as one penny. The flow is compared too, because a different flow would mean the two profits measure
+   * different things.
    */
-  public static List<Finding> compare(Valuation ours, ExternalValuation theirs) {
+  public static List<Finding> compare(BaseFigures ours, ExternalValuation theirs) {
+    BigDecimal tolerance = ours.currency().minorUnit();
     return Stream.of(
-            valuation(Measure.BOOK_VALUE, ours.closingGbp(), theirs.bookValue()),
-            valuation(Measure.NET_FLOW, ours.flowGbp(), theirs.netFlow()),
+            valuation(Measure.BOOK_VALUE, ours.closing(), theirs.bookValue()),
+            valuation(Measure.NET_FLOW, ours.flow(), theirs.netFlow()),
             valuation(Measure.PNL, ours.attribution().economicPnl(), theirs.pnl()))
-        .filter(f -> f.differenceGbp().abs().compareTo(TOLERANCE_GBP) > 0)
+        .filter(f -> f.differenceGbp().abs().compareTo(tolerance) > 0)
         .map(Finding.class::cast)
         .toList();
   }
@@ -52,10 +52,10 @@ public final class Reconciliation {
     return new Finding.Valuation(measure, Decimals.reported(ours), Decimals.reported(theirs));
   }
 
-  /** Reports profit the effects do not explain, if it exceeds one penny either way. */
-  public static Optional<Finding> unexplained(Attribution attribution) {
-    BigDecimal residual = attribution.residual();
-    return residual.abs().compareTo(TOLERANCE_GBP) > 0
+  /** Reports profit the effects do not explain, if it exceeds the smallest unit of the currency either way. */
+  public static Optional<Finding> unexplained(BaseFigures figures) {
+    BigDecimal residual = figures.attribution().residual();
+    return residual.abs().compareTo(figures.currency().minorUnit()) > 0
         ? Optional.of(new Finding.Residual(residual))
         : Optional.empty();
   }

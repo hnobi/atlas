@@ -35,7 +35,7 @@ public final class BatchValidator {
   private static final List<String> FX_QUOTES = List.of("USD", "GBP");
 
   /** The rules of a calculation method. Rules of a released method never change, so new ones get their own name. */
-  public enum Rules { ONE, TWO }
+  public enum Rules { ONE, TWO, THREE }
 
   /** One instrument id in one row, and the date it must be effective on. */
   private record Mention(RowReader cells, String instrumentId, LocalDate on, boolean partOfBook) {}
@@ -78,9 +78,13 @@ public final class BatchValidator {
   private final RunManifest manifest;
   private final TradingCalendar calendar;
   private final Mandate mandate;
+  private final @Nullable FxPolicies fx;
   private final InputFiles files;
   private final Instant openingClose;
   private final Instant closingClose;
+
+  /** Which day's rates each session uses, without those that have none. Empty for a method without FX policies. */
+  private final Map<LocalDate, LocalDate> fixingDays = new HashMap<>();
 
   private final List<Problem> problems = new ArrayList<>();
   private final List<ExcludedEvent> excluded = new ArrayList<>();
@@ -95,11 +99,13 @@ public final class BatchValidator {
   private final List<Entitlement> unsupportedActions = new ArrayList<>();
 
   private BatchValidator(
-      Rules rules, RunManifest manifest, TradingCalendar calendar, Mandate mandate, InputFiles files) {
+      Rules rules, RunManifest manifest, TradingCalendar calendar, Mandate mandate, @Nullable FxPolicies fx,
+      InputFiles files) {
     this.rules = rules;
     this.manifest = manifest;
     this.calendar = calendar;
     this.mandate = mandate;
+    this.fx = fx;
     this.files = files;
     require(calendar.areConsecutive(manifest.openingSession(), manifest.closingSession()),
         "Opening and closing dates are not consecutive sessions of the supplied calendar");
@@ -185,11 +191,17 @@ public final class BatchValidator {
       Limits.requireSettings(calendar);
       Limits.requireSettings(policy);
     }
-    return new BatchValidator(
-        rules, manifest, CalendarReader.read(calendar.content()), Mandate.read(policy.content(), rules), files).run();
+    // For an older method this is a field it does not know, as it always was.
+    require(rules == Rules.THREE || manifest.fxPolicies() == null, "manifest has unexpected field fx_policy");
+    FxPolicies fx = rules == Rules.THREE ? FxPolicies.read(manifest, files, arriving) : null;
+    return new BatchValidator(rules, manifest, CalendarReader.read(calendar.content()),
+        Mandate.read(policy.content(), rules), fx, files).run();
   }
 
   private ValidationResult run() {
+    if (fx != null) {
+      findFixingDays(fx);
+    }
     List<BatchResult> results = new ArrayList<>();
     Set<String> supplied = new HashSet<>();
     Set<String> names = new HashSet<>();
@@ -217,7 +229,19 @@ public final class BatchValidator {
       checkCopies(results);
     }
     checkAcrossFiles();
-    return new ValidationResult(manifest, calendar, mandate, results, excluded, problems);
+    return new ValidationResult(manifest, calendar, mandate, fx, results, excluded, problems);
+  }
+
+  private void findFixingDays(FxPolicies policies) {
+    for (LocalDate session : List.of(manifest.openingSession(), manifest.closingSession())) {
+      try {
+        fixingDays.put(session, policies.of(session, manifest).fixingDay(session));
+      } catch (InvalidInputException e) {
+        report(Code.NO_FX_FIXING, manifest.batches().stream()
+            .filter(b -> b.role() == Role.FX && b.session().equals(session)).map(BatchManifest::file).findFirst()
+            .orElse(null), e.getMessage());
+      }
+    }
   }
 
   private void requireSupplied(Role role, Set<String> supplied) {
@@ -279,6 +303,10 @@ public final class BatchValidator {
             + batch.exportedBy() + ", before the session of "
             + batch.session() + " closed at " + close + ". Export it again after the close");
       }
+    }
+    if (fx != null && batch.role() == Role.FX && (opening || closing)
+        && !batch.producingSystem().equals(fx.of(batch.session(), manifest).producingSystem())) {
+      report(Code.POLICY_MISMATCH, file, "The FX policy takes rates from another system");
     }
     if (batch.original() == null && !batch.mappingVersion().equals(CANONICAL_MAPPING)) {
       report(Code.UNSUPPORTED_MAPPING, file, "Only mapping " + CANONICAL_MAPPING + " is supported");
@@ -511,7 +539,7 @@ public final class BatchValidator {
     cells.expect("currency", "USD");
     cells.positive("raw_close");
     cells.text("source_id");
-    Instant observed = checkObservation(batch, cells, calendar.zone()).observed();
+    Instant observed = checkObservation(batch, cells, calendar.zone(), batch.session()).observed();
     if (observed != null && calendar.closes().containsKey(batch.session())
         && observed.isBefore(calendar.closeOf(batch.session()))
         && LocalDate.ofInstant(observed, calendar.zone()).equals(batch.session())) {
@@ -528,14 +556,16 @@ public final class BatchValidator {
     checkSession(batch, cells, "session_date");
     cells.positive("rate");
     String source = cells.text("source_id");
-    Observation times = checkObservation(batch, cells, calendar.fxFixingZone());
+    ZoneId zone = fx == null ? calendar.fxFixingZone() : fx.of(batch.session(), manifest).fixingZone();
+    LocalDate day = fx == null ? batch.session() : fixingDays.get(batch.session());
+    Observation times = checkObservation(batch, cells, zone, day);
     boolean euroBase = cells.expect("base_ccy", "EUR");
     String quote = cells.row().values().get("quote_ccy");
     if (!FX_QUOTES.contains(quote)) {
       cells.report(Code.UNSUPPORTED_VALUE, "quote_ccy", "Only USD and GBP are supported");
     } else if (euroBase && checkUnique(batch, cells, "quote_ccy", quote) && source != null
         && times.available() != null && times.observed() != null
-        && LocalDate.ofInstant(times.observed(), calendar.fxFixingZone()).equals(batch.session())) {
+        && LocalDate.ofInstant(times.observed(), zone).equals(day)) {
       fixings.add(new Fixing(cells, batch.session(), source, times));
     }
   }
@@ -581,8 +611,11 @@ public final class BatchValidator {
     return unique;
   }
 
-  /** The observation must belong to its session and have been available by the cutoff. */
-  private Observation checkObservation(BatchManifest batch, RowReader cells, ZoneId zone) {
+  /**
+   * The observation must be of the expected day and have been available by the cutoff. That is the session or, for rates
+   * on a day without a fixing, an earlier one. It is null if there is none, which has been reported.
+   */
+  private Observation checkObservation(BatchManifest batch, RowReader cells, ZoneId zone, @Nullable LocalDate expected) {
     Instant observed = cells.instant("observed_at");
     Instant available = cells.instant("available_at");
     if (available != null && available.isAfter(manifest.knowledgeCutoff())) {
@@ -599,10 +632,15 @@ public final class BatchValidator {
       cells.report(Code.INVALID_VALUE, "available_at", "Available before it was observed");
     }
     LocalDate day = LocalDate.ofInstant(observed, zone);
-    if (day.isBefore(batch.session())) {
-      cells.report(Code.STALE_OBSERVATION, "observed_at", "Observed on an earlier date than its session");
-    } else if (day.isAfter(batch.session())) {
-      cells.report(Code.FUTURE_OBSERVATION, "observed_at", "Observed on a later date than its session");
+    boolean carried = expected != null && !expected.equals(batch.session());
+    if (expected != null && day.isBefore(expected)) {
+      cells.report(Code.STALE_OBSERVATION, "observed_at", carried
+          ? "Observed before " + expected + ", the last day with a fixing"
+          : "Observed on an earlier date than its session");
+    } else if (expected != null && day.isAfter(expected)) {
+      cells.report(Code.FUTURE_OBSERVATION, "observed_at", carried
+          ? "Nothing was fixed on that day. The session uses the rates of " + expected
+          : "Observed on a later date than its session");
     }
     return new Observation(observed, available);
   }
@@ -659,7 +697,9 @@ public final class BatchValidator {
         comparable &= !differences.contains("observed_at");
       }
     }
-    if (comparable) {
+    if (fx != null) {
+      List.of(opening, closing).forEach(pair -> checkFixingTime(fx, pair));
+    } else if (comparable) {
       ZoneId zone = calendar.fxFixingZone();
       LocalTime before = LocalTime.ofInstant(opening.getFirst().times().observed(), zone);
       LocalTime now = LocalTime.ofInstant(closing.getFirst().times().observed(), zone);
@@ -667,6 +707,21 @@ public final class BatchValidator {
         closing.getFirst().cells().report(Code.FX_FIXING_MISMATCH, "observed_at", "Fixed at " + now + " in " + zone
             + ", but the opening rates at " + before + ". Both sessions must use the same fixing time");
       }
+    }
+  }
+
+  /** Once for both rates, and not for a pair that differs, because that one is already reported. */
+  private void checkFixingTime(FxPolicies policies, List<Fixing> pair) {
+    if (pair.isEmpty() || pair.size() == 2 && !pair.get(0).times().observed().equals(pair.get(1).times().observed())) {
+      return;
+    }
+    Fixing rate = pair.getFirst();
+    FxPolicy policy = policies.of(rate.session(), manifest);
+    if (!policy.isInWindow(rate.times().observed(), fixingDays.get(rate.session()))) {
+      rate.cells().report(Code.FX_FIXING_MISMATCH, "observed_at", "Fixed at "
+          + LocalTime.ofInstant(rate.times().observed(), policy.fixingZone()) + " in " + policy.fixingZone()
+          + ". The FX policy takes the rates of " + policy.fixingTime() + ", give or take "
+          + policy.window().toMinutes() + " minutes");
     }
   }
 

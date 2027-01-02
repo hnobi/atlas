@@ -13,6 +13,8 @@ public record Methods(List<Method> known) {
   /** The method of a book that has not changed to a newer one, and of files outside a book. */
   public static final int FIRST = 1;
   public static final Methods RELEASED = new Methods(List.of(new MethodOne(), new MethodTwo()));
+  /** With the method that is being built. Only tests use it, because runs stored under a draft would not last. */
+  public static final Methods DRAFT = new Methods(List.of(new MethodOne(), new MethodTwo(), new MethodThree()));
 
   public Methods {
     known = List.copyOf(known);

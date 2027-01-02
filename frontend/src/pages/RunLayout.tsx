@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router'
 import { api, type Book, type RunDetail } from '../api/client'
 import { useBook } from '../App'
-import { digits, money, pollDelay, reviewState, riskState, runState, toPercent, utc } from '../format'
+import { digits, money, pollDelay, reviewState, riskState, runState, toPercent, utc, words } from '../format'
 import { keys, useSubject } from '../session'
 import { Badge, Fact, Failure, Loading, PageTitle } from '../ui'
 import { TimingFacts } from './Timing'
@@ -156,6 +156,7 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
           <Link to={`/books/${book.id}/runs/${run.id}?driver=FLOWS`}>See its row</Link>
         </p>
       ))}
+      <RateNotes of={run.currencies} />
       {breaches.map((e) => (
         <p key={e.id} className="notice warn">
           <strong>Limit breach.</strong> {e.instrumentId} is {e.actualPct}% of the book against a limit of{' '}
@@ -164,6 +165,31 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
             ? 'A reviewer acknowledged it, which does not waive it.'
             : 'A reviewer must acknowledge it.'}{' '}
           <Link to="risk">See the exact excess</Link>
+        </p>
+      ))}
+    </>
+  )
+}
+
+/** Nothing here is a mistake. It is what a reviewer should know before trusting the currency effect. */
+function RateNotes({ of }: { of: RunDetail['currencies'] }) {
+  return (
+    <>
+      {of?.carriedRates.map((r) => (
+        <p key={`${r.session} ${r.currency}`} className="notice">
+          <strong>Older exchange rate.</strong> The session of {r.session} uses the {r.currency} rate of {r.fixedOn},{' '}
+          {r.ageDays} {r.ageDays === 1 ? 'day' : 'days'} old, because nothing was fixed on {r.session}.
+        </p>
+      ))}
+      {of?.lateRates.map((r) => (
+        <p key={`${r.session} ${r.currency}`} className="notice">
+          <strong>Late exchange rate.</strong> The {r.currency} rate for {r.session} was published {r.publishedAfter}.
+        </p>
+      ))}
+      {of?.policyChanges.map((c) => (
+        <p key={c.setting} className="notice">
+          <strong>FX policy changed.</strong> {words(c.setting)} was {c.before} at the opening and is {c.after} at the
+          close. Part of the currency effect can come from that, and the files cannot say how much.
         </p>
       ))}
     </>

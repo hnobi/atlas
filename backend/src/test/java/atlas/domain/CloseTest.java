@@ -110,8 +110,9 @@ class CloseTest {
     assertTrue(Reconciliation.unexplained(explaining("100", "100.010001")).isPresent());
   }
 
-  private static Attribution explaining(String pnl, String market) {
-    return new Attribution(d(pnl), d(market), d("0"), d("0"), d("0"), d("0"), d("0"), d("0"));
+  private static BaseFigures explaining(String pnl, String market) {
+    return new BaseFigures(Currency.GBP, d("1"), d("1"), d("0"),
+        new Attribution(d(pnl), d(market), d("0"), d("0"), d("0"), d("0"), d("0"), d("0")));
   }
 
   @Test

@@ -35,6 +35,7 @@ When a ticket is finished, its behaviour moves into documents 01 to 06 in the sa
 | [Performance](15-performance.md) | What is measured, and how |
 | [Definition of done](16-definition-of-done.md) | For a ticket, a stage and a release |
 | [Research](17-research.md) | What comparable platforms and providers publish, with dates |
+| [FX policy](18-fx-policy.md) | Which exchange rate counts under method 3, with worked examples. Draft of method 3 |
 
 ## Words used throughout
 

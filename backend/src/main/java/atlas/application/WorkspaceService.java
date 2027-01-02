@@ -481,7 +481,7 @@ public final class WorkspaceService {
                   u.file().sha256(), u.read().rowsSent(), u.read().mappingSha256(), u.read().instruments())));
         });
     return new Draft(w, new RunManifest(RunManifest.GENERATED, book.organisation(), book.name(), opening, closing, cutoff, "calendar.json",
-        calendar.file().sha256(), "policy.json", policySha256, batches).write(), files);
+        calendar.file().sha256(), "policy.json", policySha256, null, batches).write(), files);
   }
 
   /** As precise as the database and every other clock here. */

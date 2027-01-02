@@ -5,12 +5,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 
 /** The complete result of one run. The statuses are derived from the findings, so they cannot disagree. */
 public record CloseResult(
     Book book,
     Policy policy,
     Valuation valuation,
+    @Nullable CurrencyValuation currencies,
     ExternalValuation external,
     boolean openingChecked,
     List<Finding> findings,
@@ -23,7 +25,12 @@ public record CloseResult(
   public CloseResult withSharedValuation() {
     ExternalValuation shared =
         new ExternalValuation(external.bookValue(), external.netFlow(), external.pnl(), true);
-    return new CloseResult(book, policy, valuation, shared, openingChecked, findings, stressedGbp);
+    return new CloseResult(book, policy, valuation, currencies, shared, openingChecked, findings, stressedGbp);
+  }
+
+  /** What the run reports in the base currency. */
+  public BaseFigures figures() {
+    return currencies == null ? valuation.figures() : currencies.figures();
   }
 
   public DataStatus dataStatus() {

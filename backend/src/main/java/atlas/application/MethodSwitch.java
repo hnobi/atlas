@@ -14,6 +14,7 @@ import atlas.ingestion.Problem;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,8 +25,12 @@ import java.util.UUID;
 
 /** Lets a book use a newer method from a session on, and shows beforehand what it would say about past sessions. */
 public final class MethodSwitch {
-  /** Fields that say who made a report or that a newer method calls by another name, and not what it found. */
-  private static final Set<String> NOT_COMPARED = Set.of("build_version", "residual_gbp");
+  /**
+   * Fields that say who made a report or that a newer method calls by another name, and not what it found. A trial may add
+   * FX policies to the manifest, which changes its checksum and its cutoff.
+   */
+  private static final Set<String> NOT_COMPARED = Set.of("build_version", "residual_gbp", "input_sha256",
+      "knowledge_cutoff");
 
   private final Database database;
   private final RunService runs;
@@ -49,6 +54,12 @@ public final class MethodSwitch {
       Optional<LocalDate> start = MethodStore.start(c, book.bookId(), method);
       require(start.isEmpty() || !firstSession.isAfter(start.get()), "This book uses method " + method
           + " from " + start.orElse(null) + " on. The start can only move to an earlier session");
+      if (runs.methods().choose(method).needsFxPolicy()) {
+        LocalDate opening = calendar.before(firstSession).orElseThrow(
+            () -> new InvalidInputException("The calendar of this book has no session before the first one"));
+        require(ReferenceStore.rules(c, book.bookId()).fxInForce(opening, Instant.now()).isPresent(),
+            "Method " + method + " needs an FX policy that applied on " + opening + ", when its first session opens");
+      }
       if (start.isEmpty() || firstSession.isBefore(start.get())) {
         MethodStore.insert(c, book, method, firstSession);
       }
