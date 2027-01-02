@@ -4,23 +4,28 @@ import static atlas.domain.InvalidInputException.require;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * A book in several currencies. Everything is added up within a currency and translated once, at the end. This is the
  * calculation of method 3. Valuation is that of methods 1 and 2, which never changes again. For a book in dollars
  * both give the same. See docs/spec/03-methodology.md.
  */
-public record CurrencyValuation(List<Local> currencies, FxRates openingFx, FxRates closingFx) {
+public record CurrencyValuation(List<Local> currencies, FxRates openingFx, FxRates closingFx)
+    implements Calculation {
 
   /** One currency before any exchange rate. */
   public record Local(Currency currency, Ledger ledger, BigDecimal opening, BigDecimal closing, BigDecimal market,
-      BigDecimal execution) {}
+      BigDecimal execution, List<LocalHolding> holdings) {}
+
+  public record LocalHolding(String instrumentId, BigDecimal units, BigDecimal value, BigDecimal contribution) {}
 
   /** What a change of the exchange rate did to the value that was there at the opening. */
   public record Effect(Money opening, Money effect) {}
@@ -51,28 +56,76 @@ public record CurrencyValuation(List<Local> currencies, FxRates openingFx, FxRat
     Map<String, BigDecimal> units = new LinkedHashMap<>();
     BigDecimal opening = book.openingCash();
     BigDecimal market = BigDecimal.ZERO;
+    Map<String, BigDecimal> contributions = new HashMap<>();
     for (Instrument i : book.instruments()) {
       instruments.put(i.id(), i);
       units.put(i.id(), i.openingUnits());
       opening = opening.add(i.openingUnits().multiply(i.openingPrice()));
-      market = market.add(i.openingUnits().multiply(i.closingPrice().subtract(i.openingPrice())));
+      BigDecimal move = i.openingUnits().multiply(i.closingPrice().subtract(i.openingPrice()));
+      market = market.add(move);
+      contributions.put(i.id(), move);
     }
     // First, because it refuses an event for an instrument that the book does not have.
     Ledger ledger = Journal.replay(book.openingCash(), units, book.events());
     BigDecimal execution = BigDecimal.ZERO;
     for (Event event : book.events()) {
-      if (event instanceof Event.Trade t) {
-        execution = execution.add(
-            t.units().multiply(instruments.get(t.instrumentId()).closingPrice().subtract(t.price())));
+      switch (event) {
+        case Event.Flow f -> { } // A contribution, not a result.
+        case Event.Trade t -> {
+          BigDecimal versusClose = t.units().multiply(instruments.get(t.instrumentId()).closingPrice().subtract(t.price()));
+          execution = execution.add(versusClose);
+          contributions.merge(t.instrumentId(), versusClose.subtract(t.fee()), BigDecimal::add);
+        }
+        case Event.Income i -> contributions.merge(i.instrumentId(), i.amount(), BigDecimal::add);
+        case Event.CashEntry e -> {
+          if (e.instrumentId() != null) {
+            contributions.merge(e.instrumentId(), e.amount(), BigDecimal::add);
+          }
+        }
       }
     }
     BigDecimal closing = ledger.cash();
+    List<LocalHolding> holdings = new ArrayList<>();
     for (Map.Entry<String, BigDecimal> held : ledger.units().entrySet()) {
-      closing = closing.add(held.getValue().multiply(instruments.get(held.getKey()).closingPrice()));
+      BigDecimal value = held.getValue().multiply(instruments.get(held.getKey()).closingPrice());
+      closing = closing.add(value);
+      holdings.add(new LocalHolding(held.getKey(), held.getValue(), value, contributions.get(held.getKey())));
     }
-    return new Local(book.currency(), ledger, opening, closing, market, execution);
+    return new Local(book.currency(), ledger, opening, closing, market, execution, holdings);
   }
 
+  /**
+   * The units of every currency, with the cash of the only one that has any. A book has one cash balance until files can
+   * state several.
+   */
+  @Override
+  public Ledger ledger() {
+    List<Ledger> moving = currencies.stream().map(Local::ledger).filter(l -> Stream.of(l.cash(), l.netFlow(), l.income(),
+        l.fees(), l.interest(), l.taxes()).anyMatch(a -> a.signum() != 0)).toList();
+    require(moving.size() <= 1, "Cash in two currencies cannot be one balance");
+    Ledger cash = moving.isEmpty() ? currencies.getFirst().ledger() : moving.getFirst();
+    Map<String, BigDecimal> units = new LinkedHashMap<>();
+    currencies.forEach(l -> units.putAll(l.ledger().units()));
+    return new Ledger(cash.cash(), units, cash.netFlow(), cash.income(), cash.fees(), cash.interest(), cash.taxes());
+  }
+
+  @Override
+  public List<Holding> translatedHoldings() {
+    return currencies.stream().flatMap(l -> l.holdings().stream().map(h -> {
+      Money value = new Money(h.value(), l.currency());
+      Money contribution = new Money(h.contribution(), l.currency());
+      return new Holding(h.instrumentId(), h.units(), value, contribution, value.in(closingFx).amount(),
+          contribution.in(closingFx).amount());
+    })).toList();
+  }
+
+  @Override
+  public BigDecimal stressed(Shocks shocks) {
+    return Stress.explain(currencies.stream().filter(l -> l.closing().signum() != 0).map(l -> new Stress.Part(l.currency(),
+        l.ledger().cash(), l.closing().subtract(l.ledger().cash()))).toList(), closingFx, shocks).stressedGbp();
+  }
+
+  @Override
   public BaseFigures figures() {
     BigDecimal opening = sum(Local::opening, openingFx);
     BigDecimal closing = sum(Local::closing, closingFx);

@@ -94,14 +94,14 @@ function Drivers({ bridge, rateGap }: { bridge: Bridge; rateGap: RunDetail['rate
   const selected = params.get('driver')
   const known = selected === 'FLOWS' || bridge.drivers.some((d) => d.name === selected)
   const select = (name: string) => setParams(name === selected ? {} : { driver: name }, { replace: true })
-  const row = (name: string, label: string, usd: string | undefined, gbp: string) => (
+  const row = (name: string, label: string, usd: string | undefined, gbp: string, without = 'None') => (
     <tr key={name} className={name === selected ? 'selected' : undefined}>
       <th scope="row">
         <button type="button" className="plain-button" aria-expanded={name === selected} onClick={() => select(name)}>
           {label}
         </button>
       </th>
-      <td className="number">{usd === undefined ? 'None' : money(usd, '$', true)}</td>
+      <td className="number">{usd === undefined ? without : money(usd, '$', true)}</td>
       <td className="number">{money(gbp, '£', true)}</td>
     </tr>
   )
@@ -120,7 +120,7 @@ function Drivers({ bridge, rateGap }: { bridge: Bridge; rateGap: RunDetail['rate
             </tr>
           </thead>
           <tbody>
-            {bridge.drivers.map((d) => row(d.name, words(d.name), d.usd, d.gbp))}
+            {bridge.drivers.map((d) => row(d.name, words(d.name), d.usd, d.gbp, d.name === 'CURRENCY' ? 'None' : 'Several currencies'))}
             <tr>
               <th scope="row">Display rounding</th>
               <td />
@@ -195,7 +195,7 @@ function Lines({ driver }: { driver: string }) {
               <tr>
                 <th scope="col">Entry</th>
                 <th scope="col">Calculation</th>
-                <th scope="col" className="number">In USD</th>
+                <th scope="col" className="number">In its currency</th>
                 <th scope="col" className="number">In GBP</th>
                 <th scope="col">Source</th>
               </tr>
@@ -205,7 +205,7 @@ function Lines({ driver }: { driver: string }) {
                 <tr key={l.label}>
                   <th scope="row">{l.label}</th>
                   <td>{l.calculation}</td>
-                  <td className="number">{l.usd === undefined ? 'None' : money(l.usd, '$', true)}</td>
+                  <td className="number">{l.local === undefined ? 'None' : <Amount of={{ amount: l.local, currency: l.currency }} signed />}</td>
                   <td className="number">{money(l.gbp, '£', true)}</td>
                   <td>
                     <Sources sources={l.sources} />

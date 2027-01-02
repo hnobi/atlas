@@ -214,7 +214,7 @@ const detail = (id: string, changes = {}) => ({
   ...run('ana'), id, data: 'READY_FOR_REVIEW', risk: 'CLEAR', review: 'DRAFT', currency: 'GBP', openingValue: '100.00',
   netFlow: '0.00', closingValue: '90.00', pnl: '-10.00', externalValuation: 'UNVERIFIED', exceptions: [], largeFlows: [], independence: [], unstated: [], replacedRates: [], ...changes,
 })
-const line = { label: 'fill-9', calculation: '1 × (2 − 3)', usd: '-1.00', gbp: '-0.80', sources: [{ file: 'activity.csv', row: 4, line: 5 }] }
+const line = { label: 'fill-9', calculation: '1 × (2 − 3)', usd: '-1.00', local: '-1.00', currency: 'USD', gbp: '-0.80', sources: [{ file: 'activity.csv', row: 4, line: 5 }] }
 const bridge = {
   timeZone: 'America/New_York', openingClose: '2025-01-02T21:00:00Z', closingClose: '2025-01-03T21:00:00Z',
   openingUsd: '125', openingGbp: '100.00', netFlowUsd: '0', netFlowGbp: '0.00',
@@ -268,7 +268,7 @@ test('fees, taxes and interest have lines of their own, and a large flow is poin
     { name: 'FEES', usd: '-6.00', gbp: '-4.84' },
     { name: 'TAXES', usd: '-1.50', gbp: '-1.21' },
   ]
-  const flow = { ...line, label: 'out-1', calculation: '-4000', usd: '-4000', gbp: '-3223.34' }
+  const flow = { ...line, label: 'out-1', calculation: '-4000', usd: '-4000', local: '-4000', gbp: '-3223.34' }
   serve({
     ...books, [at('r1')]: detail('r1', { method: 2, largeFlows: [{ eventId: 'out-1', amountUsd: '-4000', openingPct: '-11.63' }] }),
     [at('r1/bridge')]: { ...bridge, drivers }, [at('r1/bridge/lines')]: { items: [flow] },
@@ -313,6 +313,42 @@ test('old rates, late rates and another FX policy are pointed out, and each curr
   await screen.findByRole('region', { name: 'Drivers of the P&L' })
   expect(screen.queryByText('Effect of each currency')).toBeNull()
   expect(screen.queryByText('Older exchange rate.')).toBeNull()
+})
+
+test('a price in pence is shown as quoted and as the pounds that were used', async () => {
+  const source = { file: 'prices.csv', row: 2, line: 3 }
+  const quote = { observedAt: '2025-01-03T16:30:00Z', availableAt: '2025-01-03T17:00:00Z', sourceId: 'px', source }
+  const stated = { amount: '200', source, file: 'positions.csv', producingSystem: 'Bank' }
+  const share = {
+    instrumentId: 'L1', symbol: 'UKS', units: '200', priceUsd: '3.23', valueUsd: '645.29', valueGbp: '520.00', weightPct: '1.79',
+    localDriversGbp: '20.00', overLimit: false, currency: 'GBP', price: '2.60', value: '520.00',
+  }
+  serve({
+    ...books, [at('r1')]: detail('r1'), [at('r1/holdings')]: { items: [share] },
+    [at('r1/bridge')]: { ...bridge, drivers: [{ name: 'MARKET', gbp: '8.06' }, { name: 'CURRENCY', gbp: '2.00' }] },
+    [at('r1/bridge/lines')]: { items: [
+      { label: 'L1', calculation: '200 × (2.60 − 2.50)', gbp: '20.00', local: '20.00', currency: 'GBP', sources: [source] }] },
+    [at('r1/instruments/L1')]: {
+      instrumentId: 'L1', symbol: 'UKS', venue: 'XLON', opening: stated, reported: stated, expected: '200', difference: '0',
+      openingPrice: { ...quote, price: '250', unit: 'GBX', scaledPrice: '2.50', currency: 'GBP' },
+      closingPrice: { ...quote, price: '2.60', unit: 'GBP', scaledPrice: '2.60', currency: 'GBP' },
+      rates: [{ ...quote, session: '2025-01-03', currency: 'USD', perEuro: '1.0299' }], steps: [], value: '520.00', currency: 'GBP',
+      valueUsd: '645.29', valueGbp: '520.00', weightPct: '1.79', localPnlUsd: '24.82', localPnlGbp: '20.00',
+    },
+  })
+  open('/books/a/runs/r1/holdings')
+  expect(await screen.findByRole('row', { name: /^UKS L1 200 .* £2\.60 £520\.00 1\.79%/ })).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: 'UKS' }))
+  const drawer = within(await screen.findByRole('dialog', { name: 'L1' }))
+  expect(await drawer.findByRole('row', { name: /^Opening price 250 GBX, which is £2\.50 2025-01-03/ })).toBeTruthy()
+  expect(drawer.getByRole('row', { name: /^Closing price £2\.60 2025-01-03/ })).toBeTruthy()
+  expect(drawer.getByRole('row', { name: /^USD per EUR, 2025-01-03 1\.0299/ })).toBeTruthy()
+  expect(drawer.getByText('Value', { selector: 'dt' }).nextElementSibling?.textContent).toBe('£520.00')
+  cleanup()
+  open('/books/a/runs/r1?driver=MARKET')
+  expect(await screen.findByRole('row', { name: /^L1 200 × \(2\.60 − 2\.50\) \+£20\.00 \+£20\.00/ })).toBeTruthy()
+  expect(screen.getByRole('row', { name: 'Market Several currencies +£8.06' })).toBeTruthy()
+  expect(screen.getByRole('row', { name: 'Currency None +£2.00' })).toBeTruthy()
 })
 
 test('registered sources say how independent each check is, and what has changed since', async () => {
@@ -588,7 +624,7 @@ test('a slow answer for one run never appears under another', async () => {
 test('closing the drawer returns to the list, and sorting keeps the keyboard where it was', async () => {
   const holding = {
     instrumentId: 'I1', symbol: 'ONE', units: '5', priceUsd: '2', valueUsd: '10', valueGbp: '8.00', weightPct: '50.00',
-    localDriversGbp: '0.00', overLimit: false,
+    localDriversGbp: '0.00', overLimit: false, currency: 'USD', price: '2', value: '10',
   }
   const server = serve({
     ...books, [at('r1')]: detail('r1'), [at('r1/bridge')]: bridge, [at('r1/holdings')]: { items: [holding] },

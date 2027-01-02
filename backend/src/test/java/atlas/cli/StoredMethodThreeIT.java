@@ -14,6 +14,7 @@ import atlas.application.Methods;
 import atlas.application.RefusedException;
 import atlas.application.RunService;
 import atlas.domain.InvalidInputException;
+import atlas.domain.Shocks;
 import atlas.ingestion.InputFiles;
 import atlas.ingestion.SourceFile;
 import atlas.ingestion.ValidationResult;
@@ -25,12 +26,17 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 /** Runs of the draft of method 3 that went through the database. */
@@ -87,6 +93,68 @@ class StoredMethodThreeIT extends ApiTestBase {
     JsonNode report = JSON.readTree(draft().result(monday).report());
     assertEquals("VERIFIED", report.get("inputs").get("opening_book").asText());
     assertEquals("READY_FOR_REVIEW", report.get("status").asText());
+  }
+
+  /**
+   * 200 London shares are quoted at 260 pence on Friday and at 2.60 pounds when Monday opens. That is no difference. The
+   * same number in pence would be one.
+   */
+  @Test
+  void aPriceInPenceIsKeptAsMoneyForTheNextSession() throws Exception {
+    share(dir, "2025-01-02", "GBX,250", "2025-01-03", "GBX,260");
+    share(nextDay, "2025-01-03", "GBP,2.60", "2025-01-06", "GBP,2.70");
+    UUID friday = friday();
+    assertEquals(List.of("GB-SHARE GBP 2.60", "US0378331005 USD 243.36"), texts("select instrument_id || ' ' || currency "
+        + "|| ' ' || closing_price from holding_result where closing_price_usd is null order by 1"));
+    sql("alter table holding_result disable trigger all");
+    for (String wrong : List.of("currency = null", "closing_price = null", "closing_price_usd = 1", "currency = 'GBp'")) {
+      assertThrows(SQLException.class, () -> sql("update holding_result set " + wrong), wrong);
+    }
+    pinned(nextDay, "one.json", "one.json");
+    JsonNode report = JSON.readTree(draft().result(calculated(draft(), nextDay)).report());
+    assertEquals(List.of("VERIFIED", "READY_FOR_REVIEW"),
+        List.of(report.get("inputs").get("opening_book").asText(), report.get("status").asText()), report.toString());
+    JsonNode stored = JSON.readTree(draft().result(friday).report());
+    assertEquals("29005.16", stored.get("closing_gbp").asText());
+    // The same shock as in the policy, calculated from the stored holdings and not from the files.
+    JsonNode shocks = stored.get("shocks");
+    Shocks same = new Shocks(new BigDecimal(shocks.get("equity").asText()), new BigDecimal(shocks.get("usd").asText()));
+    String stressed = Database.from(environment).inTransaction(c ->
+        RunStore.closingBook(c, friday).orElseThrow().stress(same).stressedGbp().setScale(2, RoundingMode.HALF_EVEN).toPlainString());
+    assertEquals(stored.get("stressed_gbp").asText(), stressed);
+  }
+
+  private static void share(Path set, String opening, String before, String closing, String now) throws IOException {
+    append(set, "INSTRUMENTS", closing, "instrument_id=GB-SHARE,symbol=UKS,venue=XLON,currency=GBP,price_unit=GBX,valid_from=2020-01-01");
+    append(set, "OPENING_POSITIONS", opening, "as_of=" + opening + ",instrument_id=GB-SHARE,units=200");
+    append(set, "CONTROL_POSITIONS", closing, "as_of=" + closing + ",instrument_id=GB-SHARE,units=200");
+    for (String[] price : List.of(new String[] {opening, before}, new String[] {closing, now})) {
+      String[] quote = price[1].split(",");
+      append(set, "PRICES", price[0], "instrument_id=GB-SHARE,session_date=" + price[0] + ",observed_at=" + price[0]
+          + "T16:00:00-05:00,available_at=" + price[0] + "T18:00:00-05:00,currency=" + quote[0] + ",raw_close=" + quote[1]
+          + ",source_id=px");
+    }
+  }
+
+  /** Adds one row to the file of a role and session, whatever the order of its columns. */
+  private static void append(Path set, String role, String session, String cells) throws IOException {
+    ObjectNode manifest = (ObjectNode) JSON.readTree(set.resolve("manifest.json").toFile());
+    Map<String, String> row = Arrays.stream(cells.split(",")).map(c -> c.split("=", 2))
+        .collect(Collectors.toMap(c -> c[0], c -> c[1]));
+    for (JsonNode batch : manifest.get("batches")) {
+      if (batch.get("role").asText().equals(role) && batch.get("session").asText().equals(session)) {
+        Path file = set.resolve(batch.get("file").asText());
+        String text = Files.readString(file);
+        String more = text + Arrays.stream(text.lines().findFirst().orElseThrow().split(",")).map(c -> row.getOrDefault(c, ""))
+            .collect(Collectors.joining(",")) + "\n";
+        Files.writeString(file, more);
+        ((ObjectNode) batch).put("sha256", sha256(more.getBytes(StandardCharsets.UTF_8)))
+            .put("row_count", batch.get("row_count").asInt() + 1);
+        JSON.writeValue(set.resolve("manifest.json").toFile(), manifest);
+        return;
+      }
+    }
+    throw new AssertionError(role + " " + session);
   }
 
   /** The first session of method 3 opens from a run that has no FX policy. */

@@ -63,12 +63,17 @@ class CurrencyValuationTest {
     assertEquals(c.get("effects").size(), v.effects().size());
     v.effects().forEach(e -> assertNumber(c.get("effects").get(e.opening().currency().code()).asText(),
         e.effect().amount(), "effect of " + e.opening().currency()));
+    assertEquals(c.get("holdings").size(), v.translatedHoldings().size());
+    v.translatedHoldings().forEach(h -> {
+      assertNumber(c.get("holdings").get(h.instrumentId()).get(0).asText(), h.baseValue(), "value of " + h.instrumentId());
+      assertNumber(c.get("holdings").get(h.instrumentId()).get(1).asText(), h.baseContribution(), h.instrumentId());
+    });
   }
 
   private static CurrencyBook book(String currency, JsonNode part) {
     List<Instrument> instruments = new ArrayList<>();
     part.get("holdings").forEach(
-        h -> instruments.add(new Instrument(h.get(0).asText(), d(h.get(1)), d(h.get(2)), d(h.get(3)))));
+        h -> instruments.add(new Instrument(h.get(0).asText(), new Currency(currency), d(h.get(1)), d(h.get(2)), d(h.get(3)))));
     List<Event> events = new ArrayList<>();
     for (JsonNode e : part.get("events")) {
       String id = "e" + events.size();
@@ -166,7 +171,8 @@ class CurrencyValuationTest {
     FxRates rates = ecb(Currency.GBP, OPENING, "1.1", "0.85");
     assertThrows(InvalidInputException.class,
         () -> CurrencyValuation.calculate(List.of(cash("USD", "1"), cash("USD", "2")), rates, rates));
-    CurrencyBook inPounds = new CurrencyBook(Currency.GBP, d("1"), shares("1", "1").instruments(), List.of());
+    CurrencyBook inPounds = new CurrencyBook(Currency.GBP, d("1"),
+        List.of(new Instrument("A", Currency.GBP, d("1"), d("1"), d("1"))), List.of());
     assertThrows(InvalidInputException.class,
         () -> CurrencyValuation.calculate(List.of(shares("1", "1"), inPounds), rates, rates));
     assertThrows(InvalidInputException.class, () -> CurrencyValuation.calculate(List.of(cash("USD", "1")), rates,

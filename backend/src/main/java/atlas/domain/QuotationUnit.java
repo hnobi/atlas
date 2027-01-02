@@ -14,6 +14,11 @@ public record QuotationUnit(String code, Currency currency, BigDecimal perUnit) 
     require(perUnit.signum() > 0, "A quotation unit must be worth more than nothing");
   }
 
+  /** GBX or the code of a currency, as files write it. */
+  public static QuotationUnit named(String code) {
+    return code.equals(GBX.code()) ? GBX : of(new Currency(code));
+  }
+
   /** Prices in the currency itself. */
   public static QuotationUnit of(Currency currency) {
     return new QuotationUnit(currency.code(), currency, BigDecimal.ONE);

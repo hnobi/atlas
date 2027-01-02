@@ -11,8 +11,7 @@ import org.jspecify.annotations.Nullable;
 public record CloseResult(
     Book book,
     Policy policy,
-    Valuation valuation,
-    @Nullable CurrencyValuation currencies,
+    Calculation calculation,
     ExternalValuation external,
     boolean openingChecked,
     List<Finding> findings,
@@ -25,12 +24,17 @@ public record CloseResult(
   public CloseResult withSharedValuation() {
     ExternalValuation shared =
         new ExternalValuation(external.bookValue(), external.netFlow(), external.pnl(), true);
-    return new CloseResult(book, policy, valuation, currencies, shared, openingChecked, findings, stressedGbp);
+    return new CloseResult(book, policy, calculation, shared, openingChecked, findings, stressedGbp);
   }
 
   /** What the run reports in the base currency. */
   public BaseFigures figures() {
-    return currencies == null ? valuation.figures() : currencies.figures();
+    return calculation.figures();
+  }
+
+  /** Null for methods 1 and 2, which know dollars only. */
+  public @Nullable CurrencyValuation currencies() {
+    return calculation instanceof CurrencyValuation c ? c : null;
   }
 
   public DataStatus dataStatus() {
@@ -51,7 +55,8 @@ public record CloseResult(
 
   /** Whether the opening book is the previous verified close. */
   public CheckStatus openingStatus() {
-    return status(openingChecked, f -> f instanceof Finding.Opening || f instanceof Finding.PreviousClose);
+    return status(openingChecked, f -> f instanceof Finding.Opening
+        || f instanceof Finding.OpeningCurrency || f instanceof Finding.PreviousClose);
   }
 
   private CheckStatus status(boolean checked, Predicate<Finding> isBreak) {
@@ -63,12 +68,16 @@ public record CloseResult(
 
   public ClosingBook closingBook() {
     Map<String, BigDecimal> prices = new HashMap<>();
-    book.instruments().forEach(i -> prices.put(i.id(), i.closingPrice()));
-    return new ClosingBook(book.end(), dataStatus() == DataStatus.READY_FOR_REVIEW, valuation.ledger().cash(),
-        valuation.ledger().units(), prices, book.closingFx());
+    Map<String, Currency> currencies = new HashMap<>();
+    book.instruments().forEach(i -> {
+      prices.put(i.id(), i.closingPrice());
+      currencies.put(i.id(), i.currency());
+    });
+    return new ClosingBook(book.end(), dataStatus() == DataStatus.READY_FOR_REVIEW,
+        calculation.ledger().cash(), calculation.ledger().units(), prices, currencies, book.closingFx());
   }
 
   public BigDecimal scenarioChangeGbp() {
-    return stressedGbp.subtract(valuation.closingGbp());
+    return stressedGbp.subtract(figures().closing());
   }
 }

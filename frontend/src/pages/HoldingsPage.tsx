@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
 import { api, type Holding, type HoldingOrder } from '../api/client'
 import { digits, money } from '../format'
-import { Answer, Badge, Loading, PageTitle, TableBox } from '../ui'
+import { Amount, Answer, Badge, Loading, PageTitle, TableBox } from '../ui'
 import { useRun } from './RunLayout'
 import { InstrumentTrace } from './Trace'
 import { More, usePages } from './usePages'
@@ -65,7 +65,7 @@ export function HoldingsPage() {
                     </th>
                   )
                 })}
-                <th scope="col" className="number">Price in USD</th>
+                <th scope="col" className="number">Price</th>
                 <th scope="col" className="number">Value in GBP</th>
                 <th scope="col" className="number">Share of the book</th>
               </tr>
@@ -103,7 +103,7 @@ function Row({ holding: h, onOpen }: { holding: Holding; onOpen: () => void }) {
       <td className="number">{digits(h.units)}</td>
       <td className="number">{money(h.valueUsd, '$')}</td>
       <td className="number">{money(h.localDriversGbp, '£', true)}</td>
-      <td className="number">{digits(h.priceUsd)}</td>
+      <td className="number"><Amount of={{ amount: h.price, currency: h.currency }} /></td>
       <td className="number">{money(h.valueGbp, '£')}</td>
       <td className="number">
         {h.weightPct}% {h.overLimit && <Badge text="Over limit" tone="warn" />}

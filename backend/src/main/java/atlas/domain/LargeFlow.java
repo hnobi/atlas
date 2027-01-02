@@ -10,13 +10,14 @@ import java.util.List;
  */
 public record LargeFlow(String eventId, BigDecimal amountUsd, BigDecimal shareOfOpening) {
 
-  /** Those above the limit, a fraction of the opening value. Both sides are in USD, so no rate takes part. */
+  /** Those above the limit, a fraction of the opening value. Both sides use the opening rate. */
   public static List<LargeFlow> above(BigDecimal limit, CloseResult result) {
-    BigDecimal opening = result.valuation().openingUsd();
+    BigDecimal opening = result.figures().opening();
+    BigDecimal rate = result.book().openingFx().toBase(Currency.USD);
     List<LargeFlow> large = new ArrayList<>();
     for (Event event : result.book().events()) {
-      if (event instanceof Event.Flow f && f.amount().abs().compareTo(limit.multiply(opening)) > 0) {
-        large.add(new LargeFlow(f.id(), f.amount(), Decimals.divide(f.amount(), opening)));
+      if (event instanceof Event.Flow f && f.amount().abs().multiply(rate).compareTo(limit.multiply(opening)) > 0) {
+        large.add(new LargeFlow(f.id(), f.amount(), Decimals.divide(f.amount().multiply(rate), opening)));
       }
     }
     return List.copyOf(large);

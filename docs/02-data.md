@@ -43,6 +43,8 @@ The policy may set `large_flow`, a fraction of the opening value above 0 and at 
 
 Method 2 also requires the two rates of a session to come from one fixing: the same source_id, observed_at and available_at. Opening and closing rates must be fixed at the same local time in the calendar's fx_fixing_zone, so a clock change between them does not matter. Their source_id may differ, because it can name a single export. The report states how long before each close the rates were fixed. Atlas does not adjust the value for currency moves in between.
 
+**Draft of method 3.** A share may also be in GBP. The `currency` of a price row then says what its number counts: USD, GBP, or GBX for pence. Methods 1 and 2 accept USD only. The rules are in [Currencies](spec/06-currencies.md#pounds-and-pence).
+
 The close can wait for a required file until the configured deadline. Then open a missing-input incident. A late arrival creates a new run. Do not display a stale complete badge. The prior verified closing book is the next opening balance. Any intervening gap or correction invalidates dependent drafts until recomputed. Preserve published reports.
 
 ### Independent valuation comparison

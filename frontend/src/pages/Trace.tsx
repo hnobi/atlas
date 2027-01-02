@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import type { Cash, CashStep, Instrument, Quote, Source, Stated } from '../api/client'
 import { digits, money, words } from '../format'
-import { Fact, TableBox } from '../ui'
+import { Amount, Fact, TableBox } from '../ui'
 
 /** Each row leads to what it holds. The run only has to be named outside its own pages. */
 export function Sources({ sources, runId }: { sources: (Source | undefined)[]; runId?: string }) {
@@ -123,14 +123,17 @@ export function InstrumentTrace({ trace }: { trace: Instrument }) {
           {trace.symbol ?? '–'} {trace.venue}
         </Fact>
         <Fact name="Value">
-          {money(trace.valueUsd, '$')} or {money(trace.valueGbp, '£')}
+          {trace.value && trace.currency && trace.currency !== 'GBP' && (
+            <><Amount of={{ amount: trace.value, currency: trace.currency }} /> or </>
+          )}
+          {money(trace.valueGbp, '£')}
         </Fact>
         <Fact name="Share of the book">{trace.weightPct === undefined ? '–' : `${trace.weightPct}%`}</Fact>
         <Fact name="Contribution before currency">{money(trace.localPnlGbp, '£', true)}</Fact>
       </dl>
       <TableBox label="Units from the opening book to the statement">
         <table>
-          <caption>Every fill, dividend, fee and tax, in the order applied. Prices are in USD.</caption>
+          <caption>Every fill, dividend, fee and tax, in the order applied.</caption>
           <thead>
             <tr>
               <th scope="col">Entry</th>
@@ -187,13 +190,14 @@ export function InstrumentTrace({ trace }: { trace: Instrument }) {
             </tr>
           </thead>
           <tbody>
-            <Price name="Opening price in USD" quote={trace.openingPrice} />
-            <Price name="Closing price in USD" quote={trace.closingPrice} />
+            <Price name="Opening price" quote={trace.openingPrice} value={quoted(trace.openingPrice)} />
+            <Price name="Closing price" quote={trace.closingPrice} value={quoted(trace.closingPrice)} />
             {trace.rates.map((r) => (
               <Price
                 key={`${r.session} ${r.currency}`}
                 name={`${r.currency} per EUR, ${r.session}`}
-                quote={{ ...r, price: r.perEuro }}
+                quote={r}
+                value={digits(r.perEuro)}
               />
             ))}
           </tbody>
@@ -203,11 +207,20 @@ export function InstrumentTrace({ trace }: { trace: Instrument }) {
   )
 }
 
-function Price({ name, quote }: { name: string; quote?: Quote }) {
+/** A price in pence is shown as the source wrote it and as the money that Atlas calculates with. */
+function quoted(q: Quote | undefined): ReactNode {
+  if (!q) return 'No price'
+  const price = <Amount of={{ amount: q.scaledPrice, currency: q.currency }} />
+  return q.unit === q.currency ? price : <>{digits(q.price)} {q.unit}, which is {price}</>
+}
+
+type Observed = Pick<Quote, 'observedAt' | 'availableAt' | 'sourceId' | 'source'>
+
+function Price({ name, quote, value }: { name: string; quote?: Observed; value: ReactNode }) {
   return (
     <tr>
       <th scope="row">{name}</th>
-      <td className="number">{quote ? digits(quote.price) : 'No price'}</td>
+      <td className="number">{value}</td>
       <td>{quote ? time(quote.observedAt) : '–'}</td>
       <td>{quote ? time(quote.availableAt) : '–'}</td>
       <td>{quote ? <><Row file={quote.source.file} row={quote.source.row} />, {quote.sourceId}</> : '–'}</td>

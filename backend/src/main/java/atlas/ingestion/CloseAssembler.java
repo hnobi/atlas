@@ -10,6 +10,9 @@ import atlas.domain.ExternalValuation;
 import atlas.domain.FxFix;
 import atlas.domain.FxRates;
 import atlas.domain.Instrument;
+import atlas.domain.Money;
+import atlas.domain.QuotationUnit;
+import atlas.domain.Quote;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -20,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /** Turns an accepted batch set into calculator input. Every cell read here has already been validated. */
 public final class CloseAssembler {
@@ -40,12 +44,17 @@ public final class CloseAssembler {
     return new CloseAssembler(set).assemble();
   }
 
-  /** For a method with FX policies. Until files can hold another currency, the whole book is in dollars. */
+  /** For a method with FX policies. Cash and events are in dollars until files can state another balance. */
   public static CurrencyValuation currencies(ValidationResult set, Book book) {
     CloseAssembler files = new CloseAssembler(set);
     FxPolicies policies = Objects.requireNonNull(set.fxPolicies());
-    return CurrencyValuation.calculate(
-        List.of(new CurrencyBook(Currency.USD, book.openingCash(), book.instruments(), book.events())),
+    Map<Currency, List<Instrument>> instruments = book.instruments().stream()
+        .collect(Collectors.groupingBy(Instrument::currency, LinkedHashMap::new, Collectors.toList()));
+    List<CurrencyBook> books = new ArrayList<>();
+    books.add(new CurrencyBook(Currency.USD, book.openingCash(),
+        Objects.requireNonNullElse(instruments.remove(Currency.USD), List.of()), book.events()));
+    instruments.forEach((currency, held) -> books.add(new CurrencyBook(currency, NONE, held, List.of())));
+    return CurrencyValuation.calculate(books,
         files.rates(book.start(), policies.opening()), files.rates(book.end(), policies.closing()));
   }
 
@@ -73,11 +82,12 @@ public final class CloseAssembler {
         }
       }
     }
-    Map<String, BigDecimal> openingPrices = column(Role.PRICES, opening, "instrument_id", "raw_close");
-    Map<String, BigDecimal> closingPrices = column(Role.PRICES, closing, "instrument_id", "raw_close");
+    Map<String, Money> openingPrices = prices(opening);
+    Map<String, Money> closingPrices = prices(closing);
     List<Instrument> instruments = new ArrayList<>();
     openingUnits.forEach((id, units) ->
-        instruments.add(new Instrument(id, units, openingPrices.get(id), closingPrices.get(id))));
+        instruments.add(new Instrument(id, closingPrices.get(id).currency(), units, openingPrices.get(id).amount(),
+            closingPrices.get(id).amount())));
 
     Book book = new Book(set.manifest().book(), opening, closing, cash(Role.OPENING_CASH, opening), instruments,
         fx(opening), fx(closing), events);
@@ -130,6 +140,14 @@ public final class CloseAssembler {
     BatchRow row = rows(Role.EXTERNAL_VALUATION, session).getFirst();
     return new ExternalValuation(
         decimal(row, "book_value_gbp"), decimal(row, "net_flow_gbp"), decimal(row, "pnl_gbp"));
+  }
+
+  /** The one place where a quoted price becomes money, such as 250 pence 2.50 pounds. */
+  private Map<String, Money> prices(LocalDate session) {
+    Map<String, Money> prices = new HashMap<>();
+    rows(Role.PRICES, session).forEach(row -> prices.put(row.values().get("instrument_id"),
+        new Quote(decimal(row, "raw_close"), QuotationUnit.named(row.values().get("currency"))).toPrice()));
+    return prices;
   }
 
   private Map<String, BigDecimal> units(Role role, LocalDate session) {

@@ -3676,6 +3676,9 @@
       "Holding" : {
         "type" : "object",
         "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
           "instrumentId" : {
             "type" : "string"
           },
@@ -3685,6 +3688,9 @@
           "overLimit" : {
             "type" : "boolean"
           },
+          "price" : {
+            "type" : "string"
+          },
           "priceUsd" : {
             "type" : "string"
           },
@@ -3692,6 +3698,9 @@
             "type" : "string"
           },
           "units" : {
+            "type" : "string"
+          },
+          "value" : {
             "type" : "string"
           },
           "valueGbp" : {
@@ -3704,7 +3713,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "instrumentId", "localDriversGbp", "overLimit", "priceUsd", "units", "valueGbp", "valueUsd", "weightPct" ]
+        "required" : [ "currency", "instrumentId", "localDriversGbp", "overLimit", "price", "priceUsd", "units", "value", "valueGbp", "valueUsd", "weightPct" ]
       },
       "IdentifierBody" : {
         "type" : "object",
@@ -3945,6 +3954,9 @@
           "closingPrice" : {
             "$ref" : "#/components/schemas/Quote"
           },
+          "currency" : {
+            "type" : "string"
+          },
           "difference" : {
             "type" : "string"
           },
@@ -3982,6 +3994,9 @@
             }
           },
           "symbol" : {
+            "type" : "string"
+          },
+          "value" : {
             "type" : "string"
           },
           "valueGbp" : {
@@ -4160,10 +4175,16 @@
           "calculation" : {
             "type" : "string"
           },
+          "currency" : {
+            "type" : "string"
+          },
           "gbp" : {
             "type" : "string"
           },
           "label" : {
+            "type" : "string"
+          },
+          "local" : {
             "type" : "string"
           },
           "sources" : {
@@ -4176,7 +4197,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "calculation", "gbp", "label", "sources" ]
+        "required" : [ "calculation", "currency", "gbp", "label", "sources" ]
       },
       "ListingBody" : {
         "type" : "object",
@@ -4834,10 +4855,16 @@
           "availableAt" : {
             "type" : "string"
           },
+          "currency" : {
+            "type" : "string"
+          },
           "observedAt" : {
             "type" : "string"
           },
           "price" : {
+            "type" : "string"
+          },
+          "scaledPrice" : {
             "type" : "string"
           },
           "source" : {
@@ -4845,9 +4872,12 @@
           },
           "sourceId" : {
             "type" : "string"
+          },
+          "unit" : {
+            "type" : "string"
           }
         },
-        "required" : [ "availableAt", "observedAt", "price", "source", "sourceId" ]
+        "required" : [ "availableAt", "currency", "observedAt", "price", "scaledPrice", "source", "sourceId", "unit" ]
       },
       "Rate" : {
         "type" : "object",

@@ -78,9 +78,9 @@ class CashEntriesTest extends BatchSetTestBase {
     Trace trace = new Trace(set, TWO.calculate(set));
     assertEquals(List.of("MARKET", "EXECUTION", "INCOME", "INTEREST", "FEES", "TAXES", "CURRENCY"),
         trace.bridge().drivers().stream().map(Trace.Driver::name).toList());
-    assertEquals(List.of(new Trace.Line("custody", "-5.00", "-5.00", "-4.03", List.of(new Trace.Source("activity.csv", 3, 4))),
-        new Trace.Line("adr " + AAPL, "-2.00", "-2.00", "-1.61", List.of(new Trace.Source("activity.csv", 4, 5))),
-        new Trace.Line("fill-1 " + AAPL, "−1", "-1", "-0.81", List.of(new Trace.Source("activity.csv", 2, 3)))),
+    assertEquals(List.of(new Trace.Line("custody", "-5.00", "-5.00", "-4.03", List.of(new Trace.Source("activity.csv", 3, 4)), "-5.00", "USD"),
+        new Trace.Line("adr " + AAPL, "-2.00", "-2.00", "-1.61", List.of(new Trace.Source("activity.csv", 4, 5)), "-2.00", "USD"),
+        new Trace.Line("fill-1 " + AAPL, "−1", "-1", "-0.81", List.of(new Trace.Source("activity.csv", 2, 3)), "-1", "USD")),
         trace.lines("FEES"));
     assertEquals(List.of("wht " + AAPL), trace.lines("TAXES").stream().map(Trace.Line::label).toList());
     assertEquals(List.of("credit"), trace.lines("INTEREST").stream().map(Trace.Line::label).toList());

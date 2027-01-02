@@ -140,6 +140,18 @@ class ResolverTest {
     assertTrue(r.unresolved().getFirst().several());
   }
 
+  /** The file says what its number counts, which for a listing in pence may be pence or pounds. */
+  @Test
+  void aPriceOfAListingInPenceMayBeInPence() {
+    Securities london = new Securities(List.of(new Version(3, 1, new Security("uk", "UK", AssetClass.EQUITY, "UK plc", null,
+        List.of(new Listing("XLON", "GBP", "GBX", true)), List.of(name(Scheme.TICKER, "UKS", "XLON", null, "2000-01-01", null))))));
+    for (String unit : List.of("GBX", "GBP", "USD")) {
+      Reading r = Reading.of(prices("{\"identifier\": \"TICKER\", \"from\": \"Paper\", \"venue\": {\"from\": \"Place\"}}"),
+          file("Paper,Day,Currency,Place\nUKS,2025-01-06," + unit + ",XLON\n"), new Context(london, MONDAY, NEW_YORK));
+      assertEquals(unit.equals("USD") ? "This price is not in the currency of the listing" : "uk", found(r), unit);
+    }
+  }
+
   @Test
   void aPriceBelongsToThePrimaryListing() {
     String ticker = "{\"identifier\": \"TICKER\", \"from\": \"Paper\", \"venue\": {\"from\": \"Place\"}}";
@@ -147,6 +159,7 @@ class ResolverTest {
     assertEquals("one", found(read(prices(ticker), MONDAY, header, "NEW,2025-01-06,USD,XNAS")));
     assertEquals("This price is not from the primary listing of the instrument", found(read(prices(ticker), MONDAY, header, "ONE,2025-01-06,GBP,XLON")));
     assertEquals("This price is not in the currency of the listing", found(read(prices(ticker), MONDAY, header, "NEW,2025-01-06,EUR,XNAS")));
+    assertEquals("This price is not in the currency of the listing", found(read(prices(ticker), MONDAY, header, "NEW,2025-01-06,GBX,XNAS")));
     assertEquals("one", found(read(prices("{\"identifier\": \"FIGI\", \"from\": \"Paper\"}"), MONDAY, header, "BBG000B9XRY4,2025-01-06,USD,")));
     assertEquals("This name does not say at which exchange the price was formed",
         found(read(prices("{\"identifier\": \"SOURCE_CODE\", \"from\": \"Paper\"}"), MONDAY, header, "0017,2025-01-06,USD,")));

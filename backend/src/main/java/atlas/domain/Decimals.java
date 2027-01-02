@@ -10,7 +10,7 @@ public final class Decimals {
 
   private Decimals() {}
 
-  static BigDecimal divide(BigDecimal numerator, BigDecimal denominator) {
+  public static BigDecimal divide(BigDecimal numerator, BigDecimal denominator) {
     return numerator.divide(denominator, DIVISION);
   }
 

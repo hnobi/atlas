@@ -10,6 +10,7 @@ import atlas.domain.Attribution;
 import atlas.domain.BaseFigures;
 import atlas.domain.CloseResult;
 import atlas.domain.ClosingBook;
+import atlas.domain.Currency;
 import atlas.domain.CurrencyValuation;
 import atlas.domain.FxFix;
 import atlas.ingestion.RunManifest;
@@ -202,10 +203,11 @@ public final class RunStore {
     }
     List<Object[]> holdings = new ArrayList<>();
     close.units().forEach((id, units) -> holdings.add(
-        new Object[] {organisation, runId, id, holdings.size(), units, close.prices().get(id)}));
+        new Object[] {organisation, runId, id, holdings.size(), units, columns ? close.prices().get(id) : null,
+            columns ? null : close.prices().get(id), columns ? null : close.currencies().get(id).code()}));
     executeAll(c, """
         insert into holding_result (organisation_id, run_id, instrument_id, report_position, units,
-          closing_price_usd) values (?, ?, ?, ?, ?, ?)""", holdings);
+          closing_price_usd, closing_price, currency) values (?, ?, ?, ?, ?, ?, ?, ?)""", holdings);
     insertMeasures(c, organisation, runId, figures.figures());
     if (currencies != null) {
       executeAll(c, "insert into cash_result (organisation_id, run_id, currency, amount) values (?, ?, ?, ?)",
@@ -245,10 +247,13 @@ public final class RunStore {
   public static Optional<ClosingBook> closingBook(Connection c, UUID runId) throws SQLException {
     Map<String, BigDecimal> units = new LinkedHashMap<>();
     Map<String, BigDecimal> prices = new HashMap<>();
+    Map<String, Currency> currencies = new HashMap<>();
     many(c, """
-        select instrument_id, units, closing_price_usd from holding_result
+        select instrument_id, units, coalesce(closing_price, closing_price_usd) as price,
+          coalesce(currency, 'USD') as currency from holding_result
         where run_id = ? order by report_position""", r -> {
-          prices.put(r.getString("instrument_id"), r.getBigDecimal("closing_price_usd"));
+          prices.put(r.getString("instrument_id"), r.getBigDecimal("price"));
+          currencies.put(r.getString("instrument_id"), new Currency(r.getString("currency")));
           return units.put(r.getString("instrument_id"), r.getBigDecimal("units"));
         }, runId);
     return one(c, """
@@ -262,7 +267,7 @@ public final class RunStore {
         from run_result s join run r on r.id = s.run_id where s.run_id = ? and s.data_state <> 'INVALID'""",
         r -> new ClosingBook(r.getObject("closing_session", LocalDate.class),
             r.getString("data_state").equals("READY_FOR_REVIEW"), r.getBigDecimal("closing_cash_usd"), units, prices,
-            new FxFix(r.getBigDecimal("closing_usd_per_eur"), r.getBigDecimal("closing_gbp_per_eur"))), runId);
+            currencies, new FxFix(r.getBigDecimal("closing_usd_per_eur"), r.getBigDecimal("closing_gbp_per_eur"))), runId);
   }
 
   /** The current runs whose policy or calendar no longer applies, as the JSON object that RUNS needs. */

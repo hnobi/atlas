@@ -20,6 +20,9 @@ public sealed interface Finding {
     public enum Item { CASH, UNITS, PRICE, USD_PER_EUR, GBP_PER_EUR }
   }
 
+  /** An instrument changed its currency between two closes, so its price cannot be compared. */
+  record OpeningCurrency(String instrumentId, Currency previousClose, Currency opening) implements Finding {}
+
   /** There is no usable previous close to open from. */
   record PreviousClose(Reason reason) implements Finding {
     public enum Reason { NOT_VERIFIED, SESSION_GAP }

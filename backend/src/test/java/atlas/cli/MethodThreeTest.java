@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -58,6 +59,9 @@ class MethodThreeTest extends BatchSetTestBase {
   void dollarsGiveTheFiguresOfMethodTwo() throws IOException {
     CloseResult three = THREE.calculate(accepted(THREE));
     JsonNode report = report(THREE);
+    ObjectNode held = (ObjectNode) report.get("holdings").get(AAPL);
+    assertEquals(List.of("USD", "243.36", "243.36", "USD"), Stream.of("currency", "closing_price", "quoted_price",
+        "price_unit").map(added -> held.remove(added).asText()).toList());
     editManifest(m -> m.remove("fx_policy"));
     CloseResult two = TWO.calculate(accepted(TWO));
     assertEquals(List.of("-11.91", "28485.16"), List.of(report.get("pnl_gbp").asText(), report.get("closing_gbp").asText()));
