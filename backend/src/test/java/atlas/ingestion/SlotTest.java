@@ -55,6 +55,14 @@ class SlotTest {
   }
 
   @Test
+  void activityIsKnownWithAllColumnsForASecondCurrencyOrNone() {
+    String old = "event_id,occurred_at,sequence,type,instrument_id,units,price,fee,amount";
+    assertEquals(List.of(new Slot(Role.ACTIVITY, CLOSING)), find(old + "\n").slots());
+    assertEquals(List.of(new Slot(Role.ACTIVITY, CLOSING)), find(old + ",currency,other_currency,other_amount\n").slots());
+    assertFalse(find(old + ",currency\n").knownColumns());
+  }
+
+  @Test
   void theValuationHasAPlaceOnlyIfThePolicyComparesIt() {
     assertEquals(12, SLOTS.size());
     assertEquals(SLOTS.subList(0, 11), Slot.of(OPENING, CLOSING, false));

@@ -47,7 +47,7 @@ class StoredMethodTwoIT extends ApiTestBase {
     JsonNode shown = analyst.get(runPath(run.toString())).json();
     assertEquals(List.of("2", "-15.94", "READY_FOR_REVIEW"),
         List.of(shown.get("method").asText(), shown.get("pnl").asText(), shown.get("data").asText()));
-    assertEquals("[{\"eventId\":\"out-1\",\"amountUsd\":\"-4000\",\"openingPct\":\"-11.63\"}]",
+    assertEquals("[{\"eventId\":\"out-1\",\"amountUsd\":\"-4000\",\"openingPct\":\"-11.63\",\"currency\":\"USD\",\"amount\":\"-4000\"}]",
         shown.get("largeFlows").toString());
     JsonNode drivers = analyst.get(runPath(run.toString()) + "/drivers").json();
     assertEquals(List.of("-4.84", "0.00", "0.00"), List.of(drivers.get("fees").asText(),

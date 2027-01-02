@@ -18,7 +18,7 @@ GBX is a unit and never a currency. There is no GBX balance and no GBX exchange 
 
 ## Types
 
-**Built** in the calculation, as a draft of method 3. Shares can be in dollars or pounds, quoted in pounds or pence. Cash and events are still in dollars only.
+**Built** in the calculation, as a draft of method 3. Shares can be in dollars or pounds, quoted in pounds or pence. Cash can be in both, with conversions between them.
 
 ```java
 record Currency(String code) {}                            // from a registered list
@@ -36,10 +36,10 @@ Adding a currency means registering it with its minor unit and an FX source. No 
 
 | Rule | Text |
 |---|---|
-| M1 | Cash is held per currency and account. Each balance is replayed and compared separately |
+| M1 | Cash is held per currency and account. Each balance is replayed and compared separately. A book has one balance per currency so far, because the files name no account |
 | M2 | A surplus in one currency never offsets a shortfall in another |
 | M3 | A quote is turned into money once, when an accepted set becomes the input of the calculation. The file keeps the original value and unit, and the report shows both |
-| M4 | A price more than 50 times or less than 1/50 of the previous close, without an announced action, is refused as a probable unit error (`PRICE_JUMP`). Exactly 50 times is accepted |
+| M4 | A price more than 50 times or less than 1/50 of the previous close, without an announced action, is refused as a probable unit error (`PRICE_JUMP`). Exactly 50 times is accepted. A trade is refused if its price is that far from both closes |
 | M5 | A conversion has two amounts and an optional fee. The rate is derived from them, never the reverse |
 | M6 | Without both amounts, a cross-currency settlement is refused |
 | M7 | Rates of one valuation come from one fixing, with crosses through the policy's base |
@@ -66,7 +66,8 @@ The price row decides, because it stands beside the number. So 250 `GBX` and 2.5
 | The price is in another currency than the instrument | Refused |
 | The instrument changes its currency between the two closes | Refused |
 | The previous run closed it in another currency | The opening book differs, and the run is blocked |
-| Trade, income, fee or tax on a share in pounds | Refused until a book can have cash in pounds |
+| Trade, income, fee or tax on a share in pounds | In pounds. It may be paid in dollars, if the file states both amounts |
+| Price of a trade in pence | Refused. Activity counts in currencies and not in units of a quote |
 
 **Worked example.** To the [worked close](../01-product.md#4-worked-close-with-historical-observations) come 200 London shares that go from 250 to 260 pence.
 
@@ -80,6 +81,37 @@ The price row decides, because it stands beside the number. So 250 `GBX` and 2.5
 | Weight of the US share | 75.73% | 74.37% |
 
 The book is measured in pounds, so the London shares have no currency effect, and the shock to the dollar leaves them alone. The shock to share prices reaches all shares.
+
+## Cash and conversions
+
+**Built** as a draft of method 3.
+
+| Column of activity | Meaning |
+|---|---|
+| `currency` | Currency of the price, fee and amount in the row. It is the currency of the instrument, if there is one |
+| `other_currency`, `other_amount` | The other side of a conversion, or what a trade or payment was settled in. The sign is the effect on that balance |
+
+| Event | Example | USD | GBP |
+|---|---|---|---|
+| Conversion, fee 2 in GBP | `amount` −1,610 GBP, `other_amount` 2,000 USD | +2,000 | −1,612 |
+| Purchase for 986 USD, paid in pounds | `other_amount` −800 GBP | 0 | −800 |
+| Dividend of 10 USD, received in pounds | `other_amount` 8 GBP | 0 | +8 |
+
+A trade or payment in another currency is the event itself and a conversion with the same ID. What the broker's rate cost is then in the conversion line and not hidden in the result of the trade.
+
+| Situation | Treatment |
+|---|---|
+| One of the two amounts or currencies is missing | Refused. Atlas does not work it out from a rate |
+| Both sides have the same sign, or the same currency | Refused |
+| Flow or interest with another currency | Refused. A deposit that was converted is a flow and a conversion |
+| A balance falls below zero, if only for a minute | Refused, unless the policy has an `overdraft` for that currency and it suffices |
+| We have a balance and the statement does not | A break, even at zero |
+| The statement has one and we do not | A break, unless it states zero |
+| One currency agrees and another does not | A break in that currency. Nothing is added up across currencies |
+
+The [worked example](03-methodology.md#several-currencies) with its conversion and its P&L of £85.04 is a test in Java and in Python.
+
+**Limits.** No rate of a conversion is checked, so a wrong amount that both the ledger and the statement contain passes. The conversion line compares with the closing rate. It therefore contains the move of the day and not only the margin of the bank. Conversions take effect when they are agreed and not when they settle.
 
 ## Calendars
 
@@ -102,7 +134,7 @@ Cash and securities both carry currency exposure. A book with sterling reporting
 
 1. Types and tests, with method 1 unchanged.
 2. GBP and GBX listings beside USD. **Built** as a draft.
-3. Several cash balances and conversions.
+3. Several cash balances and conversions. **Built** as a draft.
 4. EUR, as a third currency that proves nothing was hardcoded.
 5. Other base currencies.
 

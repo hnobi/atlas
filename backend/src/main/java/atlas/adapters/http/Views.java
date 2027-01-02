@@ -232,7 +232,7 @@ final class Views {
 
     static ReadingView of(ReadExport read) {
       Reading r = read.reading();
-      List<String> columns = read.mapping().role().columns();
+      List<String> columns = read.mapping().columns();
       List<ReadRowView> rows = Stream.concat(r.rows().stream().limit(FIRST), r.rows().stream().skip(FIRST)
               .filter(x -> !x.causes().isEmpty() || x.skipped() != null).limit(OTHERS))
           .map(x -> new ReadRowView(x.number(), x.line(), x.cells(),
@@ -309,7 +309,7 @@ final class Views {
 
   /** Choices are the values that Atlas knows for this column, or empty if it takes any text. */
   record FieldView(String name, @Schema(allowableValues = {"TEXT", "NUMBER", "DATE", "TIME", "EVENT_ID", "SEQUENCE"}) String kind,
-      List<String> choices) {}
+      List<String> choices, @Schema(description = "A mapping has all optional columns of its input or none") boolean optional) {}
 
   record InputView(String role, List<FieldView> fields) {}
 
@@ -320,7 +320,7 @@ final class Views {
       return new MappingsView(l.entries().stream().map(MappingVersionView::of).toList(),
           l.sources().stream().map(s -> new SourceOptionView(s.name(), s.roles().stream().map(Enum::name).toList())).toList(),
           Arrays.stream(Role.values()).map(r -> new InputView(r.name(), Mapping.fields(r).stream()
-              .map(f -> new FieldView(f.name(), f.kind().name(), f.choices())).toList())).toList(), l.mayChange());
+              .map(f -> new FieldView(f.name(), f.kind().name(), f.choices(), f.optional())).toList())).toList(), l.mayChange());
     }
   }
 
@@ -446,7 +446,7 @@ final class Views {
       @Nullable String expected, @Nullable String reported, @Nullable String previousClose,
       @Nullable String opening, @Nullable String amountGbp, @Nullable String atlasGbp,
       @Nullable String externalGbp, @Nullable String differenceGbp, @Nullable String difference,
-      @Nullable String assignee) {}
+      @Nullable String assignee, @Nullable String currency) {}
 
   record RunView(UUID id, LocalDate openingDate, LocalDate closingDate, Instant knowledgeCutoff, int revision,
       @Schema(allowableValues = {"QUEUED", "RUNNING", "SUCCEEDED", "FAILED"}) String job,
@@ -540,9 +540,12 @@ final class Views {
 
   record FxPolicyChangeView(String setting, String before, String after) {}
 
+  /** A balance that the opening book does not have is left out, and so is an overdraft that the mandate does not allow. */
+  record CashBalanceView(String currency, @Nullable String opening, String expected, @Nullable String overdraft) {}
+
   /** Left out for methods 1 and 2, which know neither an FX policy nor a second currency. */
   record CurrenciesView(List<CurrencyEffectView> effects, List<CarriedRateView> carriedRates,
-      List<LateRateView> lateRates, List<FxPolicyChangeView> policyChanges) {
+      List<LateRateView> lateRates, List<FxPolicyChangeView> policyChanges, List<CashBalanceView> cash) {
     static @Nullable CurrenciesView of(JsonNode report) {
       if (!report.has("currency_effects")) {
         return null;
@@ -559,12 +562,15 @@ final class Views {
       List<FxPolicyChangeView> changes = new ArrayList<>();
       report.get("fx_policy_changes").forEach(
           c -> changes.add(new FxPolicyChangeView(text(c, "setting"), text(c, "before"), text(c, "after"))));
-      return new CurrenciesView(effects, carried, late, changes);
+      List<CashBalanceView> cash = new ArrayList<>();
+      report.path("cash").forEach(c -> cash.add(new CashBalanceView(text(c, "currency"), text(c, "opening"),
+          text(c, "expected"), text(c, "overdraft"))));
+      return new CurrenciesView(effects, carried, late, changes, cash);
     }
   }
 
   /** A contribution or withdrawal above the threshold of the policy. Method 1 has none, so it lists none. */
-  record LargeFlowView(String eventId, String amountUsd, String openingPct) {}
+  record LargeFlowView(String eventId, String amountUsd, String openingPct, String currency, String amount) {}
 
   /** What each check rests on. DECLARED means that the sender names another system and nobody confirmed it. */
   record EvidenceView(@Schema(allowableValues = {"DECLARED"}) String units,
@@ -659,7 +665,7 @@ final class Views {
   }
 
   record DriversView(String market, String execution, String income, String fees, @Nullable String interest,
-      @Nullable String taxes, String currency, String residual) {}
+      @Nullable String taxes, @Nullable String conversion, String currency, String residual) {}
 
   record NoteView(UUID id, @Schema(allowableValues = {"COMMENT", "ASSIGNMENT"}) String kind, String actor,
       @Nullable String text, @Nullable String assignee, Instant recordedAt) {
@@ -714,7 +720,7 @@ final class Views {
           text(e, "external_gbp"), text(e, "difference_gbp"),
           expected == null || reported == null ? null
               : new BigDecimal(expected).subtract(new BigDecimal(reported)).toPlainString(),
-          owners.get(id)));
+          owners.get(id), text(e, "currency")));
     }
     return views;
   }
@@ -722,14 +728,15 @@ final class Views {
   private static List<LargeFlowView> largeFlows(JsonNode report) {
     List<LargeFlowView> views = new ArrayList<>();
     report.path("large_flows").forEach(f ->
-        views.add(new LargeFlowView(text(f, "event_id"), text(f, "amount_usd"), text(f, "opening_pct"))));
+        views.add(new LargeFlowView(text(f, "event_id"), text(f, "amount_usd"), text(f, "opening_pct"),
+            f.path("currency").asText("USD"), text(f, f.has("amount") ? "amount" : "amount_usd"))));
     return views;
   }
 
   static DriversView drivers(JsonNode report) {
     JsonNode d = report.path("drivers_gbp");
     return new DriversView(text(d, "market"), text(d, "execution"), text(d, "income"), text(d, "fees"),
-        text(d, "interest"), text(d, "taxes"), text(d, "currency"), text(report, report.has("residual_gbp") ? "residual_gbp" : "arithmetic_check_gbp"));
+        text(d, "interest"), text(d, "taxes"), text(d, "conversion"), text(d, "currency"), text(report, report.has("residual_gbp") ? "residual_gbp" : "arithmetic_check_gbp"));
   }
 
   static JsonNode read(String report) {

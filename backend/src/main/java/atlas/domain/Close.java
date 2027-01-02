@@ -17,7 +17,7 @@ public final class Close {
       Calculation calculation) {
     BaseFigures figures = calculation.figures();
 
-    List<Finding> findings = new ArrayList<>(Reconciliation.reconcile(calculation.ledger(), control));
+    List<Finding> findings = new ArrayList<>(Reconciliation.reconcile(calculation.cash(), calculation.units(), control));
 
     Reconciliation.unexplained(figures).ifPresent(findings::add);
 

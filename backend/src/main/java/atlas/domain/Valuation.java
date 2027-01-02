@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** The expected book valued at both closes. All figures are unrounded. FX is GBP per USD. */
 public record Valuation(
@@ -25,6 +26,16 @@ public record Valuation(
   @Override
   public BaseFigures figures() {
     return new BaseFigures(Currency.GBP, openingGbp(), closingGbp(), flowGbp(), attribution);
+  }
+
+  @Override
+  public Map<Currency, BigDecimal> cash() {
+    return Map.of(Currency.USD, ledger.cash());
+  }
+
+  @Override
+  public Map<String, BigDecimal> units() {
+    return ledger.units();
   }
 
   @Override
@@ -60,7 +71,9 @@ public record Valuation(
     Map<String, BigDecimal> openingUnits = new LinkedHashMap<>();
     Map<String, BigDecimal> closingPrices = new HashMap<>();
     Map<String, BigDecimal> local = new HashMap<>();
-    BigDecimal openingUsd = book.openingCash();
+    require(book.openingCash().keySet().equals(Set.of(Currency.USD)), "This method knows one cash balance, in dollars");
+    BigDecimal openingCash = book.openingCash().get(Currency.USD);
+    BigDecimal openingUsd = openingCash;
     BigDecimal market = BigDecimal.ZERO;
     for (Instrument i : book.instruments()) {
       require(i.currency().equals(Currency.USD), "This method values dollars only: " + i.id());
@@ -73,12 +86,14 @@ public record Valuation(
     }
 
     // Replay first: it rejects unknown instruments, so the lookups below cannot miss.
-    Ledger ledger = Journal.replay(book.openingCash(), openingUnits, book.events());
+    Ledger ledger = Journal.replay(openingCash, openingUnits, book.events());
 
     BigDecimal execution = BigDecimal.ZERO;
     for (Event event : book.events()) {
+      require(event.currency().equals(Currency.USD), "This method knows dollars only: " + event.id());
       switch (event) {
         case Event.Flow f -> { } // A contribution, not a result.
+        case Event.Exchange x -> throw new InvalidInputException("This method knows no conversions: " + x.id());
         case Event.Trade t -> {
           BigDecimal versusClose =
               t.units().multiply(closingPrices.get(t.instrumentId()).subtract(t.price()));
@@ -117,7 +132,8 @@ public record Valuation(
         ledger.fees().negate().multiply(x1),
         ledger.interest().multiply(x1),
         ledger.taxes().multiply(x1),
-        openingUsd.multiply(x1.subtract(x0)));
+        openingUsd.multiply(x1.subtract(x0)),
+        BigDecimal.ZERO);
     return new Valuation(ledger, holdings, openingUsd, closingUsd, x0, x1, attribution);
   }
 }

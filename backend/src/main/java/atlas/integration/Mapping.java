@@ -55,8 +55,11 @@ public record Mapping(String name, String version, String source, Role role, For
 
   public enum Kind { TEXT, NUMBER, DATE, TIME, EVENT_ID, SEQUENCE }
 
-  /** What can be said about a canonical column. Choices are the values Atlas knows there, or empty for any text. */
-  public record Field(String name, Kind kind, List<String> choices) {}
+  /**
+   * What can be said about a canonical column. Choices are the values Atlas knows there, or empty for any text. Optional
+   * ones are given together or not at all.
+   */
+  public record Field(String name, Kind kind, List<String> choices, boolean optional) {}
 
   public Mapping {
     detect = List.copyOf(detect);
@@ -84,10 +87,15 @@ public record Mapping(String name, String version, String source, Role role, For
   }
 
   public static List<Field> fields(Role role) {
-    return role.columns().stream().map(c -> new Field(c, c.equals("event_id") ? Kind.EVENT_ID
+    return role.allColumns().stream().map(c -> new Field(c, c.equals("event_id") ? Kind.EVENT_ID
         : c.equals("sequence") ? Kind.SEQUENCE : Cell.NUMBERS.contains(c) ? Kind.NUMBER
         : Cell.DATES.contains(c) ? Kind.DATE : Cell.TIMES.contains(c) ? Kind.TIME : Kind.TEXT,
-        Cell.CHOICES.getOrDefault(c, List.of()))).toList();
+        Cell.CHOICES.getOrDefault(c, List.of()), role.extraColumns().contains(c))).toList();
+  }
+
+  /** The columns of the file it makes. */
+  public List<String> columns() {
+    return rules.getFirst().columns().keySet().containsAll(role.allColumns()) ? role.allColumns() : role.columns();
   }
 
   /** What a manifest calls it. */
@@ -167,11 +175,14 @@ public record Mapping(String name, String version, String source, Role role, For
           StrictJson.optionalText(node, "unless_zero", where), complete(all, role, where)));
     }
     require(!rules.isEmpty() && rules.size() <= MAX_RULES, "mapping.rows must have from 1 to " + MAX_RULES + " entries");
+    require(rules.stream().map(r -> r.columns().size()).distinct().count() == 1, "mapping.rows must all have the columns "
+        + String.join(", ", role.extraColumns()) + " or none of them");
     return rules;
   }
 
   private static Map<String, Cell> complete(Map<String, Cell> cells, Role role, String where) {
-    for (String column : role.columns()) {
+    boolean more = role.extraColumns().stream().anyMatch(cells::containsKey);
+    for (String column : more ? role.allColumns() : role.columns()) {
       require(cells.containsKey(column), where + " says nothing about " + column
           + ". If the export does not have it, write {\"constant\": \"\"}");
     }
@@ -179,7 +190,7 @@ public record Mapping(String name, String version, String source, Role role, For
   }
 
   private static Map<String, Cell> cells(JsonNode node, Role role, String where) {
-    requireOnly(node, Set.copyOf(role.columns()), where);
+    requireOnly(node, Set.copyOf(role.allColumns()), where);
     Map<String, Cell> cells = new LinkedHashMap<>();
     node.fieldNames().forEachRemaining(c -> cells.put(c, Cell.read(c, node.get(c), where + "." + c)));
     return cells;

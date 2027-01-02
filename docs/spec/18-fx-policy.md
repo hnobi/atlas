@@ -1,6 +1,6 @@
 # FX policy and currencies of method 3
 
-Status: accepted and **built as a draft**. Only tests can use method 3 until currencies, conversions and exchange calendars are complete, and then it is released as a whole. Formulas are in the [methodology](03-methodology.md#several-currencies), types in the [currency domain](06-currencies.md).
+Status: accepted and **built as a draft**. Only tests can use method 3 until exchange calendars and the other open parts are complete, and then it is released as a whole. Formulas are in the [methodology](03-methodology.md#several-currencies), types in the [currency domain](06-currencies.md).
 
 A report needs to know which exchange rate counts. Methods 1 and 2 accept any rate with the date of the session. That leaves three questions open: who fixed it and when, what happens on a day without a fixing, and what happens if a firm changes its source.
 
@@ -180,7 +180,8 @@ Method 3 therefore refuses some files that method 2 accepts. Amounts never diffe
 
 ## What this does not decide
 
-- **Several cash balances and exchange calendars** come with their own rules. Until then cash is in dollars only, and method 3 stays unavailable. Shares in pounds and pence are in [Currencies](06-currencies.md#pounds-and-pence).
+- **Exchange calendars** come with their own rules. Until then method 3 stays unavailable.
+- **What a conversion costs.** It is compared with the closing rate of the policy, but no policy says which rate a bank should have given. Cash, shares in pounds and conversions are in [Currencies](06-currencies.md#cash-and-conversions).
 - **Names of the report fields.** They are fixed when method 3 is released, and not before.
 - **Downloaded ECB rates** are not put into a set automatically. Their publication time is unknown, and only the time of the download can be proven.
 - **Whether a rate is right.** A policy says where it has to come from. A wrong number from the right source passes.

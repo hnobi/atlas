@@ -85,7 +85,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
     List<Integer> origins = new ArrayList<>();
     Map<List<String>, Integer> seen = new HashMap<>();
     Resolver resolver = new Resolver(mapping, context);
-    StringBuilder out = new StringBuilder(line(mapping.role().columns()));
+    StringBuilder out = new StringBuilder(line(mapping.columns()));
     for (CsvRecord record : records.subList(format.headerRow(), records.size())) {
       int number = rows.size() + 1;
       List<String> cells = record.fields();
@@ -107,7 +107,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
         }
       }
       if (causes.isEmpty()) {
-        results.forEach(r -> out.append(line(mapping.role().columns().stream().map(r::get).toList())));
+        results.forEach(r -> out.append(line(mapping.columns().stream().map(r::get).toList())));
         results.forEach(r -> origins.add(number));
       } else {
         results.clear();
@@ -159,7 +159,7 @@ public record Reading(List<String> columns, List<String> unused, List<Row> rows,
       }
       Cell.Row row = new Cell.Row(values, mapping.format(), occurrence, before + results.size() + 1);
       Map<String, String> made = new LinkedHashMap<>();
-      for (String column : mapping.role().columns()) {
+      for (String column : mapping.columns()) {
         try {
           made.put(column, rule.columns().get(column).make(row));
         } catch (InvalidInputException e) {

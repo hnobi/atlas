@@ -1,6 +1,7 @@
 package atlas.domain;
 
 import java.math.BigDecimal;
+import org.jspecify.annotations.Nullable;
 
 /** Something a person must look at. Only a weight breach leaves the data trustworthy. */
 public sealed interface Finding {
@@ -10,13 +11,22 @@ public sealed interface Finding {
     return true;
   }
 
-  record Cash(BigDecimal expected, BigDecimal reported) implements Finding {}
+  /** A null side means that side has no such balance. */
+  record Cash(Currency currency, @Nullable BigDecimal expected, @Nullable BigDecimal reported) implements Finding {}
 
   /** A null side means that side has no row, which differs from a stated zero. */
   record Units(String instrumentId, BigDecimal expected, BigDecimal reported) implements Finding {}
 
-  /** The opening book differs from the previous verified close. The id is null for cash and FX. */
-  record Opening(Item item, String instrumentId, BigDecimal previousClose, BigDecimal opening) implements Finding {
+  /**
+   * The opening book differs from the previous verified close. The id is null for cash and FX, and
+   * the currency for everything but cash.
+   */
+  record Opening(Item item, @Nullable String instrumentId, @Nullable Currency currency, BigDecimal previousClose,
+      BigDecimal opening) implements Finding {
+    public Opening(Item item, @Nullable String instrumentId, BigDecimal previousClose, BigDecimal opening) {
+      this(item, instrumentId, null, previousClose, opening);
+    }
+
     public enum Item { CASH, UNITS, PRICE, USD_PER_EUR, GBP_PER_EUR }
   }
 

@@ -10,10 +10,11 @@ public record Attribution(
     BigDecimal fees,
     BigDecimal interest,
     BigDecimal taxes,
-    BigDecimal currency) {
+    BigDecimal currency,
+    BigDecimal conversion) {
 
   public BigDecimal residual() {
     return economicPnl.subtract(market).subtract(execution).subtract(income).subtract(fees)
-        .subtract(interest).subtract(taxes).subtract(currency);
+        .subtract(interest).subtract(taxes).subtract(currency).subtract(conversion);
   }
 }

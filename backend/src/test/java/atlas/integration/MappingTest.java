@@ -401,6 +401,39 @@ class MappingTest {
     return '"' + text.replace("\"", "\"\"") + '"';
   }
 
+  /** A mapping from before these columns existed makes the same file as ever. */
+  @Test
+  void aSecondCurrencyIsThereWithAllThreeColumnsOrNot() throws Exception {
+    Consumer<ObjectNode> exchange = m -> m.withArray("rows").removeAll().addObject()
+        .<ObjectNode>set("when", JSON.createObjectNode().put("column", "Action").<ObjectNode>set("values", JSON.createArrayNode().add("Fx")))
+        .set("columns", rule("""
+            {"type": {"constant": "CONVERSION"}, "instrument_id": {"constant": ""}, "units": {"constant": ""},
+             "price": {"constant": ""}, "fee": {"from": "Cost"}, "amount": {"from": "Net", "sign": "NEGATIVE"},
+             "currency": {"constant": "GBP"}, "other_currency": {"from": "Paper"}, "other_amount": {"from": "Tax"}}"""));
+    Reading read = read(activity(exchange), "r-1,03/01/2025 10:00,Fx,USD,,,2,1610,2000");
+    assertEquals(List.of(), read.rejected());
+    assertEquals("""
+        event_id,occurred_at,sequence,type,instrument_id,units,price,fee,amount,currency,other_currency,other_amount
+        r-1,2025-01-03T10:00:00Z,1,CONVERSION,,,,2,-1610,GBP,USD,2000
+        """, new String(read.result().content(), StandardCharsets.UTF_8));
+    assertEquals(Role.ACTIVITY.columns(), activity(m -> { }).columns());
+    invalid("other_currency", exchange.andThen(m -> ((ObjectNode) m.at("/rows/0/columns")).remove("other_currency")));
+    invalid("mapping.rows must all have the columns currency, other_currency, other_amount or none of them",
+        m -> {
+          ObjectNode trade = m.at("/rows/0").deepCopy();
+          exchange.accept(m);
+          m.withArray("rows").add(trade);
+        });
+  }
+
+  private static ObjectNode rule(String json) {
+    try {
+      return (ObjectNode) JSON.readTree(json);
+    } catch (Exception e) {
+      throw new AssertionError(e);
+    }
+  }
+
   @Test
   void readingTwiceGivesTheSameBytes() throws Exception {
     Mapping m = activity(x -> {});

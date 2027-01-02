@@ -235,6 +235,8 @@ const scenario = (id: string, equityShock: string, stressedGbp: string) => ({
 })
 const cashBreak = { id: 'x1', kind: 'CASH', expected: '10.00', reported: '9.00', difference: '1.00' }
 const at = (path: string) => `GET /v1/books/a/runs/${path}`
+/** The amounts of the first balance stand beside the list, as older clients read them. */
+const cashOf = (...balances: object[]) => ({ ...balances[0], balances })
 const books = { 'GET /v1/books': { items: [book('a')] } }
 
 test('a driver shows its signed amounts and opens the rows behind it', async () => {
@@ -270,7 +272,7 @@ test('fees, taxes and interest have lines of their own, and a large flow is poin
   ]
   const flow = { ...line, label: 'out-1', calculation: '-4000', usd: '-4000', local: '-4000', gbp: '-3223.34' }
   serve({
-    ...books, [at('r1')]: detail('r1', { method: 2, largeFlows: [{ eventId: 'out-1', amountUsd: '-4000', openingPct: '-11.63' }] }),
+    ...books, [at('r1')]: detail('r1', { method: 2, largeFlows: [{ eventId: 'out-1', amountUsd: '-4000', openingPct: '-11.63', currency: 'USD', amount: '-4000' }] }),
     [at('r1/bridge')]: { ...bridge, drivers }, [at('r1/bridge/lines')]: { items: [flow] },
   })
   open('/books/a/runs/r1')
@@ -293,7 +295,7 @@ test('old rates, late rates and another FX policy are pointed out, and each curr
     ],
     carriedRates: [{ ...day, fixedOn: '2025-04-17', ageDays: 4 }],
     lateRates: [{ ...day, publishedAfter: '1 day 2 hours after the fixing' }],
-    policyChanges: [{ setting: 'fixing_time', before: '14:15', after: '16:00' }],
+    cash: [], policyChanges: [{ setting: 'fixing_time', before: '14:15', after: '16:00' }],
   }
   serve({
     ...books, [at('r1')]: detail('r1', { method: 3, currencies }), [at('r1/bridge')]: bridge,
@@ -449,14 +451,14 @@ test('a long driver is shown a page at a time, and a page that fails can be aske
 
 test('cash that is not all shown says so between the entries and the total', async () => {
   const steps = [1, 2, 3].map((n) => ({
-    eventId: `flow-${n}`, occurredAt: '2025-01-03T10:00:00-05:00', type: 'FLOW', calculation: '1', effect: '1',
+    eventId: `flow-${n}`, occurredAt: '2025-01-03T10:00:00-05:00', type: 'FLOW', calculation: '1', effect: '1', currency: 'USD',
     balance: String(n), source: { file: 'activity.csv', row: n, line: n + 1 },
   }))
   const stated = { amount: '0.00', file: 'c.csv', producingSystem: 's', source: { file: 'c.csv', row: 1, line: 2 } }
   serve({
     ...books, [at('r1')]: detail('r1', { data: 'BLOCKED', risk: 'PROVISIONAL', exceptions: [cashBreak] }),
     [at('r1/bridge')]: bridge, [at('r1/exceptions/x1')]: { exception: cashBreak, notes: [], assignees: [], version: '"0"' },
-    [at('r1/cash')]: { opening: stated, expected: '3', reported: stated, difference: '3' }, [at('r1/cash/steps')]: paged(steps),
+    [at('r1/cash')]: cashOf({ currency: 'USD', opening: stated, expected: '3', reported: stated, difference: '3' }), [at('r1/cash/steps')]: paged(steps),
   })
   open('/books/a/runs/r1/breaks?exception=x1')
   await screen.findByText(/More entries come here/)
@@ -467,6 +469,47 @@ test('cash that is not all shown says so between the entries and the total', asy
   await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
   await screen.findByRole('row', { name: /flow-3/ })
   expect(screen.queryByText(/More entries come here/)).toBeNull()
+})
+
+test('each currency shows its own cash, and a side that states nothing is not zero', async () => {
+  const stated = (file: string, amount?: string) => ({
+    file, producingSystem: 's', ...(amount && { amount, source: { file, row: 1, line: 2 } }),
+  })
+  const step = (eventId: string, currency: string, effect: string, balance: string) => ({
+    eventId, occurredAt: '2025-01-03T10:00:00-05:00', type: 'CONVERSION', calculation: '-1000 - 2', effect, balance, currency,
+    source: { file: 'activity.csv', row: 1, line: 2 },
+  })
+  const pounds = { id: 'x1', kind: 'CASH', currency: 'GBP', expected: '780.00' }
+  serve({
+    ...books, [at('r1')]: detail('r1', {
+      data: 'BLOCKED', risk: 'PROVISIONAL', method: 3, exceptions: [pounds],
+      largeFlows: [{ eventId: 'in-1', amountUsd: '1240.96', openingPct: '12.00', currency: 'GBP', amount: '1000' }],
+      currencies: {
+        effects: [], carriedRates: [], lateRates: [], policyChanges: [],
+        cash: [{ currency: 'USD', opening: '5000', expected: '3998' }, { currency: 'GBP', expected: '780.00', overdraft: '250' }],
+      },
+    }),
+    [at('r1/bridge')]: bridge, [at('r1/exceptions/x1')]: { exception: pounds, notes: [], assignees: [], version: '"0"' },
+    [at('r1/cash')]: cashOf(
+      { currency: 'USD', opening: stated('o.csv', '5000'), expected: '3998', reported: stated('c.csv', '3998'), difference: '0' },
+      { currency: 'GBP', opening: stated('o.csv'), expected: '780.00', reported: stated('c.csv') },
+    ),
+    [at('r1/cash/steps')]: { items: [step('fx-1', 'USD', '-1002', '3998'), step('fx-1', 'GBP', '780.00', '780.00')] },
+  })
+  open('/books/a/runs/r1')
+  await screen.findByText(/in-1 moves \+£1,000/)
+  const cash = await screen.findByRole('region', { name: 'Cash by currency' })
+  expect(within(cash).getByRole('row', { name: 'USD $5,000 $3,998 None' })).toBeTruthy()
+  expect(within(cash).getByRole('row', { name: 'GBP None £780.00 £250' })).toBeTruthy()
+  cleanup()
+
+  open('/books/a/runs/r1/breaks?exception=x1')
+  const inPounds = within(await screen.findByRole('region', { name: /^Cash in GBP from/ }))
+  expect(inPounds.getByRole('row', { name: /^Conversion fx-1 \+£780.00 £780.00/ })).toBeTruthy()
+  expect(inPounds.getByRole('row', { name: /^Reported Not in the statement No row in c.csv/ })).toBeTruthy()
+  expect(inPounds.queryByText(/1,002/)).toBeNull()
+  expect(within(screen.getByRole('region', { name: /^Cash in USD from/ })).getByRole('row', { name: /^Conversion fx-1 −\$1,002 \$3,998/ })).toBeTruthy()
+  expect(screen.getAllByText('Cash in GBP differs from the statement').length).toBeGreaterThan(0)
 })
 
 test('blocked figures are marked provisional and a superseded run links to its replacement', async () => {
@@ -524,11 +567,11 @@ test('someone else assigning first is explained, and the comment being written s
   const server = serve({
     ...books, [at('r1')]: detail('r1', { data: 'BLOCKED', risk: 'PROVISIONAL', exceptions: [cashBreak] }),
     [at('r1/bridge')]: bridge, [at('r1/exceptions/x1')]: exception,
-    [at('r1/cash')]: {
-      opening: { amount: '10.00', file: 'o.csv', producingSystem: 's', source: { file: 'o.csv', row: 1, line: 2 } },
+    [at('r1/cash')]: cashOf({
+      currency: 'USD', opening: { amount: '10.00', file: 'o.csv', producingSystem: 's', source: { file: 'o.csv', row: 1, line: 2 } },
       expected: '10.00', difference: '1.00',
       reported: { amount: '9.00', file: 'c.csv', producingSystem: 's', source: { file: 'c.csv', row: 1, line: 2 } },
-    },
+    }),
     [at('r1/cash/steps')]: { items: [] },
     'POST /v1/books/a/runs/r1/exceptions/x1/assignments': async () =>
       json({ code: 'EXCEPTION_CHANGED', message: 'm', traceId: 't' }, 412),
@@ -1110,8 +1153,8 @@ const version = (v: string, extra = {}) => ({
   name: 'cash', version: v, source: 'Bank', role: 'OPENING_CASH', editedBy: 'olga', editedAt: '2025-01-04T08:00:00Z', active: false, ...extra,
 })
 const cashFields = [
-  { name: 'as_of', kind: 'DATE', choices: [] }, { name: 'currency', kind: 'TEXT', choices: [] },
-  { name: 'amount', kind: 'NUMBER', choices: [] }, { name: 'basis', kind: 'TEXT', choices: ['TRADE_DATE', 'SETTLED'] },
+  { name: 'as_of', kind: 'DATE', choices: [], optional: false }, { name: 'currency', kind: 'TEXT', choices: [], optional: false },
+  { name: 'amount', kind: 'NUMBER', choices: [], optional: false }, { name: 'basis', kind: 'TEXT', choices: ['TRADE_DATE', 'SETTLED'], optional: false },
 ]
 const mappingList = (items: unknown[], mayChange = true) => ({
   items, mayChange, sources: [{ name: 'Bank', roles: ['OPENING_CASH'] }], inputs: [{ role: 'OPENING_CASH', fields: cashFields }],

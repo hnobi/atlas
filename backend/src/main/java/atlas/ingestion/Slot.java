@@ -50,7 +50,7 @@ public record Slot(Role role, LocalDate session) {
     List<String> header = records.isEmpty() ? List.of() : records.getFirst().fields();
     Set<Role> roles = EnumSet.noneOf(Role.class);
     for (Role role : Role.values()) {
-      if (header.size() == role.columns().size() && Set.copyOf(header).equals(Set.copyOf(role.columns()))) {
+      if (role.form(header) != null) {
         roles.add(role);
       }
     }

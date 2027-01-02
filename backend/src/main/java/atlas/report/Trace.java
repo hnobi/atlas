@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -75,9 +76,15 @@ public final class Trace {
   public record Stated(@Nullable String amount, @Nullable Source source, String file, String producingSystem) {}
 
   public record CashStep(String eventId, String occurredAt, String type, @Nullable String instrumentId,
-      String calculation, String effect, String balance, Source source) {}
+      String calculation, String effect, String balance, Source source, String currency) {}
 
-  public record Cash(Stated opening, String expected, Stated reported, String difference) {}
+  /** One currency. What a side does not state is left out, which is not the same as zero. */
+  public record CashBalance(String currency, Stated opening, @Nullable String expected, Stated reported,
+      @Nullable String difference) {}
+
+  /** The amounts beside the balances are those of the first one, where a missing side counts as zero. */
+  public record Cash(Stated opening, String expected, Stated reported, String difference, String currency,
+      List<CashBalance> balances) {}
 
   /** The price as quoted with its unit, such as 250 GBX, and as money, such as 2.50 GBP. */
   public record Quote(String price, String observedAt, String availableAt, String sourceId, Source source, String unit,
@@ -134,7 +141,7 @@ public final class Trace {
       return List.of(currencyLine());
     }
     List<Amount> amounts = amounts().get(name);
-    require(amounts != null, "driver must be FLOWS, MARKET, EXECUTION, INCOME, INTEREST, FEES, TAXES or CURRENCY");
+    require(amounts != null, "driver must be FLOWS, MARKET, EXECUTION, INCOME, INTEREST, FEES, TAXES, CONVERSION or CURRENCY");
     return amounts.stream()
         .sorted(Comparator.comparing((Amount a) -> gbp(a.local()).abs()).reversed().thenComparing(Amount::label))
         .map(a -> new Line(a.label(), a.calculation(), isDollar(a) ? plain(a.local().amount()) : null,
@@ -149,6 +156,7 @@ public final class Trace {
     List<Amount> fees = new ArrayList<>();
     List<Amount> interest = new ArrayList<>();
     List<Amount> taxes = new ArrayList<>();
+    List<Amount> conversion = new ArrayList<>();
     for (Instrument i : result.book().instruments()) {
       if (i.openingUnits().signum() != 0) {
         market.add(new Amount(i.id(), plain(i.openingUnits()) + " × (" + plain(i.closingPrice()) + " − "
@@ -161,17 +169,24 @@ public final class Trace {
     for (Event event : result.book().events()) {
       Source source = source(event);
       switch (event) {
-        case Event.Flow f -> flows.add(new Amount(f.id(), plain(f.amount()), dollars(f.amount()), List.of(source)));
+        case Event.Flow f -> flows.add(new Amount(f.id(), plain(f.amount()), new Money(f.amount(), f.currency()), List.of(source)));
         case Event.Income i ->
-            income.add(new Amount(i.id() + " " + i.instrumentId(), plain(i.amount()), dollars(i.amount()), List.of(source)));
+            income.add(new Amount(i.id() + " " + i.instrumentId(), plain(i.amount()), new Money(i.amount(), i.currency()), List.of(source)));
         case Event.Trade t -> {
           BigDecimal close = instrument(t.instrumentId()).orElseThrow().closingPrice();
           String label = t.id() + " " + t.instrumentId();
           execution.add(new Amount(label, plain(t.units()) + " × (" + plain(close) + " − " + plain(t.price()) + ")",
-              dollars(t.units().multiply(close.subtract(t.price()))),
+              new Money(t.units().multiply(close.subtract(t.price())), t.currency()),
               sources(List.of(Optional.of(source), instrumentRow(Role.PRICES, closing, t.instrumentId())))));
           if (t.fee().signum() != 0) {
-            fees.add(new Amount(label, "−" + plain(t.fee()), dollars(t.fee().negate()), List.of(source)));
+            fees.add(new Amount(label, "−" + plain(t.fee()), new Money(t.fee().negate(), t.currency()), List.of(source)));
+          }
+        }
+        case Event.Exchange x -> {
+          conversion.add(new Amount(x.id() + " " + x.currency(), plain(x.amount()), new Money(x.amount(), x.currency()),
+              List.of(source)));
+          if (x.fee().signum() != 0) {
+            fees.add(new Amount(x.id(), "−" + plain(x.fee()), new Money(x.fee().negate(), x.currency()), List.of(source)));
           }
         }
         case Event.CashEntry e -> (switch (e.kind()) {
@@ -179,11 +194,11 @@ public final class Trace {
           case INTEREST -> interest;
           case TAX -> taxes;
         }).add(new Amount(e.instrumentId() == null ? e.id() : e.id() + " " + e.instrumentId(), plain(e.amount()),
-            dollars(e.amount()), List.of(source)));
+            new Money(e.amount(), e.currency()), List.of(source)));
       }
     }
     return Map.of("FLOWS", flows, "MARKET", market, "EXECUTION", execution, "INCOME", income, "FEES", fees,
-        "INTEREST", interest, "TAXES", taxes);
+        "INTEREST", interest, "TAXES", taxes, "CONVERSION", conversion);
   }
 
   public Bridge bridge() {
@@ -199,11 +214,14 @@ public final class Trace {
     if (!amounts.get("TAXES").isEmpty()) {
       drivers.add(driver("TAXES", amounts, a.taxes()));
     }
+    if (!amounts.get("CONVERSION").isEmpty()) {
+      drivers.add(driver("CONVERSION", amounts, a.conversion()));
+    }
     drivers.add(new Driver("CURRENCY", null, display(a.currency())));
     BigDecimal shown = drivers.stream().map(d -> new BigDecimal(d.gbp())).reduce(BigDecimal.ZERO, BigDecimal::add);
     return new Bridge(set.calendar().zone().getId(), set.calendar().closeOf(opening), set.calendar().closeOf(closing),
         inDollars(Local::opening, figures.opening(), openingFx), display(figures.opening()),
-        plain(calculation.ledger().netFlow()), display(figures.flow()), drivers,
+        inDollars(l -> l.ledger().netFlow(), figures.flow(), closingFx), display(figures.flow()), drivers,
         new BigDecimal(display(a.economicPnl())).subtract(shown).toPlainString(), display(a.residual()),
         display(a.economicPnl()), inDollars(Local::closing, figures.closing(), closingFx), display(figures.closing()),
         result.openingStatus().name(), result.externalStatus().name());
@@ -233,11 +251,6 @@ public final class Trace {
     return amount.local().currency().equals(Currency.USD);
   }
 
-  /** Events are in dollars until files can state another cash balance. */
-  private static Money dollars(BigDecimal amount) {
-    return new Money(amount, Currency.USD);
-  }
-
   private BigDecimal gbp(Money amount) {
     return amount.in(closingFx).amount();
   }
@@ -245,7 +258,7 @@ public final class Trace {
   private BigDecimal dollarsOnly(Function<Local, BigDecimal> total) {
     return switch (calculation) {
       case Valuation v -> total.apply(new Local(Currency.USD, v.ledger(), v.openingUsd(), v.closingUsd(), BigDecimal.ZERO,
-          BigDecimal.ZERO, List.of()));
+          BigDecimal.ZERO, List.of(), true));
       case CurrencyValuation c -> c.currencies().stream().filter(l -> l.currency().equals(Currency.USD)).map(total)
           .findFirst().orElse(BigDecimal.ZERO);
     };
@@ -277,15 +290,28 @@ public final class Trace {
   }
 
   public Cash cash() {
-    Stated reported = stated(Role.CONTROL_CASH, closing, r -> true, "amount");
-    BigDecimal expected = calculation.ledger().cash();
-    return new Cash(stated(Role.OPENING_CASH, opening, r -> true, "amount"), plain(expected), reported,
-        plain(expected.subtract(new BigDecimal(reported.amount()))));
+    Map<Currency, BigDecimal> expected = calculation.cash();
+    Set<Currency> currencies = new TreeSet<>(Currency.ORDER);
+    currencies.addAll(expected.keySet());
+    rows(Role.CONTROL_CASH, closing).forEach(r -> currencies.add(new Currency(r.values().get("currency"))));
+    List<CashBalance> balances = currencies.stream().map(c -> {
+      Predicate<Map<String, String>> same = v -> v.get("currency").equals(c.code());
+      Stated reported = stated(Role.CONTROL_CASH, closing, same, "amount");
+      BigDecimal ours = expected.get(c);
+      return new CashBalance(c.code(), stated(Role.OPENING_CASH, opening, same, "amount"), ours == null ? null : plain(ours),
+          reported, ours == null || reported.amount() == null ? null
+          : plain(ours.subtract(new BigDecimal(reported.amount()))));
+    }).toList();
+    CashBalance first = balances.getFirst();
+    BigDecimal ours = first.expected() == null ? BigDecimal.ZERO : new BigDecimal(first.expected());
+    String theirs = first.reported().amount();
+    return new Cash(first.opening(), plain(ours), first.reported(),
+        plain(theirs == null ? ours : ours.subtract(new BigDecimal(theirs))), first.currency(), balances);
   }
 
-  /** Every event that moved cash, in the order applied. */
+  /** Every event that moved cash, in the order applied, each with the balance of its currency. */
   public List<CashStep> cashSteps() {
-    BigDecimal balance = result.book().openingCash();
+    Map<Currency, BigDecimal> balances = new HashMap<>(result.book().openingCash());
     List<CashStep> steps = new ArrayList<>();
     for (Event event : result.book().events()) {
       String type;
@@ -316,10 +342,16 @@ public final class Trace {
           effect = t.units().multiply(t.price()).add(t.fee()).negate();
           calculation = "−(" + plain(t.units()) + " × " + plain(t.price()) + ") − " + plain(t.fee());
         }
+        case Event.Exchange x -> {
+          // A trade or dividend that the broker paid in another currency is a conversion too.
+          type = row(x).values().get("type").equals("CONVERSION") ? "CONVERSION" : "SETTLEMENT";
+          effect = x.amount().subtract(x.fee());
+          calculation = plain(x.amount()) + (x.fee().signum() == 0 ? "" : " − " + plain(x.fee()));
+        }
       }
-      balance = balance.add(effect);
+      BigDecimal balance = balances.merge(event.currency(), effect, BigDecimal::add);
       steps.add(new CashStep(event.id(), row(event).values().get("occurred_at"), type, instrument, calculation,
-          plain(effect), plain(balance), source(event)));
+          plain(effect), plain(balance), source(event), event.currency().code()));
     }
     return steps;
   }
@@ -346,7 +378,7 @@ public final class Trace {
         steps.add(new UnitStep(e.id(), at, e.kind().name(), null, null, null, plain(e.amount()), plain(units), source(e)));
       }
     }
-    BigDecimal expected = calculation.ledger().units().get(id);
+    BigDecimal expected = calculation.units().get(id);
     String difference = expected == null || reported.amount() == null ? null
         : plain(expected.subtract(new BigDecimal(reported.amount())));
     Optional<atlas.domain.Holding> value = calculation.translatedHoldings().stream().filter(h -> h.instrumentId().equals(id)).findFirst();

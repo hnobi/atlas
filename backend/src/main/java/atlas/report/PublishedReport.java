@@ -216,8 +216,9 @@ public record PublishedReport(SourceFile json, SourceFile html) {
           .append("was supplied. Units and cash agree with the statement.</p>\n");
     }
     for (JsonNode f : r.get("calculation_report").path("large_flows")) {
-      b.append("<p class=\"note\"><strong>Large flow.</strong> ").append(text(f, "event_id")).append(" moves USD ")
-          .append(money(f, "amount_usd")).append(", which is ").append(money(f, "opening_pct"))
+      b.append("<p class=\"note\"><strong>Large flow.</strong> ").append(text(f, "event_id")).append(" moves ")
+          .append(f.has("currency") ? text(f, "currency") : "USD").append(' ')
+          .append(money(f, f.has("amount") ? "amount" : "amount_usd")).append(", which is ").append(money(f, "opening_pct"))
           .append("% of the opening value. It is counted as money moved in or out and not as profit.</p>\n");
     }
     rates(b, r.get("calculation_report"));
@@ -344,6 +345,11 @@ public record PublishedReport(SourceFile json, SourceFile html) {
       section(b, "Effect of each currency");
       report.get("currency_effects").forEach(e -> row(b, text(e, "currency") + " at the opening, effect in "
           + text(e, "base_currency"), money(e, "effect")));
+    }
+    if (report.path("cash").size() > 0) {
+      section(b, "Cash at the close, in its own currency");
+      report.get("cash").forEach(c -> row(b, text(c, "currency") + (c.get("overdraft").isNull() ? ""
+          : ", may be overdrawn by " + money(c, "overdraft")), money(c, "expected")));
     }
   }
 

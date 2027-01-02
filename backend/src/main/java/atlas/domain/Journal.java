@@ -13,12 +13,22 @@ import java.util.Set;
 public final class Journal {
   private Journal() {}
 
+  private record Side(String id, boolean exchange) {}
+
   /**
    * Applies events with exact arithmetic. Cash and every holding must be nonnegative at the start
    * and after each event, not only at the end.
    */
   public static Ledger replay(BigDecimal openingCash, Map<String, BigDecimal> openingUnits, List<Event> events) {
-    require(openingCash.signum() >= 0, "Opening cash is negative");
+    return replay(openingCash, openingUnits, events, BigDecimal.ZERO);
+  }
+
+  /** The same for cash that may go below zero by the overdraft. All events are in one currency. */
+  public static Ledger replay(BigDecimal openingCash, Map<String, BigDecimal> openingUnits, List<Event> events,
+      BigDecimal overdraft) {
+    BigDecimal lowest = overdraft.negate();
+    require(openingCash.compareTo(lowest) >= 0,
+        overdraft.signum() == 0 ? "Opening cash is negative" : "Opening cash is below the overdraft of " + overdraft.toPlainString());
     openingUnits.forEach((id, u) -> require(u.signum() >= 0, "Opening position is negative: " + id));
 
     Map<String, BigDecimal> units = new LinkedHashMap<>(openingUnits);
@@ -28,10 +38,11 @@ public final class Journal {
     BigDecimal fees = BigDecimal.ZERO;
     BigDecimal interest = BigDecimal.ZERO;
     BigDecimal taxes = BigDecimal.ZERO;
-    Set<String> seen = new HashSet<>();
+    BigDecimal conversion = BigDecimal.ZERO;
+    Set<Side> seen = new HashSet<>();
 
     for (Event event : events) {
-      require(seen.add(event.id()), "Duplicate event id: " + event.id());
+      require(seen.add(new Side(event.id(), event instanceof Event.Exchange)), "Duplicate event id: " + event.id());
       switch (event) {
         case Event.Flow f -> {
           cash = cash.add(f.amount());
@@ -61,10 +72,16 @@ public final class Journal {
             case TAX -> taxes = taxes.add(e.amount());
           }
         }
+        case Event.Exchange x -> {
+          cash = cash.add(x.amount()).subtract(x.fee());
+          conversion = conversion.add(x.amount());
+          fees = fees.add(x.fee());
+        }
       }
-      require(cash.signum() >= 0, "Event " + event.id() + " leaves cash negative");
+      require(cash.compareTo(lowest) >= 0, "Event " + event.id() + (overdraft.signum() == 0 ? " leaves cash negative"
+          : " leaves less cash in " + event.currency() + " than the overdraft of " + overdraft.toPlainString()));
     }
-    return new Ledger(cash, units, netFlow, income, fees, interest, taxes);
+    return new Ledger(cash, units, netFlow, income, fees, interest, taxes, conversion);
   }
 
   private static void requireKnown(Map<String, BigDecimal> units, String instrumentId, String eventId) {

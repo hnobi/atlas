@@ -1,7 +1,8 @@
 """Second implementation of the calculation for several currencies (docs/spec/03-methodology.md, rules X6 and X9 in
 docs/spec/18-fx-policy.md). It shares no code with Atlas.
 
-A book is a dictionary from currency to its cash, holdings and events. Rates are units for one unit of the quote base.
+A book is a dictionary from currency to its cash, holdings and events. A conversion is an EXCHANGE in each of its two
+currencies, with what it did to that cash and the fee. Rates are units for one unit of the quote base.
 Run it to print the cases that the Java tests read from backend/src/test/resources/several-currencies.json.
 """
 import json
@@ -11,7 +12,7 @@ from decimal import Context, Decimal as D, localcontext
 
 CROSS = Context(prec=42)  # The one division. Everything else is exact.
 EXACT = Context(prec=400)
-DRIVERS = ("market", "execution", "income", "fees", "interest", "taxes")
+DRIVERS = ("market", "execution", "income", "fees", "interest", "taxes", "conversion")
 
 
 class Refused(ValueError):
@@ -50,6 +51,11 @@ def calculate(book, base, quote_base, opening_rates, closing_rates):
                     total["fees"] -= fee
                     total["execution"] += units * (last[i] - price)
                     own[i] += units * (last[i] - price) - fee
+                elif kind == "EXCHANGE":
+                    amount, fee = map(D, values)
+                    cash += amount - fee
+                    total["conversion"] += amount
+                    total["fees"] -= fee
                 else:
                     name = {"FLOW": "flow", "INCOME": "income", "FEE": "fees", "TAX": "taxes", "INTEREST": "interest"}[kind]
                     amount = D(values[-1])
@@ -57,7 +63,7 @@ def calculate(book, base, quote_base, opening_rates, closing_rates):
                     total[name] += amount
                     if len(values) > 1 and values[0] is not None:
                         own[values[0]] += amount
-                assert cash >= 0 and all(u >= 0 for u in held.values()), "a generated book is never short"
+                assert cash >= -D(part.get("overdraft", "0")) and all(u >= 0 for u in held.values()), "a generated book is never short"
             local.update({i: (c, held[i] * last[i], own[i], held[i]) for i in held})
             after[c] = cash + sum(held[i] * last[i] for i in held)
             flow[c] = total.pop("flow")
@@ -118,11 +124,22 @@ def generate(rng):
     return dict(base=base, quote_base=quote_base, book=book, rates=rates)
 
 
+def convert(rng, case):
+    """Conversions between two of its currencies. Their own source of chance leaves everything else as it was."""
+    book = case["book"]
+    for _ in range(rng.randint(0, 2) if len(book) > 1 else 0):
+        paid, received = rng.sample(sorted(book), 2)
+        book[paid]["events"].append(["EXCHANGE", "-" + decimal(rng, 1, 900, 2), decimal(rng, 0, 3, 2)])
+        book[received]["events"].append(["EXCHANGE", decimal(rng, 1, 900, 2), "0"])
+
+
 def cases(count=250):
     rng = random.Random(20250421)
+    conversions = random.Random(8504)
     found = []
     while len(found) < count:
         case = generate(rng)
+        convert(conversions, case)
         parsed = [{c: D(v) for c, v in r.items()} for r in case["rates"]]
         try:
             result, effects, holdings = calculate(case["book"], case["base"], case["quote_base"], *parsed)

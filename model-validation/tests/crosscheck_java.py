@@ -2,8 +2,9 @@
 
 Run from the atlas folder after building the jar. The seed is fixed, so a failure repeats.
     python3 model-validation/tests/crosscheck_java.py [cases] [method]
-JSON books always use method 1. For method 3 half of the books also hold London shares, quoted in pounds or pence. Cash
-and units are checked as in method 2, and every amount is worked out a second time by currencies.py.
+JSON books always use method 1. For method 3 half of the books also hold London shares, quoted in pounds or pence, and
+many have cash in pounds, conversions and payments in the other currency. What happens to dollars is judged by the
+reference of method 2, pounds are judged here, and every amount is worked out a second time by currencies.py.
 """
 import copy, csv, io, json, os, random, subprocess, sys, tempfile
 from collections import Counter
@@ -21,7 +22,7 @@ from currencies import calculate as by_currency
 JAR = ROOT / "backend/target/atlas.jar"
 JAVA = str(Path(os.environ["JAVA_HOME"]) / "bin/java") if "JAVA_HOME" in os.environ else "java"
 EXAMPLE = json.loads((ROOT / "example/book.json").read_text(encoding="utf-8"))
-NUMERIC = {"expected", "reported", "units", "amount_usd", "large_flow", "opening", "effect", "closing_price", "quoted_price"}
+NUMERIC = {"expected", "reported", "units", "amount_usd", "large_flow", "opening", "effect", "closing_price", "quoted_price", "overdraft", "amount"}
 METHOD = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 CHOSEN = [] if METHOD == 1 else ["--method", str(METHOD)]
 
@@ -118,14 +119,14 @@ def generate(rng, previous=None, end="2025-01-03"):
 
 
 def add_pounds(b, seed, previous=None):
-    """London shares without events, because cash is in dollars. Its own seed leaves the books of other methods alone."""
+    """London shares and what happens in pounds. Its own seed leaves the books of other methods alone."""
     rng = random.Random(f"pounds{seed}")
     shares = []
     for a in previous["assets"] if previous else []:
         if "quoted" in a:
             b["assets"].remove(next(x for x in b["assets"] if x["id"] == a["id"]))
             b["events"] = [e for e in b["events"] if e.get("asset") != a["id"]]
-            shares.append((a["id"], D(a["opening_units"]), D(a["pounds"][1])))
+            shares.append((a["id"], D(a["reported_units"]), D(a["pounds"][1])))
     if not previous and rng.random() < 0.5:
         shares = [(f"L{n}", D(dec(rng, 0, 9000, 1)), D(dec(rng, 1, 90, 3))) for n in range(rng.randint(1, 3))]
     for name, units, first in shares:
@@ -138,42 +139,182 @@ def add_pounds(b, seed, previous=None):
         b["assets"].append(dict(id=name, opening_units=plain(units), reported_units=plain(units), currency="GBP", marks=marks,
                                 quoted=[plain(q) for q in quoted], pounds=[plain(first), plain(last * wrong)],
                                 prices=[plain(first), plain(last * wrong)], unit=rng.choice(["GBP", "GBX"])))
+    if rng.random() < 0.7:
+        add_events(b, rng, previous)
+    elif previous and previous.get("cash_gbp"):
+        b["cash_gbp"] = [previous["cash_gbp"][1]] * 2
+        b.update({k: previous[k] for k in previous if k == "overdraft"})
     return b
+
+
+def add_events(b, rng, previous):
+    """Events after those in dollars. The cash of each currency has to cover them, or the overdraft in pounds."""
+    opening = previous["cash_gbp"][1] if previous and previous.get("cash_gbp") else None
+    if not previous and rng.random() < 0.7:
+        opening = dec(rng, 0, 20000, 2) if rng.random() < 0.85 else dec(rng, -700, -1, 2)
+    limit = D(rng.choice([0, 0, 500])) if not previous or "overdraft" not in previous else D(previous["overdraft"])
+    if limit:
+        b["overdraft"] = plain(limit)
+    pounds, dollars = D(opening or 0), D(b["reported_cash"])
+    happened, paid = False, set()
+    careless = not previous and rng.random() < 0.08  # One event more than the cash covers.
+    for n in range(rng.randint(0, 7)):
+        e, in_pounds, in_dollars, size = dict(id=f"p{n}"), D(0), D(0), D(0)
+        kind = rng.choice(["ENTRY", "CONVERSION", "CONVERSION", "TRADE", "TRADE", "INCOME"])
+        rate = D(dec(rng, 7, 9, 2)) / 10
+        other = lambda amount, factor: plain((amount * factor).quantize(D("0.01")) or D("0.01").copysign(amount))
+        if kind == "ENTRY":
+            amount = D(dec(rng, -900, 2000, 2)) or D(1)
+            e.update(type=rng.choice(["FLOW", "FEE", "TAX", "INTEREST"]), currency="GBP", amount=plain(amount))
+            in_pounds = amount
+        elif kind == "CONVERSION":
+            first, fee = D(dec(rng, -3000, 3000, 2)) or D(1), D(dec(rng, 0, 5, 2))
+            side = rng.choice(["GBP", "USD"])
+            second = D(other(-first, 1 / rate if side == "GBP" else rate))
+            e.update(type=kind, currency=side, amount=plain(first), other_currency="USD" if side == "GBP" else "GBP",
+                     other_amount=plain(second), fee=plain(fee) if fee or rng.random() < 0.5 else "")
+            in_pounds, in_dollars = (first - fee, second) if side == "GBP" else (second, first - fee)
+        else:
+            a = rng.choice(b["assets"]) if b["assets"] else None
+            if a is None or "" in a["prices"] or D(a["prices"][1]) <= 0:
+                continue
+            home = a.get("currency", "USD")
+            e.update(type=kind, asset=a["id"], currency=home)
+            if kind == "TRADE":
+                size = D(dec(rng, -20, 20, 1)) or D(1)
+                if D(a["reported_units"]) + size < 0:
+                    size = -size
+                price, fee = D(a["prices"][1]) * rng.choice([1, D("0.97"), D("1.02")]), D(dec(rng, 0, 5, 2))
+                e.update(units=plain(size), price=plain(price), fee=plain(fee))
+                change = -(size * price + fee)
+            else:
+                if a["id"] in paid or any(x.get("asset") == a["id"] and x["type"] == "INCOME" for x in b["events"]):
+                    continue
+                change = D(dec(rng, 1, 90, 2))
+                e.update(amount=plain(change))
+            if change and rng.random() < 0.5:
+                there = D(other(change, rate if home == "USD" else 1 / rate))
+                e.update(other_currency="GBP" if home == "USD" else "USD", other_amount=plain(there))
+                home, change = e["other_currency"], there
+            in_pounds, in_dollars = (change, D(0)) if home == "GBP" else (D(0), change)
+        if dollars + in_dollars < 0 or pounds + in_pounds < -limit and not careless:
+            continue
+        happened |= "GBP" in (e["currency"], e.get("other_currency"))
+        pounds, dollars = pounds + in_pounds, dollars + in_dollars
+        if e["type"] == "INCOME":
+            paid.add(e["asset"])
+        if size:
+            a["reported_units"] = plain(D(a["reported_units"]) + size)
+        b["events"].append(e)
+    b["reported_cash"] = plain(dollars)
+    if opening is not None or happened:
+        b["cash_gbp"] = [opening, plain(pounds)]
+        if not previous and rng.random() < 0.15:
+            b["cash_gbp"][1] = rng.choice([None, plain(pounds + D("0.01")), plain(pounds - 7)])
 
 
 def python(book, method=1):
     try:
-        r = reference(copy.deepcopy(book), min(method, 2))
+        r = reference(in_dollars(book) if method == 3 else copy.deepcopy(book), min(method, 2))
         if method == 3:
-            for a in book["assets"]:
-                before, now = map(D, a["prices"])
-                if now > 50 * before or before > 50 * now:
-                    return 2, None  # Probably the wrong unit.
+            apart = lambda x, y: x > 50 * y or y > 50 * x  # Probably the wrong unit.
+            closes = {a["id"]: [D(p) for p in a["prices"]] for a in book["assets"]}
+            if any(apart(*c) for c in closes.values()) or any(all(apart(D(e["price"]), c) for c in closes[e["asset"]])
+                                                              for e in book["events"] if e["type"] == "TRADE"):
+                return 2, None
             r = several(book, r)
         return int(r["status"] == "BLOCKED"), r
     except (LookupError, ValueError, ArithmeticError, TypeError):
         return 2, None
 
 
+def to_cash(e):
+    """What an event does to the cash of its own currency, before anybody pays in another one."""
+    return -(D(e["units"]) * D(e["price"]) + D(e["fee"])) if e["type"] == "TRADE" else D(e["amount"])
+
+
+def in_dollars(b):
+    """The book as method 2 could see it. Whatever arrives from pounds or goes there is a deposit or withdrawal."""
+    b = copy.deepcopy(b)
+    london = {a["id"] for a in b["assets"] if "quoted" in a}
+    for a in b["assets"]:
+        if a["id"] in london:
+            a["reported_units"] = a["opening_units"]
+    events = []
+    for e in b["events"]:
+        home, other = e.pop("currency", "USD"), e.pop("other_currency", None)
+        amount = e.pop("other_amount", None)
+        moved = lambda x, mark="": dict(id=e["id"] + mark, type="FLOW", amount=plain(x))
+        if e["type"] == "CONVERSION":
+            events.append(moved(D(e["amount"]) - D(e["fee"] or 0) if home == "USD" else D(amount)))
+        elif home == "USD":
+            back = [moved(-to_cash(e), "-paid")] if other else []
+            events += back + [e] if other and to_cash(e) < 0 else [e] + back
+        elif other:
+            events.append(moved(D(amount)))
+    b["events"] = events
+    return b
+
+
+def parts(b):
+    """The events of each currency as currencies.py wants them."""
+    found = {"USD": [], "GBP": []}
+    for e in b["events"]:
+        home, other = e.get("currency", "USD"), e.get("other_currency")
+        if e["type"] == "CONVERSION":
+            found[home].append(["EXCHANGE", e["amount"], e["fee"] or "0"])
+            found[other].append(["EXCHANGE", e["other_amount"], "0"])
+            continue
+        entry = (["TRADE", e["asset"], e["units"], e["price"], e["fee"]] if e["type"] == "TRADE"
+                 else [e["type"], e["asset"], e["amount"]] if "asset" in e else [e["type"], e["amount"]])
+        if not other:
+            found[home].append(entry)
+            continue
+        back = ["EXCHANGE", plain(-to_cash(e)), "0"]
+        found[home] += [back, entry] if to_cash(e) < 0 else [entry, back]
+        found[other].append(["EXCHANGE", e["other_amount"], "0"])
+    return found
+
+
 def several(b, two):
-    """The report of method 3. Cash and units are judged by the reference of method 2, and amounts by currencies.py."""
+    """The report of method 3. Dollars are judged by the reference of method 2, and amounts by currencies.py."""
     pounds = [a for a in b["assets"] if "quoted" in a]
-    part = lambda assets: [[a["id"], a["opening_units"], *a["prices"]] for a in assets]
-    events = [["TRADE", e["asset"], e["units"], e["price"], e["fee"]] if e["type"] == "TRADE"
-              else [e["type"], e["asset"], e["amount"]] if "asset" in e else [e["type"], e["amount"]] for e in b["events"]]
-    rates = [{"USD": D(b["usd_per_eur"][n]), "GBP": D(b["gbp_per_eur"][n])} for n in (0, 1)]
     dollars = [a for a in b["assets"] if "quoted" not in a]
-    books = {"USD": dict(cash=b["opening_cash"], holdings=part(dollars), events=events)}
-    if pounds:
-        books["GBP"] = dict(cash="0", holdings=part(pounds), events=[])
+    part = lambda assets: [[a["id"], a["opening_units"], *a["prices"]] for a in assets]
+    events = parts(b)
+    rates = [{"USD": D(b["usd_per_eur"][n]), "GBP": D(b["gbp_per_eur"][n])} for n in (0, 1)]
+    balance, limit_gbp = b.get("cash_gbp"), D(b.get("overdraft", "0"))
+    books = {"USD": dict(cash=b["opening_cash"], holdings=part(dollars), events=events["USD"])}
+    cash = {"USD": D(b["opening_cash"]), "GBP": D(balance[0] or 0) if balance else D(0)}
+    steps = {c: [x] for c, x in cash.items()}
+    for c, entries in events.items():
+        for kind, *values in entries:
+            cash[c] += (-(D(values[1]) * D(values[2]) + D(values[3])) if kind == "TRADE"
+                        else D(values[0]) - D(values[1]) if kind == "EXCHANGE" else D(values[-1]))
+            steps[c].append(cash[c])
+    if any(x < -limit_gbp for x in steps["GBP"]):
+        raise ValueError("more pounds than the overdraft allows")
+    if pounds or balance:
+        books["GBP"] = dict(cash=balance[0] or "0" if balance else "0", holdings=part(pounds), events=events["GBP"],
+                            overdraft=plain(limit_gbp))
     result, effects, holdings = by_currency(books, "GBP", "EUR", *rates)
+    if result["opening"] <= 0 or result["closing"] <= 0:
+        raise ValueError("nothing to measure")
     shown = lambda x: format(x, ".2f")
     limit, equity, usd = D(b["max_weight"]), 1 + D(b["equity_shock"]), 1 + D(b["usd_shock"])
     r = copy.deepcopy(two)
     r.update({f"{k}_gbp": shown(result[k]) for k in ("opening", "closing", "flow", "pnl")})
-    r["drivers_gbp"] = {k: shown(result[k]) for k in two["drivers_gbp"]}
+    r["drivers_gbp"] = {k: shown(result[k]) for k in (*two["drivers_gbp"], "conversion")}
+    found = lambda kind: [e for e in two["exceptions"] if e["kind"] == kind]
+    r["exceptions"] = [dict(e, currency="USD") for e in found("CASH")]
+    if balance and (balance[1] is None or D(balance[1]) != cash["GBP"]):
+        r["exceptions"].append(dict(kind="CASH", currency="GBP", expected=plain(cash["GBP"]), reported=balance[1]))
+    r["exceptions"] += found("UNITS")
     local = {a["id"]: a for a in b["assets"]}
-    r["exceptions"] = [e for e in two["exceptions"] if e["kind"] != "WEIGHT"]
+    for a in pounds:
+        if holdings[a["id"]][2] != D(a["reported_units"]):
+            r["exceptions"].append(dict(kind="UNITS", id=a["id"], expected=plain(holdings[a["id"]][2]), reported=a["reported_units"]))
+    blocked = bool(r["exceptions"])
     for name, (value, own, units) in holdings.items():
         a, weight = local[name], value / result["closing"]
         r["holdings"][name] = dict(units=plain(units), weight_pct=shown(100 * weight), local_drivers_gbp=shown(own),
@@ -181,23 +322,35 @@ def several(b, two):
             quoted_price=a.get("quoted", a["prices"])[1], price_unit=a.get("marks", ["USD"] * 2)[1])
         if value > limit * result["closing"]:
             r["exceptions"].append(dict(kind="WEIGHT", id=name, limit_pct=shown(100 * limit), actual_pct=shown(100 * weight)))
-    blocked = any(e["kind"] != "WEIGHT" for e in r["exceptions"])
+    r["status"] = "BLOCKED" if blocked else "READY_FOR_REVIEW"
     r["risk_status"] = "PROVISIONAL" if blocked else "BREACH" if r["exceptions"] else "CLEAR"
     shares = lambda assets: sum((holdings[a["id"]][0] for a in assets), D(0))
-    cash = result["closing"] - shares(b["assets"])
-    stressed = (cash + shares(dollars) * equity) * usd + shares(pounds) * equity
+    x0, x1 = rates[0]["GBP"] / rates[0]["USD"], rates[1]["GBP"] / rates[1]["USD"]
+    stressed = (cash["USD"] * x1 + shares(dollars) * equity) * usd + cash["GBP"] + shares(pounds) * equity
     r.update(stressed_gbp=shown(stressed), scenario_change_gbp=shown(stressed - result["closing"]))
-    x0 = rates[0]["GBP"] / rates[0]["USD"]
     large = D(two["large_flow"])
-    r["large_flows"] = [dict(event_id=e["id"], amount_usd=e["amount"], opening_pct=shown(100 * D(e["amount"]) * x0 / result["opening"]))
-                        for e in b["events"] if e["type"] == "FLOW" and abs(D(e["amount"])) * x0 > large * result["opening"]]
+    r["large_flows"] = []
+    for e in b["events"]:
+        if e["type"] == "FLOW":
+            c, amount = e.get("currency", "USD"), D(e["amount"])
+            base = amount * x0 if c == "USD" else amount
+            if abs(base) > large * result["opening"]:
+                r["large_flows"].append(dict(event_id=e["id"], amount_usd=e["amount"] if c == "USD" else shown(amount / x0),
+                    opening_pct=shown(100 * base / result["opening"]), currency=c, amount=e["amount"]))
     opening = D(b["opening_cash"]) + sum(D(a["opening_units"]) * D(a["prices"][0]) for a in dollars)
     r.update(currency_effects=[dict(currency="USD", opening=plain(opening), effect=shown(effects["USD"]), base_currency="GBP")]
              if opening else [], carried_rates=[], late_rates=[], fx_policy_changes=[])
-    if not pounds:
-        for k in two:  # A book in dollars has the figures of method 2, which share no code with these.
+    r["cash"] = [dict(currency="USD", opening=b["opening_cash"], expected=plain(cash["USD"]), overdraft=None)]
+    if balance:
+        r["cash"].append(dict(currency="GBP", opening=balance[0], expected=plain(cash["GBP"]), overdraft=b.get("overdraft")))
+    if not pounds and not balance:
+        known = copy.deepcopy(r)  # A book in dollars has the figures of method 2, which share no code with these.
+        known["drivers_gbp"].pop("conversion")
+        known["exceptions"] = [{k: v for k, v in e.items() if k != "currency"} for e in known["exceptions"]]
+        known["large_flows"] = [{k: v for k, v in e.items() if k not in ("currency", "amount")} for e in known["large_flows"]]
+        for k in two:
             if k != "holdings":
-                assert normal(r[k], k) == normal(two[k], k), (k, r[k], two[k])
+                assert normal(known[k], k) == normal(two[k], k), (k, known[k], two[k])
     return r
 
 
@@ -229,10 +382,15 @@ def write_batches(b, folder, rng):
     shuffled = lambda rows: rng.sample(rows, len(rows))
     # Pairs of events share an instant, so only the sequence orders them. Offsets vary for the same reason.
     events = []
+    stated = "cash_gbp" in b or any("currency" in e for e in b["events"]) or METHOD == 3 and rng.random() < 0.3
+    balances = lambda day, n, dollars: shuffled([[day, c, x, "TRADE_DATE"] for c, x in (
+        ("USD", dollars), ("GBP", b.get("cash_gbp", [None] * 2)[n])) if x is not None])
     for n, e in enumerate(b["events"]):
         at = datetime.fromisoformat(f"{end}T15:{n // 2:02}:00+00:00").astimezone(timezone(timedelta(hours=rng.randint(-9, 9))))
         events.append([e["id"], at.isoformat(), n, e["type"], e.get("asset", ""), e.get("units", ""),
                        e.get("price", ""), e.get("fee", ""), e.get("amount", "")])
+        if stated:
+            events[-1] += [e.get("currency", "USD"), e.get("other_currency", ""), e.get("other_amount", "")]
     price = lambda day, n: [[a["id"], day, f"{day}T21:00:00Z", f"{day}T22:00:00Z", a.get("marks", ["USD"] * 2)[n],
                              a.get("quoted", a["prices"])[n], "px"]
                             for a in b["assets"]]
@@ -247,12 +405,13 @@ def write_batches(b, folder, rng):
          [[a["id"], a["id"], "XLON" if "unit" in a else "XNAS", a.get("currency", "USD"), a.get("unit", "USD"), "2020-01-01", ""]
           for a in shuffled(b["assets"])]),
         ("OPENING_POSITIONS", start, "ledger", positions, [[start, a["id"], a["opening_units"]] for a in b["assets"]]),
-        ("OPENING_CASH", start, "ledger", cash, [[start, "USD", b["opening_cash"], "TRADE_DATE"]]),
-        ("ACTIVITY", end, "ledger", "event_id,occurred_at,sequence,type,instrument_id,units,price,fee,amount",
+        ("OPENING_CASH", start, "ledger", cash, balances(start, 0, b["opening_cash"])),
+        ("ACTIVITY", end, "ledger", "event_id,occurred_at,sequence,type,instrument_id,units,price,fee,amount"
+         + (",currency,other_currency,other_amount" if stated else ""),
          shuffled(events)),
         ("CONTROL_POSITIONS", end, "custodian", positions,
          shuffled([[end, a["id"], a["reported_units"]] for a in b["assets"]])),
-        ("CONTROL_CASH", end, "custodian", cash, [[end, "USD", b["reported_cash"], "TRADE_DATE"]]),
+        ("CONTROL_CASH", end, "custodian", cash, balances(end, 1, b["reported_cash"])),
         ("PRICES", start, "market", prices, shuffled(price(start, 0))),
         ("PRICES", end, "market", prices, shuffled(price(end, 1))),
         ("FX", start, "market", rates, shuffled(fx(start, 0))),
@@ -270,7 +429,8 @@ def write_batches(b, folder, rng):
     policy = pin("policy.json", json.dumps(dict(
         owner, policy_id="p", version="1", source="generated", effective_from="2025-01-01",
         recorded_at="2025-01-01T00:00:00Z", profile="POSITIONS_ONLY", max_weight=b["max_weight"],
-        equity_shock=b["equity_shock"], usd_shock=b["usd_shock"], **{k: b[k] for k in b if k == "large_flow"})))
+        equity_shock=b["equity_shock"], usd_shock=b["usd_shock"], **{k: b[k] for k in b if k == "large_flow"},
+        **(dict(overdraft=dict(GBP=b["overdraft"])) if "overdraft" in b else {}))))
     fx_policies = {}
     if METHOD == 3:
         both = json.loads((ROOT / "example/fx-policy.json").read_text(encoding="utf-8"))
@@ -294,8 +454,8 @@ def normal(x, key=""):
         return [normal(v) for v in x]
     if key == "currency" and str(x).isalpha():  # The name of one, and not the effect of all.
         return x
-    return D(x) if key in NUMERIC or key.endswith(("_gbp", "_pct")) or key in {
-        "market", "execution", "income", "fees", "currency", "interest", "taxes"} else x
+    return x if x is None else D(x) if key in NUMERIC or key.endswith(("_gbp", "_pct")) or key in {
+        "market", "execution", "income", "fees", "currency", "interest", "taxes", "conversion"} else x
 
 
 def compare(book, folder, name):
@@ -395,7 +555,10 @@ def main():
         eligible = [b for b in books if one_dividend_each(b)]
         if METHOD == 3:
             eligible = [add_pounds(copy.deepcopy(b), n) for n, b in enumerate(eligible)]
-            print(f"{sum(any('quoted' in a for a in b['assets']) for b in eligible)} of the sets hold London shares")
+            count = lambda test: sum(any(map(test, b["assets"] + b["events"])) for b in eligible)
+            print(f"London shares in {count(lambda x: 'quoted' in x)} sets, pounds in {sum('cash_gbp' in b for b in eligible)}, "
+                  f"conversions in {count(lambda x: x.get('type') == 'CONVERSION')}, payments in another currency in "
+                  f"{count(lambda x: 'other_currency' in x and x['type'] != 'CONVERSION')}")
         batch_outcomes = Counter(pool.map(
             lambda nb: compare_batches(nb[1], folder, f"batch{nb[0]}"), enumerate(eligible)))
         chains = len(list(pool.map(lambda seed: compare_chain(seed, folder), range(40))))

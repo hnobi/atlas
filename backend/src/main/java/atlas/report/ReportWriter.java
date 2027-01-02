@@ -5,10 +5,14 @@ import static atlas.domain.Decimals.display;
 import atlas.domain.Attribution;
 import atlas.domain.CloseResult;
 import atlas.domain.Concentration;
+import atlas.domain.Currency;
+import atlas.domain.Decimals;
 import atlas.domain.Finding;
+import atlas.domain.FxTable;
 import atlas.domain.Holding;
 import atlas.domain.Instrument;
 import atlas.domain.LargeFlow;
+import atlas.domain.Money;
 import atlas.ingestion.BatchRow;
 import atlas.ingestion.Evidence;
 import atlas.ingestion.Role;
@@ -23,8 +27,10 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /** Renders results as JSON. The only place where figures are rounded. */
 public final class ReportWriter {
@@ -55,8 +61,14 @@ public final class ReportWriter {
     ArrayNode flows = report.putArray("large_flows");
     LargeFlow.above(largeFlow, result).forEach(f -> flows.addObject()
         .put("event_id", f.eventId())
-        .put("amount_usd", f.amountUsd().toPlainString())
+        .put("amount_usd", inDollars(f.amount(), result.book().openingFx()))
         .put("opening_pct", percent(f.shareOfOpening())));
+  }
+
+  /** Exact in dollars. Another currency is translated at the opening rates, as the share of the opening is. */
+  private static String inDollars(Money amount, FxTable rates) {
+    return amount.currency().equals(Currency.USD) ? amount.amount().toPlainString()
+        : display(Decimals.divide(amount.in(rates).amount(), rates.toBase(Currency.USD)));
   }
 
   /** A control of units or cash that is no more than declared has passed validation, or there would be no report. */
@@ -79,9 +91,9 @@ public final class ReportWriter {
   }
 
   /**
-   * The effect of each currency, because two can hide each other in one figure, the currency of each holding with its
-   * price as money and as quoted, and what is unusual about the rates. The
-   * names of these fields are not final before method 3 is released.
+   * The effect of each currency, because two can hide each other in one figure, each cash balance, the currency of each
+   * holding with its price as money and as quoted, and what is unusual about the rates. The names of these fields are
+   * not final before method 3 is released.
    */
   public static void addCurrencies(ObjectNode report, CloseResult result, ValidationResult set) {
     ArrayNode effects = report.putArray("currency_effects");
@@ -90,6 +102,8 @@ public final class ReportWriter {
         .put("opening", e.opening().amount().toPlainString())
         .put("effect", display(e.effect().amount()))
         .put("base_currency", e.effect().currency().code()));
+    ((ObjectNode) report.get("drivers_gbp")).put("conversion", display(result.figures().attribution().conversion()));
+    addCash(report, result, set);
     Map<String, BatchRow> quotes = quotes(set);
     for (Instrument i : result.book().instruments()) {
       Map<String, String> quote = quotes.get(i.id()).values();
@@ -109,6 +123,23 @@ public final class ReportWriter {
     ArrayNode changes = report.putArray("fx_policy_changes");
     notes.policyChanges().forEach(c -> changes.addObject().put("setting", c.setting()).put("before", c.before())
         .put("after", c.after()));
+  }
+
+  /** What each balance opened and should close with, and how far it may go below zero. */
+  private static void addCash(ObjectNode report, CloseResult result, ValidationResult set) {
+    ArrayNode cash = report.putArray("cash");
+    result.calculation().cash().forEach((currency, closing) -> {
+      BigDecimal overdraft = set.mandate().overdrafts().get(currency);
+      cash.addObject().put("currency", currency.code())
+          .put("opening", plainOrNull(result.book().openingCash().get(currency)))
+          .put("expected", closing.toPlainString())
+          .put("overdraft", plainOrNull(overdraft));
+    });
+    List<LargeFlow> flows = LargeFlow.above(set.mandate().largeFlow(), result);
+    for (int i = 0; i < flows.size(); i++) {
+      ((ObjectNode) report.get("large_flows").get(i)).put("currency", flows.get(i).amount().currency().code())
+          .put("amount", flows.get(i).amount().amount().toPlainString());
+    }
   }
 
   /** The closing price of each instrument as its source wrote it. */
@@ -142,7 +173,7 @@ public final class ReportWriter {
     root.put("risk_status", result.riskStatus().name());
     root.put("external_valuation", result.externalStatus().name());
     ArrayNode exceptions = root.putArray("exceptions");
-    result.findings().forEach(f -> write(exceptions.addObject(), f));
+    result.findings().forEach(f -> write(exceptions.addObject(), f, result.currencies() != null));
     root.put("opening_gbp", display(result.figures().opening()));
     root.put("closing_gbp", display(result.figures().closing()));
     root.put("flow_gbp", display(result.figures().flow()));
@@ -178,20 +209,26 @@ public final class ReportWriter {
         .put("reason", reason);
   }
 
-  private static void write(ObjectNode node, Finding finding) {
+  private static void write(ObjectNode node, Finding finding, boolean several) {
     switch (finding) {
-      case Finding.Cash c -> node.put("kind", "CASH")
-          .put("expected", c.expected().toPlainString())
-          .put("reported", c.reported().toPlainString());
+      case Finding.Cash c -> {
+        node.put("kind", "CASH");
+        if (several) {
+          node.put("currency", c.currency().code());
+        }
+        node.put("expected", plainOrNull(c.expected())).put("reported", plainOrNull(c.reported()));
+      }
       case Finding.Units u -> node.put("kind", "UNITS")
           .put("id", u.instrumentId())
           .put("expected", plainOrNull(u.expected()))
           .put("reported", plainOrNull(u.reported()));
-      case Finding.Opening o -> node.put("kind", "OPENING")
-          .put("item", o.item().name())
-          .put("id", o.instrumentId())
-          .put("previous_close", o.previousClose().toPlainString())
-          .put("opening", o.opening().toPlainString());
+      case Finding.Opening o -> {
+        node.put("kind", "OPENING").put("item", o.item().name()).put("id", o.instrumentId());
+        if (several && o.currency() != null) {
+          node.put("currency", o.currency().code());
+        }
+        node.put("previous_close", o.previousClose().toPlainString()).put("opening", o.opening().toPlainString());
+      }
       case Finding.OpeningCurrency o -> node.put("kind", "OPENING")
           .put("item", "CURRENCY")
           .put("id", o.instrumentId())
@@ -219,7 +256,7 @@ public final class ReportWriter {
     return display(fraction.movePointRight(2));
   }
 
-  private static String plainOrNull(BigDecimal value) {
+  private static String plainOrNull(@Nullable BigDecimal value) {
     return value == null ? null : value.toPlainString();
   }
 

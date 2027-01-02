@@ -31,6 +31,7 @@ import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -122,6 +123,73 @@ class StoredMethodThreeIT extends ApiTestBase {
     String stressed = Database.from(environment).inTransaction(c ->
         RunStore.closingBook(c, friday).orElseThrow().stress(same).stressedGbp().setScale(2, RoundingMode.HALF_EVEN).toPlainString());
     assertEquals(stored.get("stressed_gbp").asText(), stressed);
+  }
+
+  /**
+   * 900 pounds at the opening. 800 of them become 1,000 dollars for a fee of one pound, and the dollars are paid out. The
+   * next session opens with both balances, and a difference in pounds stops it although the dollars agree.
+   */
+  @Test
+  void everyBalanceIsStoredAndOpensTheNextSession() throws Exception {
+    pounds(dir, "2025-01-02", "900.00", "2025-01-03", "99.00");
+    append(dir, "ACTIVITY", "2025-01-03", "event_id=fx-1,occurred_at=2025-01-03T11:00:00-05:00,sequence=8,type=CONVERSION,"
+        + "amount=-800,fee=1,currency=GBP,other_currency=USD,other_amount=1000");
+    append(dir, "ACTIVITY", "2025-01-03", "event_id=out-1,occurred_at=2025-01-03T12:00:00-05:00,sequence=9,type=FLOW,"
+        + "amount=-1000,currency=USD");
+    pounds(nextDay, "2025-01-03", "99.00", "2025-01-06", "99.00");
+    UUID friday = friday();
+    JsonNode stored = JSON.readTree(draft().result(friday).report());
+    assertEquals("READY_FOR_REVIEW", stored.get("status").asText(), stored.toString());
+    assertTrue(draft().recheck(friday).matches());
+    assertEquals(List.of("GBP 99.00", "USD 8579.00"), texts("select currency || ' ' || amount from cash_result order by 1"));
+    // 1000 dollars are worth 805.8355 pounds at the closing rates, and 800 were given for them.
+    assertEquals(List.of("5.8355"), texts("select round(amount, 4)::text from run_measure where measure = 'CONVERSION'"));
+    assertEquals(0, count("(select sum(case when measure = 'PNL' then -amount else amount end) as gap from run_measure "
+        + "where measure not in ('OPENING', 'CLOSING', 'NET_FLOW')) x where gap <> 0"));
+    JsonNode shocks = stored.get("shocks");
+    Shocks same = new Shocks(new BigDecimal(shocks.get("equity").asText()), new BigDecimal(shocks.get("usd").asText()));
+    assertEquals(stored.get("stressed_gbp").asText(), Database.from(environment).inTransaction(c -> RunStore.closingBook(c, friday)
+        .orElseThrow().stress(same).stressedGbp().setScale(2, RoundingMode.HALF_EVEN).toPlainString()));
+    JsonNode cash = analyst.get(runPath(friday.toString())).json().get("currencies").get("cash");
+    assertEquals("[{\"currency\":\"USD\",\"opening\":\"10000.00\",\"expected\":\"8579.00\"},"
+        + "{\"currency\":\"GBP\",\"opening\":\"900.00\",\"expected\":\"99.00\"}]", cash.toString());
+
+    pinned(nextDay, "one.json", "one.json");
+    JsonNode monday = JSON.readTree(draft().result(calculated(draft(), nextDay)).report());
+    assertEquals(List.of("VERIFIED", "READY_FOR_REVIEW"),
+        List.of(monday.get("inputs").get("opening_book").asText(), monday.get("status").asText()), monday.toString());
+  }
+
+  @Test
+  void aBreakInPoundsIsNotHiddenByDollarsThatAgree() throws Exception {
+    pounds(dir, "2025-01-02", "99.00", "2025-01-03", "99.00");
+    pounds(nextDay, "2025-01-03", "98.00", "2025-01-06", "97.00");
+    friday();
+    pinned(nextDay, "one.json", "one.json");
+    UUID run = calculated(draft(), nextDay);
+    JsonNode shown = analyst.get(runPath(run.toString())).json();
+    assertEquals("BLOCKED", shown.get("data").asText());
+    List<String> found = new ArrayList<>();
+    shown.get("exceptions").forEach(e -> found.add(e.get("kind").asText() + " " + e.path("currency").asText() + " "
+        + e.path("expected").asText(e.path("previousClose").asText()) + " " + e.path("reported").asText(e.path("opening").asText())));
+    assertEquals(List.of("CASH GBP 98.00 97.00", "OPENING GBP 99.00 98.00"), found.stream().sorted().toList());
+  }
+
+  /** Adds a balance in pounds to both cash files. Every event so far is in dollars and says so. */
+  private static void pounds(Path set, String opening, String before, String closing, String now) throws IOException {
+    append(set, "OPENING_CASH", opening, "as_of=" + opening + ",currency=GBP,amount=" + before + ",basis=TRADE_DATE");
+    append(set, "CONTROL_CASH", closing, "as_of=" + closing + ",currency=GBP,amount=" + now + ",basis=TRADE_DATE");
+    ObjectNode manifest = (ObjectNode) JSON.readTree(set.resolve("manifest.json").toFile());
+    for (JsonNode batch : manifest.get("batches")) {
+      if (batch.get("role").asText().equals("ACTIVITY")) {
+        Path file = set.resolve(batch.get("file").asText());
+        String wide = Files.readString(file).lines().map(l -> l + (l.startsWith("event_id") ? ",currency,other_currency,other_amount" : ",USD,,"))
+            .collect(Collectors.joining("\n", "", "\n"));
+        Files.writeString(file, wide);
+        ((ObjectNode) batch).put("sha256", sha256(wide.getBytes(StandardCharsets.UTF_8)));
+      }
+    }
+    JSON.writeValue(set.resolve("manifest.json").toFile(), manifest);
   }
 
   private static void share(Path set, String opening, String before, String closing, String now) throws IOException {

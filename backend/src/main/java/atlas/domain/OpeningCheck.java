@@ -33,7 +33,16 @@ public final class OpeningCheck {
   }
 
   private static void compare(ClosingBook closed, Book today, List<Finding> findings) {
-    addIfDifferent(findings, Item.CASH, null, closed.cash(), today.openingCash());
+    // As for units, a balance that one side does not have is zero.
+    Set<Currency> balances = new LinkedHashSet<>(closed.cash().keySet());
+    balances.addAll(today.openingCash().keySet());
+    for (Currency currency : balances) {
+      BigDecimal before = closed.cash().getOrDefault(currency, BigDecimal.ZERO);
+      BigDecimal now = today.openingCash().getOrDefault(currency, BigDecimal.ZERO);
+      if (before.compareTo(now) != 0) {
+        findings.add(new Finding.Opening(Item.CASH, null, currency, before, now));
+      }
+    }
 
     Map<String, BigDecimal> openingUnits = new HashMap<>();
     today.instruments().forEach(i -> openingUnits.put(i.id(), i.openingUnits()));

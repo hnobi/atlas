@@ -3174,6 +3174,15 @@
       "Cash" : {
         "type" : "object",
         "properties" : {
+          "balances" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CashBalance"
+            }
+          },
+          "currency" : {
+            "type" : "string"
+          },
           "difference" : {
             "type" : "string"
           },
@@ -3187,7 +3196,46 @@
             "$ref" : "#/components/schemas/Stated"
           }
         },
-        "required" : [ "difference", "expected", "opening", "reported" ]
+        "required" : [ "balances", "currency", "difference", "expected", "opening", "reported" ]
+      },
+      "CashBalance" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "difference" : {
+            "type" : "string"
+          },
+          "expected" : {
+            "type" : "string"
+          },
+          "opening" : {
+            "$ref" : "#/components/schemas/Stated"
+          },
+          "reported" : {
+            "$ref" : "#/components/schemas/Stated"
+          }
+        },
+        "required" : [ "currency", "opening", "reported" ]
+      },
+      "CashBalanceView" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "expected" : {
+            "type" : "string"
+          },
+          "opening" : {
+            "type" : "string"
+          },
+          "overdraft" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "currency", "expected" ]
       },
       "CashStep" : {
         "type" : "object",
@@ -3196,6 +3244,9 @@
             "type" : "string"
           },
           "calculation" : {
+            "type" : "string"
+          },
+          "currency" : {
             "type" : "string"
           },
           "effect" : {
@@ -3217,7 +3268,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "balance", "calculation", "effect", "eventId", "occurredAt", "source", "type" ]
+        "required" : [ "balance", "calculation", "currency", "effect", "eventId", "occurredAt", "source", "type" ]
       },
       "CauseView" : {
         "type" : "object",
@@ -3323,6 +3374,12 @@
               "$ref" : "#/components/schemas/CarriedRateView"
             }
           },
+          "cash" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CashBalanceView"
+            }
+          },
           "effects" : {
             "type" : "array",
             "items" : {
@@ -3342,7 +3399,7 @@
             }
           }
         },
-        "required" : [ "carriedRates", "effects", "lateRates", "policyChanges" ]
+        "required" : [ "carriedRates", "cash", "effects", "lateRates", "policyChanges" ]
       },
       "CurrencyEffectView" : {
         "type" : "object",
@@ -3417,6 +3474,9 @@
       "DriversView" : {
         "type" : "object",
         "properties" : {
+          "conversion" : {
+            "type" : "string"
+          },
           "currency" : {
             "type" : "string"
           },
@@ -3540,6 +3600,9 @@
           "atlasGbp" : {
             "type" : "string"
           },
+          "currency" : {
+            "type" : "string"
+          },
           "difference" : {
             "type" : "string"
           },
@@ -3600,9 +3663,13 @@
           },
           "name" : {
             "type" : "string"
+          },
+          "optional" : {
+            "type" : "boolean",
+            "description" : "A mapping has all optional columns of its input or none"
           }
         },
-        "required" : [ "choices", "kind", "name" ]
+        "required" : [ "choices", "kind", "name", "optional" ]
       },
       "Figure" : {
         "type" : "object",
@@ -4141,7 +4208,13 @@
       "LargeFlowView" : {
         "type" : "object",
         "properties" : {
+          "amount" : {
+            "type" : "string"
+          },
           "amountUsd" : {
+            "type" : "string"
+          },
+          "currency" : {
             "type" : "string"
           },
           "eventId" : {
@@ -4151,7 +4224,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "amountUsd", "eventId", "openingPct" ]
+        "required" : [ "amount", "amountUsd", "currency", "eventId", "openingPct" ]
       },
       "LateRateView" : {
         "type" : "object",

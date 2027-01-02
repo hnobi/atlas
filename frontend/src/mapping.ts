@@ -160,10 +160,22 @@ export function shareColumn(m: Mapping, column: string, rule: Rule | null): Mapp
   }
 }
 
+/** Columns that only some exports have, such as a second currency. Atlas wants all of them or none. */
+export const hasOptional = (m: Mapping, fields: MappingField[]) =>
+  fields.some((f) => f.optional && [m, ...(m.rows ?? [])].some((r) => f.name in r.columns))
+
+export function withOptional(m: Mapping, fields: MappingField[], wanted: boolean): Mapping {
+  const optional = fields.filter((f) => f.optional).map((f) => f.name)
+  const without = (rules: Rules) => Object.fromEntries(Object.entries(rules).filter(([c]) => !optional.includes(c)))
+  const open = wanted ? Object.fromEntries(optional.map((c) => [c, null])) : {}
+  return { ...m, columns: { ...without(m.columns), ...open }, rows: m.rows?.map((k) => ({ ...k, columns: without(k.columns) })) }
+}
+
 /** Atlas refuses these columns for such an event, so there is nothing to decide. What was decided is kept. */
 const EMPTY_FOR: Record<string, string[]> = {
   FLOW: ['instrument_id', 'units', 'price', 'fee'],
   TRADE: ['amount'],
+  CONVERSION: ['instrument_id', 'units', 'price'],
   INCOME: ['units', 'price', 'fee'],
   FEE: ['units', 'price', 'fee'],
   TAX: ['units', 'price', 'fee'],
