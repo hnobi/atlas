@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -13,16 +14,25 @@ import java.util.stream.Stream;
 public final class Reconciliation {
   private Reconciliation() {}
 
-  /** Compares cash and the union of instruments exactly. There is no tolerance. */
-  public static List<Finding> reconcile(Ledger expected, Control control) {
+  /**
+   * Compares each cash balance and the union of instruments exactly. There is no tolerance, and no balance makes up for
+   * another. A balance of ours needs a row even at zero. A stated zero in a currency without a balance is no difference.
+   */
+  public static List<Finding> reconcile(Map<Currency, BigDecimal> cash, Map<String, BigDecimal> units, Control control) {
     List<Finding> breaks = new ArrayList<>();
-    if (expected.cash().compareTo(control.cash()) != 0) {
-      breaks.add(new Finding.Cash(expected.cash(), control.cash()));
+    Set<Currency> currencies = new LinkedHashSet<>(cash.keySet());
+    currencies.addAll(control.cash().keySet());
+    for (Currency currency : currencies) {
+      BigDecimal ours = cash.get(currency);
+      BigDecimal theirs = control.cash().get(currency);
+      if (theirs == null || (ours == null ? BigDecimal.ZERO : ours).compareTo(theirs) != 0) {
+        breaks.add(new Finding.Cash(currency, ours, theirs));
+      }
     }
-    Set<String> ids = new LinkedHashSet<>(expected.units().keySet());
+    Set<String> ids = new LinkedHashSet<>(units.keySet());
     ids.addAll(control.units().keySet());
     for (String id : ids) {
-      BigDecimal ours = expected.units().get(id);
+      BigDecimal ours = units.get(id);
       BigDecimal theirs = control.units().get(id);
       // compareTo, because equals treats 110 and 110.0 as different.
       if (ours == null || theirs == null || ours.compareTo(theirs) != 0) {

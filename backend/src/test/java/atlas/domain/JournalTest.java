@@ -132,4 +132,15 @@ class JournalTest {
     assertNumber("1", l.units().get("A"));
     assertThrows(UnsupportedOperationException.class, () -> l.units().put("A", d("2")));
   }
+
+  /** The limit itself is allowed. Going below it is not, at the opening or after an event. */
+  @Test
+  void anOverdraftHoldsFromTheOpeningOn() {
+    BigDecimal limit = new BigDecimal("500");
+    Event.Flow out = new Event.Flow("out", new BigDecimal("-0.01"));
+    assertEquals(new BigDecimal("-500"), Journal.replay(new BigDecimal("-500"), Map.of(), List.of(), limit).cash());
+    assertEquals("Opening cash is below the overdraft of 500", assertThrows(InvalidInputException.class,
+        () -> Journal.replay(new BigDecimal("-500.01"), Map.of(), List.of(), limit)).getMessage());
+    assertThrows(InvalidInputException.class, () -> Journal.replay(new BigDecimal("-500"), Map.of(), List.of(out), limit));
+  }
 }

@@ -5,8 +5,8 @@ import { api, ApiError, type MappingField, type Mappings, type SampleColumn } fr
 import { useBook } from '../App'
 import { words } from '../format'
 import {
-  addKind, columnsOf, definition, DELIMITERS, GROUPINGS, kindName, NAME, newMapping, parse, readable, removeKind,
-  SCHEMES, shareColumn, splitColumn, undecided, unfinished, usedBy, withType, type Mapping, type Match, type RowKind, type Rule, type Scheme,
+  addKind, columnsOf, definition, DELIMITERS, GROUPINGS, hasOptional, kindName, NAME, newMapping, parse, readable, removeKind,
+  SCHEMES, shareColumn, splitColumn, undecided, unfinished, usedBy, withOptional, withType, type Mapping, type Match, type RowKind, type Rule, type Scheme,
 } from '../mapping'
 import { keys, useSubject } from '../session'
 import { Answer, Failure, PageTitle, TableBox } from '../ui'
@@ -75,7 +75,9 @@ function Editor({ start, all, changes = false }: { start: Mapping; all: Mappings
   const [draft, setDraft] = useState(start)
   const [removed, setRemoved] = useState(0) // A later kind must not take over what was typed in a removed one.
   const [sample, setSample] = useState<{ id: string; file: File }>()
-  const fields = all.inputs.find((i) => i.role === draft.role)?.fields ?? []
+  const every = all.inputs.find((i) => i.role === draft.role)?.fields ?? []
+  const more = hasOptional(draft, every)
+  const fields = every.filter((f) => more || !f.optional)
   const versions = all.items.filter((m) => m.name === draft.mapping_id).map((m) => Number(m.version))
   const mapping: Mapping = { ...draft, version: String(Math.max(0, ...versions) + 1) }
   const taken = !changes && versions.length > 0
@@ -142,7 +144,7 @@ function Editor({ start, all, changes = false }: { start: Mapping; all: Mappings
             <select value={draft.role} disabled={changes || !draft.source}
               onChange={(e) => {
                 const chosen = all.inputs.find((i) => i.role === e.target.value)
-                set({ role: e.target.value, rows: undefined, columns: Object.fromEntries((chosen?.fields ?? []).map((f) => [f.name, null])) })
+                set({ role: e.target.value, rows: undefined, columns: Object.fromEntries((chosen?.fields ?? []).filter((f) => !f.optional).map((f) => [f.name, null])) })
               }}>
               <option value="">Choose</option>
               {(changes ? [draft.role] : roles).map((r) => <option key={r} value={r}>{words(r)}</option>)}
@@ -200,6 +202,12 @@ function Editor({ start, all, changes = false }: { start: Mapping; all: Mappings
           <section aria-labelledby="fields">
             <h2 id="fields">3. What Atlas needs</h2>
             <p>Decide each one. If the export does not have it, say that it is left empty.</p>
+            {every.some((f) => f.optional) && (
+              <label className="check">
+                <input type="checkbox" checked={more} onChange={(e) => setDraft(withOptional(draft, every, e.target.checked))} />
+                Some entries are not in US dollars, or are paid in another currency
+              </label>
+            )}
             {draft.rows && <h3>The same for every row</h3>}
             {fields.map((f) => (
               <FieldRule key={`${draft.role} ${f.name}`} field={f} label={words(f.name)} columns={columns}
@@ -431,12 +439,15 @@ const HELP: Record<string, string> = {
   event_id: 'The number that the source gives to the event. It has to stay the same in every export.',
   occurred_at: 'When it happened, with the time zone.',
   sequence: 'The order within the session. Only use the order of the rows if the source lists events as they happened.',
-  type: 'Flow is money paid in or out by the client. Income is a dividend.',
+  type: 'Flow is money paid in or out by the client. Income is a dividend. Conversion is an exchange of one currency for another.',
   instrument_id: 'Atlas can look it up by the name that the export uses. Take it as it is only if the export has the IDs of Atlas. Empty for money that belongs to no instrument.',
   units: 'Negative for a sale.',
-  price: 'US dollars for one unit.',
+  price: 'For one unit, in the currency of the instrument. Pounds and not pence for a London share.',
   fee: 'What the trade cost, as a positive number. 0 if there was none.',
   amount: 'What was paid to the book. Negative if the book paid. Empty for a trade.',
+  currency: 'The currency of every other amount in the row, such as USD.',
+  other_currency: 'The other side of a conversion, or what a trade or dividend was settled in. Empty if there is none.',
+  other_amount: 'What was paid to the book in the other currency. Negative if the book paid. Atlas never works it out from a rate.',
   as_of: 'The session at whose close this was true.',
   basis: 'Atlas needs cash by trade date. Say settled if the source counts a trade only once it is paid.',
 }
@@ -566,7 +577,7 @@ function FieldRule({ field, label, rule, columns, mayDiffer, onChange }: {
   )
 }
 
-const VENUE: MappingField = { name: 'venue', kind: 'TEXT', choices: [] }
+const VENUE: MappingField = { name: 'venue', kind: 'TEXT', choices: [], optional: false }
 
 /** Two companies may have the same ticker at different exchanges. */
 function Venue({ label, rule, columns, onChange }: { label: string; rule: Rule; columns: SampleColumn[]; onChange: (rule: Rule) => void }) {

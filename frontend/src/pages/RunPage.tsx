@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { api, type Bridge, type Driver, type RunDetail } from '../api/client'
-import { isNegative, money, words } from '../format'
+import { isNegative, money, signOf, words } from '../format'
 import { Amount, Answer, Fact, Loading, PageTitle, TableBox } from '../ui'
 import { CheckFacts } from './Checks'
 import { useRun } from './RunLayout'
@@ -35,6 +35,7 @@ export function RunPage() {
         {(b) => <Drivers bridge={b} rateGap={run.rateGap} />}
       </Answer>
       {run.currencies && <CurrencyEffects of={run.currencies.effects} />}
+      {run.currencies && <CashBalances of={run.currencies.cash} />}
       <section aria-labelledby="quality">
         <h2 id="quality">Checks on the data</h2>
         <dl>
@@ -78,6 +79,38 @@ function CurrencyEffects({ of }: { of: NonNullable<RunDetail['currencies']>['eff
                 <th scope="row">{e.opening.currency}</th>
                 <td className="number"><Amount of={e.opening} /></td>
                 <td className="number"><Amount of={e.effect} signed /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableBox>
+    </section>
+  )
+}
+
+/** What the book should hold. Whether the statement agrees is an exception of its own. */
+function CashBalances({ of }: { of: NonNullable<RunDetail['currencies']>['cash'] }) {
+  if (of.length === 0) return null
+  return (
+    <section aria-labelledby="cash">
+      <h2 id="cash">Cash by currency</h2>
+      <TableBox label="Cash at the opening and the close">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Currency</th>
+              <th scope="col" className="number">At the opening</th>
+              <th scope="col" className="number">At the close</th>
+              <th scope="col" className="number">Overdraft allowed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {of.map((c) => (
+              <tr key={c.currency}>
+                <th scope="row">{c.currency}</th>
+                <td className="number">{c.opening === undefined ? 'None' : money(c.opening, signOf(c.currency))}</td>
+                <td className="number">{money(c.expected, signOf(c.currency))}</td>
+                <td className="number">{c.overdraft === undefined ? 'None' : money(c.overdraft, signOf(c.currency))}</td>
               </tr>
             ))}
           </tbody>

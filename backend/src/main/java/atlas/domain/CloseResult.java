@@ -74,7 +74,7 @@ public record CloseResult(
       currencies.put(i.id(), i.currency());
     });
     return new ClosingBook(book.end(), dataStatus() == DataStatus.READY_FOR_REVIEW,
-        calculation.ledger().cash(), calculation.ledger().units(), prices, currencies, book.closingFx());
+        calculation.cash(), calculation.units(), prices, currencies, book.closingFx());
   }
 
   public BigDecimal scenarioChangeGbp() {

@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import type { Cash, CashStep, Instrument, Quote, Source, Stated } from '../api/client'
-import { digits, money, words } from '../format'
+import { digits, money, signOf, words } from '../format'
 import { Amount, Fact, TableBox } from '../ui'
 
 /** Each row leads to what it holds. The run only has to be named outside its own pages. */
@@ -30,10 +30,18 @@ const stated = (s: Stated) => (s.source ? <><Row file={s.file} row={s.source.row
 
 /** Unfinished says that entries are missing from the middle, so nobody adds up what is shown. */
 export function CashTrace({ cash, steps, unfinished }: { cash: Cash; steps: CashStep[]; unfinished: boolean }) {
+  return cash.balances.map((b) => (
+    <Balance key={b.currency} balance={b} steps={steps.filter((s) => s.currency === b.currency)} unfinished={unfinished} />
+  ))
+}
+
+/** Each currency adds up on its own, so a break in one cannot hide behind another. */
+function Balance({ balance: b, steps, unfinished }: { balance: Cash['balances'][number]; steps: CashStep[]; unfinished: boolean }) {
+  const sign = signOf(b.currency)
   return (
-    <TableBox label="Cash from the opening book to the statement">
+    <TableBox label={`Cash in ${b.currency} from the opening book to the statement`}>
       <table>
-        <caption>Every entry, in the order applied. Amounts are in USD.</caption>
+        <caption>Every entry in {b.currency}, in the order applied.</caption>
         <thead>
           <tr>
             <th scope="col">Entry</th>
@@ -48,18 +56,18 @@ export function CashTrace({ cash, steps, unfinished }: { cash: Cash; steps: Cash
           <tr>
             <th scope="row">Opening cash</th>
             <td />
-            <td className="number">{money(cash.opening.amount, '$')}</td>
+            <td className="number">{money(b.opening.amount, sign)}</td>
             <td />
             <td />
-            <td>{stated(cash.opening)}</td>
+            <td>{stated(b.opening)}</td>
           </tr>
           {steps.map((s) => (
-            <tr key={s.eventId}>
+            <tr key={`${s.eventId} ${s.type}`}>
               <th scope="row">
                 {words(s.type)} {s.eventId}
               </th>
-              <td className="number">{money(s.effect, '$', true)}</td>
-              <td className="number">{money(s.balance, '$')}</td>
+              <td className="number">{money(s.effect, sign, true)}</td>
+              <td className="number">{money(s.balance, sign)}</td>
               <td>{time(s.occurredAt)}</td>
               <td>
                 {s.calculation}
@@ -76,10 +84,10 @@ export function CashTrace({ cash, steps, unfinished }: { cash: Cash; steps: Cash
             </tr>
           )}
           <Compare
-            expected={money(cash.expected, '$')}
-            reported={money(cash.reported.amount, '$')}
-            from={stated(cash.reported)}
-            difference={money(cash.difference, '$', true)}
+            expected={b.expected === undefined ? 'Not in the book' : money(b.expected, sign)}
+            reported={b.reported.amount === undefined ? 'Not in the statement' : money(b.reported.amount, sign)}
+            from={stated(b.reported)}
+            difference={money(b.difference, sign, true)}
           />
         </tbody>
       </table>

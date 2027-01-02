@@ -45,6 +45,8 @@ Method 2 also requires the two rates of a session to come from one fixing: the s
 
 **Draft of method 3.** A share may also be in GBP. The `currency` of a price row then says what its number counts: USD, GBP, or GBX for pence. Methods 1 and 2 accept USD only. The rules are in [Currencies](spec/06-currencies.md#pounds-and-pence).
 
+Cash files may have one row for each currency. Activity may have three more columns, all or none of them: `currency`, `other_currency`, `other_amount`. Without them everything is in USD, and that is refused if the book has cash in another currency and there is any activity. A new type `CONVERSION` exchanges one currency for another. Trades, income, fees and taxes may be paid in another currency than their own. The rules are in [Currencies](spec/06-currencies.md#cash-and-conversions). The policy may set `overdraft`, such as `{"GBP": "500"}`, for how far each balance may go below zero.
+
 The close can wait for a required file until the configured deadline. Then open a missing-input incident. A late arrival creates a new run. Do not display a stale complete badge. The prior verified closing book is the next opening balance. Any intervening gap or correction invalidates dependent drafts until recomputed. Preserve published reports.
 
 ### Independent valuation comparison

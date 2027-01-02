@@ -35,14 +35,14 @@ import org.jspecify.annotations.Nullable;
  */
 sealed interface Cell {
   int MAX_CONSTANT = 200;
-  Set<String> NUMBERS = Set.of("units", "price", "fee", "amount", "raw_close", "rate", "book_value_gbp",
+  Set<String> NUMBERS = Set.of("units", "price", "fee", "amount", "other_amount", "raw_close", "rate", "book_value_gbp",
       "net_flow_gbp", "pnl_gbp");
   Set<String> DATES = Set.of("as_of", "session_date", "valid_from", "valid_to");
   Set<String> TIMES = Set.of("occurred_at", "observed_at", "available_at");
 
   /** For a person to choose from. The validator judges what a file says, also if it is none of these. */
   Map<String, List<String>> CHOICES = Map.of(
-      "type", List.of("FLOW", "TRADE", "INCOME", "FEE", "TAX", "INTEREST"),
+      "type", List.of("FLOW", "TRADE", "INCOME", "FEE", "TAX", "INTEREST", "CONVERSION"),
       "basis", List.of("TRADE_DATE", "SETTLED"));
 
   /** One row of the export, and what is known about its place in the file. */

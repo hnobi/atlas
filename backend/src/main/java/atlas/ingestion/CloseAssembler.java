@@ -23,13 +23,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
+import java.util.Set;
+import java.util.TreeSet;
 
 /** Turns an accepted batch set into calculator input. Every cell read here has already been validated. */
 public final class CloseAssembler {
   private static final BigDecimal NONE = BigDecimal.ZERO;
 
-  private record TimedEvent(Instant at, long sequence, Event event) {}
+  private record TimedEvents(Instant at, long sequence, List<Event> events) {}
 
   private final ValidationResult set;
 
@@ -44,17 +45,18 @@ public final class CloseAssembler {
     return new CloseAssembler(set).assemble();
   }
 
-  /** For a method with FX policies. Cash and events are in dollars until files can state another balance. */
+  /** For a method with FX policies. Each currency gets its own cash, shares and events. */
   public static CurrencyValuation currencies(ValidationResult set, Book book) {
     CloseAssembler files = new CloseAssembler(set);
     FxPolicies policies = Objects.requireNonNull(set.fxPolicies());
-    Map<Currency, List<Instrument>> instruments = book.instruments().stream()
-        .collect(Collectors.groupingBy(Instrument::currency, LinkedHashMap::new, Collectors.toList()));
-    List<CurrencyBook> books = new ArrayList<>();
-    books.add(new CurrencyBook(Currency.USD, book.openingCash(),
-        Objects.requireNonNullElse(instruments.remove(Currency.USD), List.of()), book.events()));
-    instruments.forEach((currency, held) -> books.add(new CurrencyBook(currency, NONE, held, List.of())));
-    return CurrencyValuation.calculate(books,
+    Set<Currency> currencies = new TreeSet<>(Currency.ORDER);
+    currencies.addAll(book.openingCash().keySet());
+    book.instruments().forEach(i -> currencies.add(i.currency()));
+    book.events().forEach(e -> currencies.add(e.currency()));
+    return CurrencyValuation.calculate(currencies.stream().map(c -> new CurrencyBook(c, book.openingCash().get(c),
+            set.mandate().overdrafts().getOrDefault(c, NONE),
+            book.instruments().stream().filter(i -> i.currency().equals(c)).toList(),
+            book.events().stream().filter(e -> e.currency().equals(c)).toList())).toList(),
         files.rates(book.start(), policies.opening()), files.rates(book.end(), policies.closing()));
   }
 
@@ -73,6 +75,7 @@ public final class CloseAssembler {
     for (Event event : events) {
       switch (event) {
         case Event.Flow f -> { }
+        case Event.Exchange x -> { }
         case Event.Trade t -> openingUnits.putIfAbsent(t.instrumentId(), NONE);
         case Event.Income i -> openingUnits.putIfAbsent(i.instrumentId(), NONE);
         case Event.CashEntry e -> {
@@ -101,27 +104,45 @@ public final class CloseAssembler {
     Instant from = set.calendar().closeOf(set.manifest().openingSession());
     Instant to = set.calendar().closeOf(session);
     return rows(Role.ACTIVITY, session).stream()
-        .map(CloseAssembler::event)
+        .map(row -> new TimedEvents(Formats.instant(row.values().get("occurred_at"), "occurred_at"),
+            Long.parseLong(row.values().get("sequence")), events(row)))
         .filter(e -> e.at().isAfter(from) && !e.at().isAfter(to))
-        .sorted(Comparator.comparing(TimedEvent::at).thenComparingLong(TimedEvent::sequence))
-        .map(TimedEvent::event)
+        .sorted(Comparator.comparing(TimedEvents::at).thenComparingLong(TimedEvents::sequence))
+        .flatMap(e -> e.events().stream())
         .toList();
   }
 
-  private static TimedEvent event(BatchRow row) {
-    String id = row.values().get("event_id");
-    String instrument = row.values().get("instrument_id");
-    String type = row.values().get("type");
+  /**
+   * One event, or several with one ID if another currency takes part. What the broker converted then covers a payment
+   * before it is made, because both happened at once.
+   */
+  private static List<Event> events(BatchRow row) {
+    Map<String, String> v = row.values();
+    String id = v.get("event_id");
+    String instrument = v.get("instrument_id");
+    String type = v.get("type");
+    Currency currency = new Currency(v.getOrDefault("currency", "USD"));
+    Event.Exchange other = v.getOrDefault("other_amount", "").isEmpty() ? null
+        : new Event.Exchange(id, new Currency(v.get("other_currency")), decimal(row, "other_amount"), NONE);
+    if (type.equals("CONVERSION")) {
+      return List.of(new Event.Exchange(id, currency, decimal(row, "amount"),
+          v.get("fee").isEmpty() ? NONE : decimal(row, "fee")), Objects.requireNonNull(other));
+    }
     Event event = switch (type) {
-      case "FLOW" -> new Event.Flow(id, decimal(row, "amount"));
-      case "TRADE" -> new Event.Trade(id, instrument, decimal(row, "units"), decimal(row, "price"), decimal(row, "fee"));
-      case "INCOME" -> new Event.Income(id, instrument, decimal(row, "amount"));
-      case "FEE", "TAX", "INTEREST" -> new Event.CashEntry(Event.CashEntry.Kind.valueOf(type), id,
+      case "FLOW" -> new Event.Flow(id, currency, decimal(row, "amount"));
+      case "TRADE" -> new Event.Trade(id, currency, instrument, decimal(row, "units"), decimal(row, "price"), decimal(row, "fee"));
+      case "INCOME" -> new Event.Income(id, currency, instrument, decimal(row, "amount"));
+      case "FEE", "TAX", "INTEREST" -> new Event.CashEntry(Event.CashEntry.Kind.valueOf(type), id, currency,
           instrument.isEmpty() ? null : instrument, decimal(row, "amount"));
       default -> throw new IllegalStateException("Validation accepted event type " + type);
     };
-    return new TimedEvent(Formats.instant(row.values().get("occurred_at"), "occurred_at"),
-        Long.parseLong(row.values().get("sequence")), event);
+    if (other == null) {
+      return List.of(event);
+    }
+    BigDecimal toCash = type.equals("TRADE")
+        ? decimal(row, "units").multiply(decimal(row, "price")).add(decimal(row, "fee")).negate() : decimal(row, "amount");
+    Event.Exchange own = new Event.Exchange(id, currency, toCash.negate(), NONE);
+    return toCash.signum() < 0 ? List.of(own, event, other) : List.of(event, own, other);
   }
 
   private FxFix fx(LocalDate session) {
@@ -129,8 +150,10 @@ public final class CloseAssembler {
     return new FxFix(rates.get("USD"), rates.get("GBP"));
   }
 
-  private BigDecimal cash(Role role, LocalDate session) {
-    return decimal(rows(role, session).getFirst(), "amount");
+  private Map<Currency, BigDecimal> cash(Role role, LocalDate session) {
+    Map<Currency, BigDecimal> cash = new HashMap<>();
+    rows(role, session).forEach(row -> cash.put(new Currency(row.values().get("currency")), decimal(row, "amount")));
+    return cash;
   }
 
   private ExternalValuation valuation(LocalDate session) {

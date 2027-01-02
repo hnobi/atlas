@@ -41,6 +41,18 @@ class Currencies(unittest.TestCase):
         self.assertEqual(rounded(100 * holdings["AAPL"][0] / result["closing"]), "74.3726")
         self.assertEqual(list(effects), ["USD"])
 
+    def test_the_worked_example_of_the_methodology(self):
+        """Line by line as in docs/spec/03-methodology.md. The base is the quote base, so the rates are exact."""
+        book = {"GBP": dict(cash="5000", holdings=[["UK", "1000", "2.50", "2.55"]],
+                            events=[["FLOW", "500"], ["EXCHANGE", "-1610", "2"]]),
+                "USD": dict(cash="2000", holdings=[["US", "10", "200", "198"]],
+                            events=[["EXCHANGE", "2000", "0"], ["TRADE", "US", "5", "197", "1"]])}
+        result, _, _ = calculate(book, "GBP", "USD", {"GBP": D("0.80")}, {"GBP": D("0.81")})
+        self.assertEqual({k: format(v, ".2f") for k, v in result.items()},
+                         dict(opening="10700.00", closing="11285.04", flow="500.00", pnl="85.04", market="33.80",
+                              execution="4.05", fees="-2.81", currency="40.00", conversion="10.00", income="0.00",
+                              interest="0.00", taxes="0.00"))
+
     def test_one_line_would_hide_that_one_rises_and_the_other_falls(self):
         """USD 10,000 x (0.82993 / 1.0299 - 0.83118 / 1.0321) = 5.07. EUR 1,000 x (0.82993 - 0.83118) = -1.25."""
         result, effects, _ = calculate(cash(GBP="5000", USD="10000", EUR="1000"), "GBP", "EUR", OPENING, CLOSING)

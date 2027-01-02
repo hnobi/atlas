@@ -1,6 +1,9 @@
 package atlas.ingestion;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 /** The canonical file roles and columns in docs/02-data.md section 8, and the sessions each must cover. */
 public enum Role {
@@ -31,6 +34,22 @@ public enum Role {
 
   public List<String> columns() {
     return columns;
+  }
+
+  /** Only together, and only from method 3. Activity without them is in dollars and converts nothing. */
+  public List<String> extraColumns() {
+    return this == ACTIVITY ? List.of("currency", "other_currency", "other_amount") : List.of();
+  }
+
+  /** Both, for a file that has more than the columns it must have. */
+  public List<String> allColumns() {
+    return Stream.concat(columns.stream(), extraColumns().stream()).toList();
+  }
+
+  /** The columns of a file with this header in their usual order, or null if it is no file of this role. */
+  @Nullable List<String> form(List<String> header) {
+    return Stream.of(columns, allColumns())
+        .filter(c -> c.size() == header.size() && Set.copyOf(c).equals(Set.copyOf(header))).findFirst().orElse(null);
   }
 
   boolean coversOpening() {

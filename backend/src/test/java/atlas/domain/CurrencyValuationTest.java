@@ -56,7 +56,8 @@ class CurrencyValuationTest {
     Map<String, BigDecimal> got = Map.ofEntries(Map.entry("opening", f.opening()), Map.entry("closing", f.closing()),
         Map.entry("flow", f.flow()), Map.entry("pnl", a.economicPnl()), Map.entry("market", a.market()),
         Map.entry("execution", a.execution()), Map.entry("income", a.income()), Map.entry("fees", a.fees()),
-        Map.entry("interest", a.interest()), Map.entry("taxes", a.taxes()), Map.entry("currency", a.currency()));
+        Map.entry("interest", a.interest()), Map.entry("taxes", a.taxes()), Map.entry("currency", a.currency()),
+        Map.entry("conversion", a.conversion()));
     assertEquals(want.size(), got.size());
     got.forEach((name, amount) -> assertNumber(want.get(name).asText(), amount, name));
     assertNumber("0", a.residual(), "residual");
@@ -74,15 +75,17 @@ class CurrencyValuationTest {
     List<Instrument> instruments = new ArrayList<>();
     part.get("holdings").forEach(
         h -> instruments.add(new Instrument(h.get(0).asText(), new Currency(currency), d(h.get(1)), d(h.get(2)), d(h.get(3)))));
+    Currency c = new Currency(currency);
     List<Event> events = new ArrayList<>();
     for (JsonNode e : part.get("events")) {
       String id = "e" + events.size();
       String type = e.get(0).asText();
       events.add(switch (type) {
-        case "FLOW" -> new Event.Flow(id, d(e.get(1)));
-        case "TRADE" -> new Event.Trade(id, e.get(1).asText(), d(e.get(2)), d(e.get(3)), d(e.get(4)));
-        case "INCOME" -> new Event.Income(id, e.get(1).asText(), d(e.get(2)));
-        default -> new Event.CashEntry(Event.CashEntry.Kind.valueOf(type), id, null, d(e.get(1)));
+        case "FLOW" -> new Event.Flow(id, c, d(e.get(1)));
+        case "TRADE" -> new Event.Trade(id, c, e.get(1).asText(), d(e.get(2)), d(e.get(3)), d(e.get(4)));
+        case "INCOME" -> new Event.Income(id, c, e.get(1).asText(), d(e.get(2)));
+        case "EXCHANGE" -> new Event.Exchange(id, c, d(e.get(1)), d(e.get(2)));
+        default -> new Event.CashEntry(Event.CashEntry.Kind.valueOf(type), id, c, null, d(e.get(1)));
       });
     }
     return new CurrencyBook(new Currency(currency), d(part.get("cash")), instruments, events);
@@ -145,7 +148,7 @@ class CurrencyValuationTest {
   @Test
   void aCurrencyCanArriveDuringTheSession() {
     List<CurrencyBook> books = List.of(cash("GBP", "1000"),
-        new CurrencyBook(Currency.EUR, BigDecimal.ZERO, List.of(), List.of(new Event.Flow("in", d("100")))));
+        new CurrencyBook(Currency.EUR, BigDecimal.ZERO, List.of(), List.of(new Event.Flow("in", Currency.EUR, d("100")))));
     FxRates none = new FxRates(OPENING, Currency.GBP, Currency.USD, Map.of());
     CurrencyValuation v = CurrencyValuation.calculate(books, none, ecb(Currency.GBP, CLOSING, "1.0299", "0.82993"));
     assertNumber("1082.993", v.figures().closing(), "closing");

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { ApiError, type Money } from './api/client'
-import { money, type Tone } from './format'
+import { money, signOf, type Tone } from './format'
 
 /** Names the page and moves focus to it, so a keyboard or screen reader user knows the page changed. */
 export function PageTitle({ children }: { children: string }) {
@@ -54,11 +54,9 @@ export function Failure({ error, onRetry, safe }: { error: Error; onRetry?: () =
   )
 }
 
-const SIGNS: Record<string, string> = { EUR: '€', GBP: '£', USD: '$' }
-
 /** An amount that brings its currency along, so no page has to know which one it is. */
 export function Amount({ of, signed = false }: { of: Money; signed?: boolean }) {
-  return <>{money(of.amount, SIGNS[of.currency] ?? `${of.currency} `, signed)}</>
+  return <>{money(of.amount, signOf(of.currency), signed)}</>
 }
 
 export function Fact({ name, children }: { name: string; children: ReactNode }) {

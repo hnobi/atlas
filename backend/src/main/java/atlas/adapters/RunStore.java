@@ -196,7 +196,7 @@ public final class RunStore {
           closing_usd_per_eur, closing_gbp_per_eur, base_currency)
         values (?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?::numeric, ?::text)""",
         organisation, runId, result.dataState(), result.riskState(), result.report(),
-        columns ? close.cash() : null, columns ? close.fx().usdPerEur() : null,
+        columns ? close.cash().get(Currency.USD) : null, columns ? close.fx().usdPerEur() : null,
         columns ? close.fx().gbpPerEur() : null, currencies == null ? null : figures.figures().currency().code());
     if (close == null) {
       return;
@@ -208,18 +208,19 @@ public final class RunStore {
     executeAll(c, """
         insert into holding_result (organisation_id, run_id, instrument_id, report_position, units,
           closing_price_usd, closing_price, currency) values (?, ?, ?, ?, ?, ?, ?, ?)""", holdings);
-    insertMeasures(c, organisation, runId, figures.figures());
+    insertMeasures(c, organisation, runId, figures.figures(), currencies != null);
     if (currencies != null) {
       executeAll(c, "insert into cash_result (organisation_id, run_id, currency, amount) values (?, ?, ?, ?)",
-          currencies.currencies().stream().map(l -> new Object[] {organisation, runId, l.currency().code(),
-              l.ledger().cash()}).toList());
+          close.cash().entrySet().stream().map(b -> new Object[] {organisation, runId, b.getKey().code(), b.getValue()})
+              .toList());
       executeAll(c, "insert into fx_result (organisation_id, run_id, currency, quote_base, rate) values (?, ?, ?, ?, ?)",
           currencies.closingFx().perQuoteBase().entrySet().stream().map(r -> new Object[] {organisation, runId,
               r.getKey(), currencies.closingFx().quoteBase().code(), r.getValue()}).toList());
     }
   }
 
-  private static void insertMeasures(Connection c, UUID organisation, UUID runId, BaseFigures f) throws SQLException {
+  private static void insertMeasures(Connection c, UUID organisation, UUID runId, BaseFigures f, boolean converts)
+      throws SQLException {
     Attribution a = f.attribution();
     Map<String, BigDecimal> measures = new LinkedHashMap<>();
     measures.put("OPENING", f.opening());
@@ -233,6 +234,9 @@ public final class RunStore {
     measures.put("INTEREST", a.interest());
     measures.put("TAXES", a.taxes());
     measures.put("CURRENCY", a.currency());
+    if (converts) {
+      measures.put("CONVERSION", a.conversion());
+    }
     executeAll(c, "insert into run_measure (organisation_id, run_id, measure, amount, currency) values (?, ?, ?, ?, ?)",
         measures.entrySet().stream().map(m -> new Object[] {organisation, runId, m.getKey(), m.getValue(),
             f.currency().code()}).toList());
@@ -243,7 +247,7 @@ public final class RunStore {
         r -> new Result(r.getString("data_state"), r.getString("risk_state"), r.getString("report")), runId);
   }
 
-  /** The close a later session opens from, or empty if the run produced no figures. Books still hold dollars only. */
+  /** The close a later session opens from, or empty if the run produced no figures. */
   public static Optional<ClosingBook> closingBook(Connection c, UUID runId) throws SQLException {
     Map<String, BigDecimal> units = new LinkedHashMap<>();
     Map<String, BigDecimal> prices = new HashMap<>();
@@ -256,17 +260,20 @@ public final class RunStore {
           currencies.put(r.getString("instrument_id"), new Currency(r.getString("currency")));
           return units.put(r.getString("instrument_id"), r.getBigDecimal("units"));
         }, runId);
+    Map<Currency, BigDecimal> cash = new HashMap<>();
+    many(c, """
+        select 'USD' as currency, closing_cash_usd as amount from run_result where run_id = ? and closing_cash_usd is not null
+        union all select currency, amount from cash_result where run_id = ?""",
+        r -> cash.put(new Currency(r.getString("currency")), r.getBigDecimal("amount")), runId, runId);
     return one(c, """
         select r.closing_session, s.data_state,
-          coalesce(s.closing_cash_usd, (select amount from cash_result where run_id = s.run_id and currency = 'USD'))
-            as closing_cash_usd,
           coalesce(s.closing_usd_per_eur, (select rate from fx_result where run_id = s.run_id and currency = 'USD'))
             as closing_usd_per_eur,
           coalesce(s.closing_gbp_per_eur, (select rate from fx_result where run_id = s.run_id and currency = 'GBP'))
             as closing_gbp_per_eur
         from run_result s join run r on r.id = s.run_id where s.run_id = ? and s.data_state <> 'INVALID'""",
         r -> new ClosingBook(r.getObject("closing_session", LocalDate.class),
-            r.getString("data_state").equals("READY_FOR_REVIEW"), r.getBigDecimal("closing_cash_usd"), units, prices,
+            r.getString("data_state").equals("READY_FOR_REVIEW"), cash, units, prices,
             currencies, new FxFix(r.getBigDecimal("closing_usd_per_eur"), r.getBigDecimal("closing_gbp_per_eur"))), runId);
   }
 

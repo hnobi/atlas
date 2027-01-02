@@ -36,7 +36,7 @@ test('a cash discrepancy is traced, a shock is tested and two revisions are comp
   await ana.getByRole('link', { name: /^Exceptions/ }).press('Enter')
   await ana.getByRole('button', { name: 'Cash differs from the statement' }).press('Enter')
   await expect(ana.getByRole('heading', { name: 'Cash differs from the statement' })).toBeFocused()
-  const cash = ana.getByRole('region', { name: 'Cash from the opening book to the statement' })
+  const cash = ana.getByRole('region', { name: 'Cash in USD from the opening book to the statement' })
   await expect(cash.getByRole('row', { name: /^Trade fill-1.*−\$2,421.*\$8,579.00.*activity.csv row 2/ })).toBeVisible()
   await expect(cash.getByRole('row', { name: /^Reported.*\$8,578.00.*control-cash.csv row 1/ })).toBeVisible()
   await expect(cash.getByRole('row', { name: /^Expected less reported.*\+\$1.00/ })).toBeVisible()

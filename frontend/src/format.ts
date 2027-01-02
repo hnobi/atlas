@@ -111,6 +111,11 @@ export function money(value: string | undefined, symbol: string, signed = false)
   return text.startsWith('−') ? `−${symbol}${text.slice(1)}` : `${plus}${symbol}${text}`
 }
 
+const SIGNS: Record<string, string> = { EUR: '€', GBP: '£', USD: '$' }
+
+/** What goes before an amount. A currency without a sign here is named. */
+export const signOf = (currency = 'USD') => SIGNS[currency] ?? `${currency} `
+
 /** Moves the decimal point in the text itself: "-0.2" is "-20", and "-12.5" is "-0.125". */
 function shift(value: string, places: number): string {
   const [, sign = '', whole = '', part = ''] = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value) ?? []
@@ -138,8 +143,10 @@ export function describe(e: Exception): { title: string; expected?: string; obse
   switch (e.kind) {
     case 'CASH':
       return {
-        title: 'Cash differs from the statement',
-        expected: money(e.expected, '$'), observed: money(e.reported, '$'), difference: money(e.difference, '$', true),
+        title: `Cash${e.currency ? ` in ${e.currency}` : ''} differs from the statement`,
+        expected: e.expected === undefined ? 'Not in the book' : money(e.expected, signOf(e.currency)),
+        observed: e.reported === undefined ? 'Not in the statement' : money(e.reported, signOf(e.currency)),
+        difference: e.difference === undefined ? undefined : money(e.difference, signOf(e.currency), true),
       }
     case 'UNITS':
       return {
@@ -156,7 +163,7 @@ export function describe(e: Exception): { title: string; expected?: string; obse
       }
     case 'OPENING':
       return {
-        title: `Opening ${words(e.item ?? '').toLowerCase()}${e.instrumentId ? ` of ${e.instrumentId}` : ''} differs from the previous close`,
+        title: `Opening ${words(e.item ?? '').toLowerCase()}${e.instrumentId ? ` of ${e.instrumentId}` : e.currency ? ` in ${e.currency}` : ''} differs from the previous close`,
         expected: digits(e.previousClose ?? ''), observed: digits(e.opening ?? ''),
       }
     case 'PREVIOUS_CLOSE':

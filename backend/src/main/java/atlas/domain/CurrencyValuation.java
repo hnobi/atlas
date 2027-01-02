@@ -9,9 +9,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.stream.Stream;
 
 /**
  * A book in several currencies. Everything is added up within a currency and translated once, at the end. This is the
@@ -23,7 +23,7 @@ public record CurrencyValuation(List<Local> currencies, FxRates openingFx, FxRat
 
   /** One currency before any exchange rate. */
   public record Local(Currency currency, Ledger ledger, BigDecimal opening, BigDecimal closing, BigDecimal market,
-      BigDecimal execution, List<LocalHolding> holdings) {}
+      BigDecimal execution, List<LocalHolding> holdings, boolean hasCash) {}
 
   public record LocalHolding(String instrumentId, BigDecimal units, BigDecimal value, BigDecimal contribution) {}
 
@@ -54,7 +54,8 @@ public record CurrencyValuation(List<Local> currencies, FxRates openingFx, FxRat
   private static Local local(CurrencyBook book) {
     Map<String, Instrument> instruments = new LinkedHashMap<>();
     Map<String, BigDecimal> units = new LinkedHashMap<>();
-    BigDecimal opening = book.openingCash();
+    BigDecimal openingCash = Objects.requireNonNullElse(book.openingCash(), BigDecimal.ZERO);
+    BigDecimal opening = openingCash;
     BigDecimal market = BigDecimal.ZERO;
     Map<String, BigDecimal> contributions = new HashMap<>();
     for (Instrument i : book.instruments()) {
@@ -66,11 +67,12 @@ public record CurrencyValuation(List<Local> currencies, FxRates openingFx, FxRat
       contributions.put(i.id(), move);
     }
     // First, because it refuses an event for an instrument that the book does not have.
-    Ledger ledger = Journal.replay(book.openingCash(), units, book.events());
+    Ledger ledger = Journal.replay(openingCash, units, book.events(), book.overdraft());
     BigDecimal execution = BigDecimal.ZERO;
     for (Event event : book.events()) {
       switch (event) {
         case Event.Flow f -> { } // A contribution, not a result.
+        case Event.Exchange x -> { } // Belongs to cash. Its fee is no cost of a share.
         case Event.Trade t -> {
           BigDecimal versusClose = t.units().multiply(instruments.get(t.instrumentId()).closingPrice().subtract(t.price()));
           execution = execution.add(versusClose);
@@ -91,22 +93,21 @@ public record CurrencyValuation(List<Local> currencies, FxRates openingFx, FxRat
       closing = closing.add(value);
       holdings.add(new LocalHolding(held.getKey(), held.getValue(), value, contributions.get(held.getKey())));
     }
-    return new Local(book.currency(), ledger, opening, closing, market, execution, holdings);
+    return new Local(book.currency(), ledger, opening, closing, market, execution, holdings, book.hasCash());
   }
 
-  /**
-   * The units of every currency, with the cash of the only one that has any. A book has one cash balance until files can
-   * state several.
-   */
   @Override
-  public Ledger ledger() {
-    List<Ledger> moving = currencies.stream().map(Local::ledger).filter(l -> Stream.of(l.cash(), l.netFlow(), l.income(),
-        l.fees(), l.interest(), l.taxes()).anyMatch(a -> a.signum() != 0)).toList();
-    require(moving.size() <= 1, "Cash in two currencies cannot be one balance");
-    Ledger cash = moving.isEmpty() ? currencies.getFirst().ledger() : moving.getFirst();
+  public Map<Currency, BigDecimal> cash() {
+    Map<Currency, BigDecimal> cash = new HashMap<>();
+    currencies.stream().filter(Local::hasCash).forEach(l -> cash.put(l.currency(), l.ledger().cash()));
+    return Currency.ordered(cash);
+  }
+
+  @Override
+  public Map<String, BigDecimal> units() {
     Map<String, BigDecimal> units = new LinkedHashMap<>();
     currencies.forEach(l -> units.putAll(l.ledger().units()));
-    return new Ledger(cash.cash(), units, cash.netFlow(), cash.income(), cash.fees(), cash.interest(), cash.taxes());
+    return units;
   }
 
   @Override
@@ -135,7 +136,8 @@ public record CurrencyValuation(List<Local> currencies, FxRates openingFx, FxRat
     return new BaseFigures(closingFx.base(), opening, closing, flow, new Attribution(
         closing.subtract(opening).subtract(flow), sum(Local::market, closingFx), sum(Local::execution, closingFx),
         sum(l -> l.ledger().income(), closingFx), sum(l -> l.ledger().fees().negate(), closingFx),
-        sum(l -> l.ledger().interest(), closingFx), sum(l -> l.ledger().taxes(), closingFx), currency));
+        sum(l -> l.ledger().interest(), closingFx), sum(l -> l.ledger().taxes(), closingFx), currency,
+        sum(l -> l.ledger().conversion(), closingFx)));
   }
 
   /** One for each currency that had a value at the opening, apart from the base currency, which has no rate. */

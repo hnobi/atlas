@@ -29,6 +29,7 @@ Why Atlas is built the way it is, and what each choice costs. They were written 
 | [0025](0025-instruments.md) | Look instruments up by their names on a date |
 | [0026](0026-fx-policy.md) | Let the firm decide which exchange rate counts |
 | [0027](0027-price-unit-in-the-row.md) | Let the price row say what its number counts |
+| [0028](0028-conversions-with-two-amounts.md) | Record a conversion with two amounts and no rate |
 
 The following were written on 2026-12-31 and are **proposed**. Nothing in them is built.
 

@@ -2,9 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router'
 import { api, type Book, type RunDetail } from '../api/client'
 import { useBook } from '../App'
-import { digits, money, pollDelay, reviewState, riskState, runState, toPercent, utc, words } from '../format'
+import { digits, pollDelay, reviewState, riskState, runState, toPercent, utc, words } from '../format'
 import { keys, useSubject } from '../session'
-import { Badge, Fact, Failure, Loading, PageTitle } from '../ui'
+import { Amount, Badge, Fact, Failure, Loading, PageTitle } from '../ui'
 import { TimingFacts } from './Timing'
 
 export interface RunContext {
@@ -151,7 +151,7 @@ function State({ book, run }: { book: Book; run: RunDetail }) {
       )}
       {run.largeFlows.map((f) => (
         <p key={f.eventId} className="notice">
-          <strong>Large flow.</strong> {f.eventId} moves {money(f.amountUsd, '$', true)}, which is {digits(f.openingPct)}%
+          <strong>Large flow.</strong> {f.eventId} moves <Amount of={f} signed />, which is {digits(f.openingPct)}%
           of the opening value. Check that it is money moved in or out and not a cost or a profit.{' '}
           <Link to={`/books/${book.id}/runs/${run.id}?driver=FLOWS`}>See its row</Link>
         </p>

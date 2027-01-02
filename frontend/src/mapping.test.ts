@@ -2,11 +2,11 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import type { MappingField } from './api/client'
 import {
-  addKind, definition, describe as says, isDecided, newMapping, parse, readable, removeKind, sentences, shareColumn,
-  splitColumn, undecided, unfinished, usedBy, withType, type Mapping, type Rule,
+  addKind, definition, hasOptional, describe as says, isDecided, newMapping, parse, readable, removeKind, sentences, shareColumn,
+  splitColumn, undecided, unfinished, usedBy, withOptional, withType, type Mapping, type Rule,
 } from './mapping'
 
-const field = (name: string, kind: MappingField['kind']): MappingField => ({ name, kind, choices: [] })
+const field = (name: string, kind: MappingField['kind']): MappingField => ({ name, kind, choices: [], optional: false })
 const ACTIVITY = [
   field('event_id', 'EVENT_ID'), field('occurred_at', 'TIME'), field('sequence', 'SEQUENCE'), field('type', 'TEXT'),
   field('instrument_id', 'TEXT'), field('units', 'NUMBER'), field('price', 'NUMBER'), field('fee', 'NUMBER'), field('amount', 'NUMBER'),
@@ -100,4 +100,24 @@ test('an instrument that is looked up is decided, described and uses its columns
   expect(says(ticker({ constant: 'XNAS' }))).toBe('The instrument with the ticker in column Paper at XNAS')
   expect(says(ticker({ from: 'Place' }))).toBe('The instrument with the ticker in column Paper at the exchange in column Place')
   expect(says({ identifier: 'SOURCE_CODE', from: 'Code' })).toBe("The instrument with the source's own code in column Code")
+})
+
+test('the columns for a second currency are asked for together or not at all', () => {
+  const extra = ['currency', 'other_currency', 'other_amount'].map((n) => ({ ...field(n, 'TEXT'), optional: true }))
+  const all = [...ACTIVITY, ...extra]
+  const before = addKind(activity())
+  expect(hasOptional(before, all)).toBe(false)
+  expect(undecided(before, all)).not.toContain('Currency')
+
+  const wide = withOptional(before, all, true)
+  expect(hasOptional(wide, all)).toBe(true)
+  expect(undecided(wide, all)).toEqual(expect.arrayContaining(['Currency', 'Other currency', 'Other amount']))
+  const split = splitColumn(wide, 'other_amount')
+  expect(hasOptional({ ...split, columns: {} }, all)).toBe(true)
+  expect(withOptional(split, all, false)).toEqual(before)
+})
+
+test('a conversion has no instrument, units or price to decide', () => {
+  expect(withType({ type: null, instrument_id: null, units: null, price: null, fee: null }, 'CONVERSION'))
+    .toEqual({ type: { constant: 'CONVERSION' }, instrument_id: { constant: '' }, units: { constant: '' }, price: { constant: '' }, fee: null })
 })

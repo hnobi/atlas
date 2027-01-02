@@ -47,7 +47,7 @@ erDiagram
 | `person` | Subject, display name, last seen | Mutable |
 | `admin_event` | Every change of grants, sources and settings | Append-only |
 
-Money columns in new tables carry a currency column. `closing_cash_usd`, `closing_price_usd` and the two euro rates stay for method 1. Method 3 leaves them null, names the base currency in `run_result.base_currency` and writes the new tables. A check constraint allows one or the other. Since V19 `holding_result` has `closing_price` with its `currency` for method 3, and `closing_price_usd` only for methods 1 and 2.
+Money columns in new tables carry a currency column. `closing_cash_usd`, `closing_price_usd` and the two euro rates stay for method 1. Method 3 leaves them null, names the base currency in `run_result.base_currency` and writes the new tables. A check constraint allows one or the other. Since V19 `holding_result` has `closing_price` with its `currency` for method 3, and `closing_price_usd` only for methods 1 and 2. Since V20 `run_measure` also takes `CONVERSION`, and `cash_result` has one row for each balance.
 
 `run_result` keeps only rounded report text plus closing inputs, so a performance series cannot be built from it exactly. `run_measure` fills that gap. Runs from before V18 have no rows. They can be filled by recalculation, which is **not built**, which first proves that the stored report is reproduced.
 

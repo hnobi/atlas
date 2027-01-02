@@ -109,6 +109,7 @@ There are no expressions and no regular expressions from users. The unit scale f
 | Duplicate file | Same digest: the earlier receipt is shown |
 | Duplicate event in one file | Refused. Keeping one of two equal events from overlapping exports is **not built**, because a session takes one file per role |
 | Currency amounts | Never converted by a mapping. Conversion is a calculation |
+| Second currency | A mapping of activity has all three of `currency`, `other_currency` and `other_amount`, or none. Older mappings have none and stay valid |
 | Export without a date for its balances | Cannot be mapped. The date would be a claim by whoever uploads it |
 | Same export for ledger and control | Refused |
 

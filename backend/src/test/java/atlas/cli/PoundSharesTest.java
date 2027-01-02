@@ -159,7 +159,7 @@ class PoundSharesTest extends BatchSetTestBase {
         onlyProblem().message());
   }
 
-  /** Cash is in dollars. Taking pounds from it would invent an exchange rate. */
+  /** Activity without a currency is in dollars. Taking pounds from it would invent an exchange rate. */
   @ParameterizedTest
   @ValueSource(strings = {"TRADE,GB-SHARE,10,2.5,1,", "TAX,GB-SHARE,,,,-5", "FEE,GB-SHARE,,,,-5"})
   void nothingInPoundsIsPaidFromDollars(String event) throws IOException {
@@ -167,10 +167,9 @@ class PoundSharesTest extends BatchSetTestBase {
     append("activity.csv", "uk,2025-01-03T11:00:00-05:00,9," + event);
     replace("control-positions.csv", SHARE + ",200", SHARE + ",210");
     Problem problem = onlyProblem();
-    assertEquals(List.of(Code.UNSUPPORTED_VALUE, "activity.csv", "instrument_id"),
+    assertEquals(List.of(Code.INVALID_VALUE, "activity.csv", "instrument_id"),
         List.of(problem.code(), problem.file(), problem.column()));
-    assertEquals(event.split(",")[0] + " of an instrument in GBP. Cash is in USD only, and a payment in another currency "
-        + "is not supported yet", problem.message());
+    assertEquals(event.split(",")[0] + " in USD of an instrument in GBP. Activity without a column currency is in USD", problem.message());
   }
 
   @ParameterizedTest
@@ -198,7 +197,7 @@ class PoundSharesTest extends BatchSetTestBase {
     CloseResult today = THREE.calculate(accepted());
     ClosingBook same = before(today, "2.500", Currency.GBP);
     assertEquals(List.of(), OpeningCheck.link(today, same).findings());
-    assertEquals("[Opening[item=PRICE, instrumentId=GB-SHARE, previousClose=250, opening=2.50]]",
+    assertEquals("[Opening[item=PRICE, instrumentId=GB-SHARE, currency=null, previousClose=250, opening=2.50]]",
         OpeningCheck.link(today, before(today, "250", Currency.GBP)).findings().toString());
     CloseResult other = OpeningCheck.link(today, before(today, "2.50", Currency.USD));
     assertEquals("[OpeningCurrency[instrumentId=GB-SHARE, previousClose=USD, opening=GBP]]", other.findings().toString());

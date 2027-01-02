@@ -38,6 +38,10 @@ public final class BatchValidator {
   /** The file arrived with the canonical columns. Any other was made from an original, which the manifest names. */
   public static final String CANONICAL_MAPPING = "canonical-1";
   private static final Set<String> CASH_ENTRIES = Set.of("FEE", "TAX", "INTEREST");
+  private static final String CONVERSION = "CONVERSION";
+
+  /** Events for which a broker may pay or take another currency. The others say directly which cash they change. */
+  private static final Set<String> SETTLED_ELSEWHERE = Set.of("TRADE", "INCOME", "FEE", "TAX");
   private static final List<String> FX_QUOTES = List.of("USD", "GBP");
 
   /** What a price may count, with the currency of the instrument it belongs to. */
@@ -71,6 +75,9 @@ public final class BatchValidator {
 
   /** A price with its row. The price is in the currency and not in pence. */
   private record Priced(RowReader cells, Money price) {}
+
+  /** An event of an instrument. Stated means that its file says the currency. Only a trade has a price. */
+  private record Settled(String type, @Nullable String currency, boolean stated, @Nullable BigDecimal price) {}
 
   /** One usable rate and where it comes from. */
   private record Fixing(RowReader cells, LocalDate session, String source, Observation times) {
@@ -111,7 +118,8 @@ public final class BatchValidator {
   private final List<Fixing> fixings = new ArrayList<>();
   private final List<Mention> mentions = new ArrayList<>();
   private final Map<LocalDate, Map<String, Priced>> prices = new HashMap<>();
-  private final Map<Mention, String> settled = new LinkedHashMap<>();
+  private final Map<Mention, Settled> settled = new LinkedHashMap<>();
+  private boolean severalBalances;
   private final List<Entitlement> notices = new ArrayList<>();
   private final List<Entitlement> receipts = new ArrayList<>();
   private final List<Entitlement> unsupportedActions = new ArrayList<>();
@@ -246,6 +254,7 @@ public final class BatchValidator {
     if (rules != Rules.ONE) {
       checkCopies(results);
     }
+    checkCurrencyStated(results);
     checkAcrossFiles();
     return new ValidationResult(manifest, calendar, mandate, fx, results, excluded, problems);
   }
@@ -367,7 +376,8 @@ public final class BatchValidator {
 
     List<String> columns = batch.role().columns();
     List<String> header = records.isEmpty() ? List.of() : records.getFirst().fields();
-    if (header.size() != columns.size() || !Set.copyOf(header).equals(Set.copyOf(columns))) {
+    List<String> form = batch.role().form(header);
+    if (form == null || rules != Rules.THREE && !form.equals(columns)) {
       report(Code.INVALID_HEADER, name, "Header must hold each of these columns once: " + String.join(",", columns));
       return null;
     }
@@ -385,7 +395,7 @@ public final class BatchValidator {
     for (CsvRecord record : records.subList(1, records.size())) {
       Map<String, String> values = new LinkedHashMap<>();
       if (record.fields().size() == header.size()) {
-        columns.forEach(c -> values.put(c, record.fields().get(header.indexOf(c))));
+        form.forEach(c -> values.put(c, record.fields().get(header.indexOf(c))));
       }
       rows.add(new BatchRow(rows.size() + 1, record.line(), values));
     }
@@ -477,13 +487,23 @@ public final class BatchValidator {
 
   private void checkCash(BatchManifest batch, RowReader cells) {
     checkSession(batch, cells, "as_of");
-    if (cells.expect("currency", "USD")) {
-      checkUnique(batch, cells, "currency", "USD");
+    String currency = rules == Rules.THREE ? checkMoney(cells, "currency")
+        : cells.expect("currency", "USD") ? "USD" : null;
+    if (currency != null) {
+      checkUnique(batch, cells, "currency", currency);
+      if (!currency.equals("USD")) {
+        severalBalances = true;
+      }
     }
-    if (batch.role() == Role.OPENING_CASH) {
+    BigDecimal overdraft = currency == null ? null : mandate.overdrafts().get(new Currency(currency));
+    if (batch.role() == Role.OPENING_CASH && overdraft == null) {
       cells.nonnegative("amount");
     } else {
-      cells.decimal("amount");
+      BigDecimal amount = cells.decimal("amount");
+      if (batch.role() == Role.OPENING_CASH && amount != null && amount.negate().compareTo(overdraft) > 0) {
+        cells.report(Code.INVALID_VALUE, "amount", "Below the overdraft of " + overdraft.toPlainString()
+            + " that the policy allows in " + currency);
+      }
     }
     switch (cells.row().values().get("basis")) {
       case "TRADE_DATE" -> { }
@@ -492,7 +512,20 @@ public final class BatchValidator {
     }
   }
 
+  /** A currency in which there can be cash, or null if the cell holds none. */
+  private @Nullable String checkMoney(RowReader cells, String column) {
+    String currency = cells.row().values().get(column);
+    if (FX_QUOTES.contains(currency)) {
+      return currency;
+    }
+    cells.report(Code.UNSUPPORTED_VALUE, column, "Only USD and GBP are supported. Pence is a price unit");
+    return null;
+  }
+
   private void checkEvent(BatchManifest batch, RowReader cells) {
+    boolean stated = cells.row().values().containsKey("currency");
+    String currency = stated ? checkMoney(cells, "currency") : "USD";
+    BigDecimal toCash = null;
     String eventId = cells.text("event_id");
     if (eventId != null) {
       checkUnique(batch, cells, "event_id", eventId);
@@ -504,12 +537,16 @@ public final class BatchValidator {
     }
 
     boolean income = false;
+    BigDecimal price = null;
     boolean hasInstrument = false;
     String type = cells.row().values().get("type");
     switch (type) {
       case "FLOW" -> {
         cells.decimal("amount");
         cells.expectEmpty("instrument_id", "units", "price", "fee");
+        if (stated) {
+          cells.expectEmpty("other_currency", "other_amount");
+        }
       }
       case "TRADE" -> {
         hasInstrument = true;
@@ -517,14 +554,17 @@ public final class BatchValidator {
         if (units != null && units.signum() == 0) {
           cells.report(Code.INVALID_VALUE, "units", "units must not be zero");
         }
-        cells.positive("price");
-        cells.nonnegative("fee");
+        price = cells.positive("price");
+        BigDecimal fee = cells.nonnegative("fee");
         cells.expectEmpty("amount");
+        if (units != null && price != null && fee != null) {
+          toCash = units.multiply(price).add(fee).negate();
+        }
       }
       case "INCOME" -> {
         hasInstrument = true;
         income = true;
-        cells.positive("amount");
+        toCash = cells.positive("amount");
         cells.expectEmpty("units", "price", "fee");
       }
       case String t when rules != Rules.ONE && CASH_ENTRIES.contains(t) -> {
@@ -533,15 +573,32 @@ public final class BatchValidator {
           cells.report(Code.INVALID_VALUE, "amount", "amount must not be zero");
         }
         cells.expectEmpty("units", "price", "fee");
+        toCash = amount;
         if (type.equals("INTEREST")) {
           cells.expectEmpty("instrument_id");
+          if (stated) {
+            cells.expectEmpty("other_currency", "other_amount");
+          }
         } else {
           hasInstrument = !cells.row().values().get("instrument_id").isEmpty();
         }
       }
+      case String t when stated && t.equals(CONVERSION) -> {
+        toCash = cells.decimal("amount");
+        if (!cells.isEmpty("fee")) {
+          cells.nonnegative("fee");
+        }
+        cells.expectEmpty("instrument_id", "units", "price");
+      }
       default -> cells.report(Code.UNSUPPORTED_VALUE, "type", rules == Rules.ONE
           ? "Only FLOW, TRADE and INCOME are supported"
-          : "Only FLOW, TRADE, INCOME, FEE, TAX and INTEREST are supported");
+          : rules == Rules.THREE && type.equals(CONVERSION)
+          ? "A conversion needs the columns " + String.join(", ", batch.role().extraColumns())
+          : "Only FLOW, TRADE, INCOME, FEE, TAX" + (rules == Rules.THREE ? ", INTEREST and CONVERSION" : " and INTEREST")
+              + " are supported");
+    }
+    if (stated && (type.equals(CONVERSION) || SETTLED_ELSEWHERE.contains(type))) {
+      checkOtherSide(cells, type, currency, toCash);
     }
 
     Instant at = cells.instant("occurred_at");
@@ -568,11 +625,38 @@ public final class BatchValidator {
       Mention mention = new Mention(cells, id, LocalDate.ofInstant(at, calendar.zone()), inWindow);
       mentions.add(mention);
       if (inWindow) {
-        settled.put(mention, type);
+        settled.put(mention, new Settled(type, currency, stated, price));
       }
       if (income && inWindow) {
         receipts.add(new Entitlement(cells, id));
       }
+    }
+  }
+
+  /**
+   * What the event did to cash in another currency. Both amounts are needed, because a rate that Atlas chose would hide
+   * what the conversion cost. They have opposite signs in a conversion. In any other event the second replaces the first.
+   */
+  private void checkOtherSide(RowReader cells, String type, @Nullable String currency, @Nullable BigDecimal toCash) {
+    boolean conversion = type.equals(CONVERSION);
+    if (!conversion && cells.isEmpty("other_currency") && cells.isEmpty("other_amount")) {
+      return;
+    }
+    if (cells.isEmpty("other_amount") || cells.isEmpty("other_currency")) {
+      cells.report(Code.INVALID_VALUE, cells.isEmpty("other_amount") ? "other_amount" : "other_currency",
+          "A payment in another currency needs its currency and both amounts. Atlas does not work one out from a rate");
+      return;
+    }
+    String other = checkMoney(cells, "other_currency");
+    if (other != null && other.equals(currency)) {
+      cells.report(Code.INVALID_VALUE, "other_currency", "Must differ from currency");
+    }
+    BigDecimal amount = cells.decimal("other_amount");
+    if (amount != null && toCash != null
+        && (toCash.signum() == 0 || amount.signum() != (conversion ? -toCash.signum() : toCash.signum()))) {
+      cells.report(Code.INVALID_VALUE, "other_amount", conversion
+          ? "amount and other_amount must not be zero, and one is paid and the other received"
+          : "Must have the sign of what this event does to cash: negative if it is paid, positive if it is received");
     }
   }
 
@@ -808,10 +892,8 @@ public final class BatchValidator {
       }
     }
     if (fits && before != null && now != null && before.price().currency().equals(now.price().currency())
-        && unsupportedActions.stream().noneMatch(a -> a.instrumentId().equals(id))) {
-      BigDecimal old = before.price().amount();
-      BigDecimal latest = now.price().amount();
-      if (latest.compareTo(old.multiply(LARGEST_JUMP)) > 0 || old.compareTo(latest.multiply(LARGEST_JUMP)) > 0) {
+        && isWithoutAction(id)) {
+      if (isJump(now.price().amount(), before.price().amount())) {
         now.cells().report(Code.PRICE_JUMP, "raw_close", "More than 50 times above or below the previous close. "
             + "Check whether the price is in pounds or pence");
       }
@@ -823,15 +905,50 @@ public final class BatchValidator {
         .filter(Objects::nonNull).findFirst().orElse(null);
   }
 
-  /** The book has one cash balance, in dollars. What a broker converted would need both amounts. */
+  /**
+   * An event is in the currency of its instrument, and a payment in another one is stated beside it. A trade at more than
+   * 50 times the prices of both closes, or less than a 50th, is more likely in the wrong unit than true.
+   */
   private void checkSettlement() {
-    settled.forEach((mention, type) -> {
+    settled.forEach((mention, event) -> {
       String currency = currencyOn(mention.instrumentId(), mention.on());
-      if (currency != null && !currency.equals("USD")) {
-        mention.cells().report(Code.UNSUPPORTED_VALUE, "instrument_id", type + " of an instrument in " + currency
-            + ". Cash is in USD only, and a payment in another currency is not supported yet");
+      if (currency == null || event.currency() == null) {
+        return;
+      }
+      if (!currency.equals(event.currency())) {
+        mention.cells().report(Code.INVALID_VALUE, event.stated() ? "currency" : "instrument_id", event.type()
+            + " in " + event.currency() + " of an instrument in " + currency + (event.stated()
+            ? ". State the amount in the currency of the instrument and what was paid in other_currency and other_amount"
+            : ". Activity without a column currency is in USD"));
+        return;
+      }
+      // If it is near either close, the other close is the one that is wrong, and that is reported there.
+      List<Priced> closes = prices.values().stream().map(p -> p.get(mention.instrumentId())).filter(Objects::nonNull).toList();
+      if (event.price() != null && !closes.isEmpty() && isWithoutAction(mention.instrumentId())
+          && closes.stream().allMatch(p -> isJump(p.price().amount(), event.price()))) {
+        mention.cells().report(Code.PRICE_JUMP, "price", "More than 50 times above or below the prices at both closes. "
+            + "Check whether the price is in pounds or pence");
       }
     });
+  }
+
+  private static boolean isJump(BigDecimal one, BigDecimal other) {
+    return one.compareTo(other.multiply(LARGEST_JUMP)) > 0 || other.compareTo(one.multiply(LARGEST_JUMP)) > 0;
+  }
+
+  private boolean isWithoutAction(String id) {
+    return unsupportedActions.stream().noneMatch(a -> a.instrumentId().equals(id));
+  }
+
+  /** With several balances a row without a currency could belong to any of them. */
+  private void checkCurrencyStated(List<BatchResult> results) {
+    for (BatchResult batch : results) {
+      if (severalBalances && batch.manifest().role() == Role.ACTIVITY && batch.rows() != null && !batch.rows().isEmpty()
+          && batch.rows().stream().noneMatch(r -> r.values().containsKey("currency"))) {
+        report(Code.INVALID_HEADER, batch.manifest().file(), "The book has cash in other currencies than USD, so activity "
+            + "needs the columns " + String.join(", ", Role.ACTIVITY.extraColumns()));
+      }
+    }
   }
 
   /** Reports ids that no effective instrument matches, and returns the known ones the book involves. */

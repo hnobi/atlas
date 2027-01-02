@@ -152,14 +152,14 @@ stateDiagram-v2
 | Tax not tied to a trade, such as withholding tax | Its own driver, Taxes | **From method 2** |
 | Fee not tied to a trade | Fees, together with the fees of trades | **From method 2.** Method 1 accepts it only as a withdrawal, which overstates P&L |
 | Interest received or paid | Its own driver, Interest, with its sign | **From method 2** |
-| Currency conversion | Conversion effect against the closing rate | New |
+| Currency conversion | Conversion effect against the closing rate | Built in the draft of method 3 |
 | Split | Changes units and price together, no P&L | New |
 | Ticker change | No financial effect | New |
 | Merger, spin-off, rights, delisting with proceeds | None | Refused, with the instrument named |
 
 - E1: An event whose type a mapping does not recognise is refused. It is never turned into a flow. Built.
 - E2: A flow above the book's threshold (default 10% of opening value) is highlighted for the reviewer. **From method 2.** Each flow is compared alone, in USD, and changes no status. The policy may set `large_flow`.
-- E3: Cash may go below zero only if the policy allows an overdraft, up to a stated amount. Method 1 refuses any negative balance after any event.
+- E3: Cash may go below zero only if the policy allows an overdraft, up to a stated amount. Methods 1 and 2 refuse any negative balance after any event. Built in the draft of method 3: `overdraft` in the policy names an amount for each currency, and it holds at the opening and after every event.
 - E4: Prices must be raw. A file that carries only adjusted prices is refused, because the action would be counted twice.
 
 ## Corrections

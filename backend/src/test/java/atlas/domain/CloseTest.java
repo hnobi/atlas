@@ -95,7 +95,7 @@ class CloseTest {
     expected.put("A", d("5"));
     expected.put("ZERO", d("0"));
     List<Finding> found = Reconciliation.reconcile(
-        new Ledger(d("1"), expected, d("0"), d("0"), d("0"), d("0"), d("0")), new Control(d("1"), Map.of("B", d("7"))));
+        Map.of(Currency.USD, d("1")), expected, new Control(d("1"), Map.of("B", d("7"))));
     assertEquals(List.of(
         new Finding.Units("A", d("5"), null),
         new Finding.Units("ZERO", d("0"), null), // Missing is not the same as a stated zero.
@@ -112,7 +112,7 @@ class CloseTest {
 
   private static BaseFigures explaining(String pnl, String market) {
     return new BaseFigures(Currency.GBP, d("1"), d("1"), d("0"),
-        new Attribution(d(pnl), d(market), d("0"), d("0"), d("0"), d("0"), d("0"), d("0")));
+        new Attribution(d(pnl), d(market), d("0"), d("0"), d("0"), d("0"), d("0"), d("0"), d("0")));
   }
 
   @Test
