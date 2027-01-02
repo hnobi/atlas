@@ -1,5 +1,7 @@
 package atlas.domain;
 
+import static atlas.domain.InvalidInputException.require;
+
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -8,5 +10,8 @@ public record CurrencyBook(Currency currency, BigDecimal openingCash, List<Instr
   public CurrencyBook {
     instruments = List.copyOf(instruments);
     events = List.copyOf(events);
+    for (Instrument i : instruments) {
+      require(i.currency().equals(currency), i.id() + " is in " + i.currency() + " and not in " + currency);
+    }
   }
 }

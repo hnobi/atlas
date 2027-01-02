@@ -31,7 +31,7 @@ def worth(rates, base, quote_base, currency, close):
 
 def calculate(book, base, quote_base, opening_rates, closing_rates):
     with localcontext(EXACT):
-        before, after, flow = {}, {}, {}
+        before, after, flow, local = {}, {}, {}, {}
         drivers = {name: {} for name in DRIVERS}
         for c, part in book.items():
             held = {i: D(units) for i, units, _, _ in part["holdings"]}
@@ -40,6 +40,7 @@ def calculate(book, base, quote_base, opening_rates, closing_rates):
             cash = D(part["cash"])
             before[c] = cash + sum(held[i] * first[i] for i in held)
             drivers["market"][c] = sum(held[i] * (last[i] - first[i]) for i in held)
+            own = {i: held[i] * (last[i] - first[i]) for i in held}
             total = {name: D(0) for name in (*DRIVERS[1:], "flow")}
             for kind, *values in part["events"]:
                 if kind == "TRADE":
@@ -48,12 +49,16 @@ def calculate(book, base, quote_base, opening_rates, closing_rates):
                     cash -= units * price + fee
                     total["fees"] -= fee
                     total["execution"] += units * (last[i] - price)
+                    own[i] += units * (last[i] - price) - fee
                 else:
                     name = {"FLOW": "flow", "INCOME": "income", "FEE": "fees", "TAX": "taxes", "INTEREST": "interest"}[kind]
                     amount = D(values[-1])
                     cash += amount
                     total[name] += amount
+                    if len(values) > 1 and values[0] is not None:
+                        own[values[0]] += amount
                 assert cash >= 0 and all(u >= 0 for u in held.values()), "a generated book is never short"
+            local.update({i: (c, held[i] * last[i], own[i], held[i]) for i in held})
             after[c] = cash + sum(held[i] * last[i] for i in held)
             flow[c] = total.pop("flow")
             for name, amount in total.items():
@@ -72,7 +77,10 @@ def calculate(book, base, quote_base, opening_rates, closing_rates):
                       pnl=closing - opening - flows)
         residual = result["pnl"] - sum(result[name] for name in (*DRIVERS, "currency"))
         assert residual == 0, residual
-        return result, effects
+        rate = {c: worth(closing_rates, base, quote_base, c, "closing") for c, *_ in local.values()
+                if any(a for d, *a in local.values() if d == c)}
+        holdings = {i: (value * rate.get(c, D(0)), own * rate.get(c, D(0)), units) for i, (c, value, own, units) in local.items()}
+        return result, effects, holdings
 
 
 def decimal(rng, low, high, places):
@@ -117,13 +125,14 @@ def cases(count=250):
         case = generate(rng)
         parsed = [{c: D(v) for c, v in r.items()} for r in case["rates"]]
         try:
-            result, effects = calculate(case["book"], case["base"], case["quote_base"], *parsed)
+            result, effects, holdings = calculate(case["book"], case["base"], case["quote_base"], *parsed)
         except Refused as e:
             case["refused"] = str(e)
         else:
             if result["opening"] <= 0 or result["closing"] <= 0:
                 continue
             case["result"] = {k: format(v, "f") for k, v in result.items()}
+            case["holdings"] = {i: [format(v, "f"), format(own, "f")] for i, (v, own, _) in holdings.items()}
             case["effects"] = {k: format(v, "f") for k, v in effects.items()}
         found.append(case)
     return found

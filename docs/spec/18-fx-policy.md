@@ -173,13 +173,14 @@ A book has £1,000 and receives a deposit of €100. No rate for the euro is nee
 | Time of the fixing | Any, if it is the same at both closes | The one in the policy, within the window |
 | Name of the source | Any | The one in the policy |
 | Day without a fixing | Refused | As the policy says |
+| Price 50 times above or below the previous close | Accepted | [Refused](06-currencies.md#rules) |
 | Amounts for the same accepted files | | Identical |
 
 Method 3 therefore refuses some files that method 2 accepts. Amounts never differ for files that both accept.
 
 ## What this does not decide
 
-- **Shares in pounds and pence, several cash balances and exchange calendars** come with their own rules. Until then files may hold dollars only, and method 3 stays unavailable.
+- **Several cash balances and exchange calendars** come with their own rules. Until then cash is in dollars only, and method 3 stays unavailable. Shares in pounds and pence are in [Currencies](06-currencies.md#pounds-and-pence).
 - **Names of the report fields.** They are fixed when method 3 is released, and not before.
 - **Downloaded ECB rates** are not put into a set automatically. Their publication time is unknown, and only the time of the download can be proven.
 - **Whether a rate is right.** A policy says where it has to come from. A wrong number from the right source passes.

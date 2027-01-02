@@ -17,13 +17,26 @@ public record Valuation(
     BigDecimal closingUsd,
     BigDecimal openingFx,
     BigDecimal closingFx,
-    Attribution attribution) {
+    Attribution attribution) implements Calculation {
   public Valuation {
     holdings = List.copyOf(holdings);
   }
 
+  @Override
   public BaseFigures figures() {
     return new BaseFigures(Currency.GBP, openingGbp(), closingGbp(), flowGbp(), attribution);
+  }
+
+  @Override
+  public List<Holding> translatedHoldings() {
+    return holdings.stream().map(h -> new Holding(h.instrumentId(), h.units(), new Money(h.valueUsd(), Currency.USD),
+        new Money(h.localPnlUsd(), Currency.USD), h.valueUsd().multiply(closingFx), h.localPnlUsd().multiply(closingFx)))
+        .toList();
+  }
+
+  @Override
+  public BigDecimal stressed(Shocks shocks) {
+    return Stress.apply(this, shocks);
   }
 
   public BigDecimal openingGbp() {
@@ -50,6 +63,7 @@ public record Valuation(
     BigDecimal openingUsd = book.openingCash();
     BigDecimal market = BigDecimal.ZERO;
     for (Instrument i : book.instruments()) {
+      require(i.currency().equals(Currency.USD), "This method values dollars only: " + i.id());
       openingUnits.put(i.id(), i.openingUnits());
       closingPrices.put(i.id(), i.closingPrice());
       openingUsd = openingUsd.add(i.openingUnits().multiply(i.openingPrice()));

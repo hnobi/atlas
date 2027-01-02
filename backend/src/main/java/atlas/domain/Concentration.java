@@ -9,17 +9,17 @@ public final class Concentration {
   private Concentration() {}
 
   /** For reporting. The limit test does not use this quotient. */
-  public static BigDecimal weight(HoldingValue holding, Valuation valuation) {
-    return Decimals.divide(holding.valueUsd(), valuation.closingUsd());
+  public static BigDecimal weight(Holding holding, Calculation calculation) {
+    return Decimals.divide(holding.baseValue(), calculation.figures().closing());
   }
 
-  public static List<Finding> breaches(Valuation valuation, BigDecimal maxWeight) {
+  public static List<Finding> breaches(Calculation calculation, BigDecimal maxWeight) {
     // value > limit x total is the same test as value / total > limit, without rounding a division.
-    BigDecimal largestAllowed = maxWeight.multiply(valuation.closingUsd());
+    BigDecimal largestAllowed = maxWeight.multiply(calculation.figures().closing());
     List<Finding> breaches = new ArrayList<>();
-    for (HoldingValue h : valuation.holdings()) {
-      if (h.valueUsd().compareTo(largestAllowed) > 0) {
-        breaches.add(new Finding.Weight(h.instrumentId(), maxWeight, weight(h, valuation)));
+    for (Holding h : calculation.translatedHoldings()) {
+      if (h.baseValue().compareTo(largestAllowed) > 0) {
+        breaches.add(new Finding.Weight(h.instrumentId(), maxWeight, weight(h, calculation)));
       }
     }
     return List.copyOf(breaches);

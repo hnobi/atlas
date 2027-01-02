@@ -38,7 +38,7 @@ A name has its first and last day. A change adds a version of the whole instrume
 | N6 | Each set pins the instrument versions it used |
 | N7 | Sets of methods 1 and 2 keep their own instrument file |
 | N8 | A position has the name of its day. An event may also have a name of a later day, up to the session |
-| N9 | A price is taken from the primary listing, in its currency |
+| N9 | A price is taken from the primary listing, in its currency or its price unit |
 
 Sector and country schemes may be licensed. A firm's own classification can be loaded as a file. Atlas ships none.
 

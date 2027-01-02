@@ -6,9 +6,10 @@ import atlas.domain.Attribution;
 import atlas.domain.CloseResult;
 import atlas.domain.Concentration;
 import atlas.domain.Finding;
-import atlas.domain.HoldingValue;
+import atlas.domain.Holding;
+import atlas.domain.Instrument;
 import atlas.domain.LargeFlow;
-import atlas.domain.Valuation;
+import atlas.ingestion.BatchRow;
 import atlas.ingestion.Evidence;
 import atlas.ingestion.Role;
 import atlas.ingestion.ValidationResult;
@@ -22,6 +23,8 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /** Renders results as JSON. The only place where figures are rounded. */
 public final class ReportWriter {
@@ -76,7 +79,8 @@ public final class ReportWriter {
   }
 
   /**
-   * The effect of each currency, because two can hide each other in one figure, and what is unusual about the rates. The
+   * The effect of each currency, because two can hide each other in one figure, the currency of each holding with its
+   * price as money and as quoted, and what is unusual about the rates. The
    * names of these fields are not final before method 3 is released.
    */
   public static void addCurrencies(ObjectNode report, CloseResult result, ValidationResult set) {
@@ -86,6 +90,15 @@ public final class ReportWriter {
         .put("opening", e.opening().amount().toPlainString())
         .put("effect", display(e.effect().amount()))
         .put("base_currency", e.effect().currency().code()));
+    Map<String, BatchRow> quotes = quotes(set);
+    for (Instrument i : result.book().instruments()) {
+      Map<String, String> quote = quotes.get(i.id()).values();
+      ((ObjectNode) report.get("holdings").get(i.id()))
+          .put("currency", i.currency().code())
+          .put("closing_price", i.closingPrice().toPlainString())
+          .put("quoted_price", quote.get("raw_close"))
+          .put("price_unit", quote.get("currency"));
+    }
     FxNotes notes = FxNotes.of(set);
     ArrayNode carried = report.putArray("carried_rates");
     notes.carried().forEach(c -> carried.addObject().put("session", c.session().toString())
@@ -98,6 +111,14 @@ public final class ReportWriter {
         .put("after", c.after()));
   }
 
+  /** The closing price of each instrument as its source wrote it. */
+  private static Map<String, BatchRow> quotes(ValidationResult set) {
+    return set.batches().stream()
+        .filter(b -> b.manifest().role() == Role.PRICES && b.manifest().session().equals(set.manifest().closingSession()))
+        .findFirst().orElseThrow().rows().stream()
+        .collect(Collectors.toMap(r -> r.values().get("instrument_id"), r -> r));
+  }
+
   private static Duration fixingToClose(ValidationResult set, LocalDate session) {
     String observed = set.batches().stream()
         .filter(b -> b.manifest().role() == Role.FX && b.manifest().session().equals(session))
@@ -106,7 +127,6 @@ public final class ReportWriter {
   }
 
   private static ObjectNode figures(CloseResult result, String inputSha256, String buildVersion) {
-    Valuation v = result.valuation();
     ObjectNode root = JSON.createObjectNode();
     root.put("book", result.book().name());
     root.put("start", result.book().start().toString());
@@ -136,11 +156,11 @@ public final class ReportWriter {
         .put("currency", display(a.currency()));
     root.put("residual_gbp", display(a.residual().abs()));
     ObjectNode holdings = root.putObject("holdings");
-    for (HoldingValue h : v.holdings()) {
+    for (Holding h : result.calculation().translatedHoldings()) {
       holdings.putObject(h.instrumentId())
           .put("units", h.units().toPlainString())
-          .put("weight_pct", percent(Concentration.weight(h, v)))
-          .put("local_drivers_gbp", display(h.localPnlUsd().multiply(v.closingFx())));
+          .put("weight_pct", percent(Concentration.weight(h, result.calculation())))
+          .put("local_drivers_gbp", display(h.baseContribution()));
     }
     root.put("stressed_gbp", display(result.stressedGbp()));
     root.put("scenario_change_gbp", display(result.scenarioChangeGbp()));
@@ -172,6 +192,11 @@ public final class ReportWriter {
           .put("id", o.instrumentId())
           .put("previous_close", o.previousClose().toPlainString())
           .put("opening", o.opening().toPlainString());
+      case Finding.OpeningCurrency o -> node.put("kind", "OPENING")
+          .put("item", "CURRENCY")
+          .put("id", o.instrumentId())
+          .put("previous_close", o.previousClose().code())
+          .put("opening", o.opening().code());
       case Finding.PreviousClose p -> node.put("kind", "PREVIOUS_CLOSE")
           .put("reason", p.reason().name());
       case Finding.Residual r -> node.put("kind", "RESIDUAL")

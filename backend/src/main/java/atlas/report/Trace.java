@@ -4,13 +4,20 @@ import static atlas.domain.Decimals.display;
 import static atlas.domain.InvalidInputException.require;
 
 import atlas.domain.Attribution;
+import atlas.domain.BaseFigures;
+import atlas.domain.Calculation;
 import atlas.domain.CloseResult;
 import atlas.domain.Concentration;
+import atlas.domain.Currency;
+import atlas.domain.CurrencyValuation;
+import atlas.domain.CurrencyValuation.Local;
+import atlas.domain.Decimals;
 import atlas.domain.Event;
 import atlas.domain.Finding;
-import atlas.domain.HoldingValue;
+import atlas.domain.FxTable;
 import atlas.domain.Instrument;
-import atlas.domain.Stress;
+import atlas.domain.Money;
+import atlas.domain.QuotationUnit;
 import atlas.domain.StressResult;
 import atlas.domain.Valuation;
 import atlas.ingestion.BatchManifest;
@@ -30,31 +37,39 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Follows each figure of a run back to its source rows. USD and units are exact, GBP is rounded to pence. For one
- * thread, because files are indexed when they are first needed.
+ * Follows each figure of a run back to its source rows. Units and amounts in their own currency are exact, GBP is
+ * rounded to pence. For one thread, because files are indexed when they are first needed.
  */
 public final class Trace {
   /** Rows count from 1 after the header. Lines count from 1 at the top of the file. */
   public record Source(String file, int row, int line) {}
 
-  public record Line(String label, String calculation, @Nullable String usd, String gbp, List<Source> sources) {}
+  /** The calculation and the local amount are in the currency named. The USD amount is left out for any other. */
+  public record Line(String label, String calculation, @Nullable String usd, String gbp, List<Source> sources,
+      @Nullable String local, String currency) {}
 
-  /** The USD amount is left out for currency, which has none. */
+  /** The USD amount is left out for currency, which has none, and if the lines are in several currencies. */
   public record Driver(String name, @Nullable String usd, String gbp) {}
 
-  /** Rounding is what the displayed drivers miss of the displayed P&L. It is not an unexplained difference. */
+  /**
+   * The USD totals of a book that also holds another currency are its GBP totals at the rate of that close, rounded.
+   * Rounding is what the displayed drivers miss of the displayed P&L. It is not an unexplained difference.
+   */
   public record Bridge(String timeZone, Instant openingClose, Instant closingClose, String openingUsd,
       String openingGbp, String netFlowUsd, String netFlowGbp, List<Driver> drivers,
       String roundingGbp, String residualGbp, String pnlGbp, String closingUsd, String closingGbp,
       String openingBook, String externalValuation) {}
 
+  /** Price and value are in the currency. Those in USD are translated at the closing rates if it is another one. */
   public record Holding(String instrumentId, @Nullable String symbol, String units, String priceUsd,
-      String valueUsd, String valueGbp, String weightPct, String localDriversGbp, boolean overLimit) {}
+      String valueUsd, String valueGbp, String weightPct, String localDriversGbp, boolean overLimit, String currency,
+      String price, String value) {}
 
   /** Left out where the file has no row, which is not the same as a stated zero. */
   public record Stated(@Nullable String amount, @Nullable Source source, String file, String producingSystem) {}
@@ -64,7 +79,9 @@ public final class Trace {
 
   public record Cash(Stated opening, String expected, Stated reported, String difference) {}
 
-  public record Quote(String price, String observedAt, String availableAt, String sourceId, Source source) {}
+  /** The price as quoted with its unit, such as 250 GBX, and as money, such as 2.50 GBP. */
+  public record Quote(String price, String observedAt, String availableAt, String sourceId, Source source, String unit,
+      String scaledPrice, String currency) {}
 
   /** One published rate. Both are quoted per euro. */
   public record Rate(LocalDate session, String currency, String perEuro, String observedAt, String availableAt,
@@ -77,7 +94,7 @@ public final class Trace {
       Stated opening, @Nullable Quote openingPrice, @Nullable Quote closingPrice, List<Rate> rates, List<UnitStep> steps,
       @Nullable String expected, Stated reported, @Nullable String difference, @Nullable String valueUsd,
       @Nullable String valueGbp, @Nullable String weightPct, @Nullable String localPnlUsd,
-      @Nullable String localPnlGbp) {}
+      @Nullable String localPnlGbp, @Nullable String value, @Nullable String currency) {}
 
   /** Weights are fractions, to every digit held, because a breach can be smaller than two decimals show. */
   public record Breach(String instrumentId, String actual, String excess, String excessBps) {}
@@ -86,11 +103,14 @@ public final class Trace {
       String baselineGbp, String equityEffectGbp, String currencyEffectGbp, String stressedGbp,
       String changeGbp) {}
 
-  private record Amount(String label, String calculation, BigDecimal usd, List<Source> sources) {}
+  private record Amount(String label, String calculation, Money local, List<Source> sources) {}
 
   private final ValidationResult set;
   private final CloseResult result;
-  private final Valuation valuation;
+  private final Calculation calculation;
+  private final BaseFigures figures;
+  private final FxTable openingFx;
+  private final FxTable closingFx;
   private final LocalDate opening;
   private final LocalDate closing;
   private final Map<String, Instrument> instruments = new HashMap<>();
@@ -99,7 +119,10 @@ public final class Trace {
   public Trace(ValidationResult set, CloseResult result) {
     this.set = set;
     this.result = result;
-    this.valuation = result.valuation();
+    this.calculation = result.calculation();
+    this.figures = calculation.figures();
+    this.openingFx = result.book().openingFx();
+    this.closingFx = result.book().closingFx();
     this.opening = set.manifest().openingSession();
     this.closing = set.manifest().closingSession();
     result.book().instruments().forEach(i -> instruments.putIfAbsent(i.id(), i));
@@ -113,9 +136,9 @@ public final class Trace {
     List<Amount> amounts = amounts().get(name);
     require(amounts != null, "driver must be FLOWS, MARKET, EXECUTION, INCOME, INTEREST, FEES, TAXES or CURRENCY");
     return amounts.stream()
-        .sorted(Comparator.comparing((Amount a) -> a.usd().abs()).reversed().thenComparing(Amount::label))
-        .map(a -> new Line(a.label(), a.calculation(), plain(a.usd()),
-            display(a.usd().multiply(valuation.closingFx())), a.sources())).toList();
+        .sorted(Comparator.comparing((Amount a) -> gbp(a.local()).abs()).reversed().thenComparing(Amount::label))
+        .map(a -> new Line(a.label(), a.calculation(), isDollar(a) ? plain(a.local().amount()) : null,
+            display(gbp(a.local())), a.sources(), plain(a.local().amount()), a.local().currency().code())).toList();
   }
 
   private Map<String, List<Amount>> amounts() {
@@ -129,7 +152,8 @@ public final class Trace {
     for (Instrument i : result.book().instruments()) {
       if (i.openingUnits().signum() != 0) {
         market.add(new Amount(i.id(), plain(i.openingUnits()) + " × (" + plain(i.closingPrice()) + " − "
-            + plain(i.openingPrice()) + ")", i.openingUnits().multiply(i.closingPrice().subtract(i.openingPrice())),
+            + plain(i.openingPrice()) + ")",
+            new Money(i.openingUnits().multiply(i.closingPrice().subtract(i.openingPrice())), i.currency()),
             sources(List.of(instrumentRow(Role.OPENING_POSITIONS, opening, i.id()),
                 instrumentRow(Role.PRICES, opening, i.id()), instrumentRow(Role.PRICES, closing, i.id())))));
       }
@@ -137,17 +161,17 @@ public final class Trace {
     for (Event event : result.book().events()) {
       Source source = source(event);
       switch (event) {
-        case Event.Flow f -> flows.add(new Amount(f.id(), plain(f.amount()), f.amount(), List.of(source)));
+        case Event.Flow f -> flows.add(new Amount(f.id(), plain(f.amount()), dollars(f.amount()), List.of(source)));
         case Event.Income i ->
-            income.add(new Amount(i.id() + " " + i.instrumentId(), plain(i.amount()), i.amount(), List.of(source)));
+            income.add(new Amount(i.id() + " " + i.instrumentId(), plain(i.amount()), dollars(i.amount()), List.of(source)));
         case Event.Trade t -> {
           BigDecimal close = instrument(t.instrumentId()).orElseThrow().closingPrice();
           String label = t.id() + " " + t.instrumentId();
           execution.add(new Amount(label, plain(t.units()) + " × (" + plain(close) + " − " + plain(t.price()) + ")",
-              t.units().multiply(close.subtract(t.price())),
+              dollars(t.units().multiply(close.subtract(t.price()))),
               sources(List.of(Optional.of(source), instrumentRow(Role.PRICES, closing, t.instrumentId())))));
           if (t.fee().signum() != 0) {
-            fees.add(new Amount(label, "−" + plain(t.fee()), t.fee().negate(), List.of(source)));
+            fees.add(new Amount(label, "−" + plain(t.fee()), dollars(t.fee().negate()), List.of(source)));
           }
         }
         case Event.CashEntry e -> (switch (e.kind()) {
@@ -155,7 +179,7 @@ public final class Trace {
           case INTEREST -> interest;
           case TAX -> taxes;
         }).add(new Amount(e.instrumentId() == null ? e.id() : e.id() + " " + e.instrumentId(), plain(e.amount()),
-            e.amount(), List.of(source)));
+            dollars(e.amount()), List.of(source)));
       }
     }
     return Map.of("FLOWS", flows, "MARKET", market, "EXECUTION", execution, "INCOME", income, "FEES", fees,
@@ -164,7 +188,7 @@ public final class Trace {
 
   public Bridge bridge() {
     Map<String, List<Amount>> amounts = amounts();
-    Attribution a = valuation.attribution();
+    Attribution a = figures.attribution();
     List<Driver> drivers = new ArrayList<>(List.of(driver("MARKET", amounts, a.market()),
         driver("EXECUTION", amounts, a.execution()), driver("INCOME", amounts, a.income())));
     // Only if there are any, so a run of method 1, which cannot have them, is explained as it always was.
@@ -178,45 +202,83 @@ public final class Trace {
     drivers.add(new Driver("CURRENCY", null, display(a.currency())));
     BigDecimal shown = drivers.stream().map(d -> new BigDecimal(d.gbp())).reduce(BigDecimal.ZERO, BigDecimal::add);
     return new Bridge(set.calendar().zone().getId(), set.calendar().closeOf(opening), set.calendar().closeOf(closing),
-        plain(valuation.openingUsd()), display(valuation.openingGbp()), plain(valuation.ledger().netFlow()),
-        display(valuation.flowGbp()), drivers,
+        inDollars(Local::opening, figures.opening(), openingFx), display(figures.opening()),
+        plain(calculation.ledger().netFlow()), display(figures.flow()), drivers,
         new BigDecimal(display(a.economicPnl())).subtract(shown).toPlainString(), display(a.residual()),
-        display(a.economicPnl()), plain(valuation.closingUsd()), display(valuation.closingGbp()),
+        display(a.economicPnl()), inDollars(Local::closing, figures.closing(), closingFx), display(figures.closing()),
         result.openingStatus().name(), result.externalStatus().name());
   }
 
   private Line currencyLine() {
-    String calculation = plain(valuation.openingUsd()) + " × (" + rate(valuation.closingFx()) + " − "
-        + rate(valuation.openingFx()) + ") GBP per USD, rates shown to 8 places";
+    String text = plain(dollarsOnly(Local::opening)) + " × (" + rate(closingFx.toBase(Currency.USD)) + " − "
+        + rate(openingFx.toBase(Currency.USD)) + ") GBP per USD, rates shown to 8 places";
     List<Source> sources = new ArrayList<>();
     for (LocalDate session : List.of(closing, opening)) {
       rows(Role.FX, session).forEach(row -> sources.add(source(Role.FX, session, row)));
     }
-    return new Line("Opening book", calculation, null, display(valuation.attribution().currency()), sources);
+    return new Line("Opening book", text, null, display(figures.attribution().currency()), sources, null, "GBP");
   }
 
   /** The lines must add up to the driver exactly, or the explanation would be of something else. */
   private Driver driver(String name, Map<String, List<Amount>> amounts, BigDecimal gbp) {
-    BigDecimal usd = amounts.get(name).stream().map(Amount::usd).reduce(BigDecimal.ZERO, BigDecimal::add);
-    if (usd.multiply(valuation.closingFx()).compareTo(gbp) != 0) {
+    List<Amount> lines = amounts.get(name);
+    if (lines.stream().map(a -> gbp(a.local())).reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(gbp) != 0) {
       throw new IllegalStateException("The lines of " + name + " do not add up to it");
     }
-    return new Driver(name, plain(usd), display(gbp));
+    return new Driver(name, lines.stream().allMatch(Trace::isDollar)
+        ? plain(lines.stream().map(a -> a.local().amount()).reduce(BigDecimal.ZERO, BigDecimal::add)) : null, display(gbp));
+  }
+
+  private static boolean isDollar(Amount amount) {
+    return amount.local().currency().equals(Currency.USD);
+  }
+
+  /** Events are in dollars until files can state another cash balance. */
+  private static Money dollars(BigDecimal amount) {
+    return new Money(amount, Currency.USD);
+  }
+
+  private BigDecimal gbp(Money amount) {
+    return amount.in(closingFx).amount();
+  }
+
+  private BigDecimal dollarsOnly(Function<Local, BigDecimal> total) {
+    return switch (calculation) {
+      case Valuation v -> total.apply(new Local(Currency.USD, v.ledger(), v.openingUsd(), v.closingUsd(), BigDecimal.ZERO,
+          BigDecimal.ZERO, List.of()));
+      case CurrencyValuation c -> c.currencies().stream().filter(l -> l.currency().equals(Currency.USD)).map(total)
+          .findFirst().orElse(BigDecimal.ZERO);
+    };
+  }
+
+  /** To the last digit if everything is in dollars, and otherwise translated back from the total and rounded. */
+  private String inDollars(Function<Local, BigDecimal> total, BigDecimal gbp, FxTable rates) {
+    BigDecimal dollars = dollarsOnly(total);
+    BigDecimal rate = rates.toBase(Currency.USD);
+    return dollars.multiply(rate).compareTo(gbp) == 0 ? plain(dollars) : display(Decimals.divide(gbp, rate));
   }
 
   public List<Holding> holdings() {
     BigDecimal limit = result.policy().maxWeight();
-    Set<String> over = Concentration.breaches(valuation, limit).stream()
+    Set<String> over = Concentration.breaches(calculation, limit).stream()
         .map(f -> ((Finding.Weight) f).instrumentId()).collect(Collectors.toSet());
-    return valuation.holdings().stream().map(h -> new Holding(h.instrumentId(), reference(h.instrumentId(), "symbol"),
-        plain(h.units()), plain(instrument(h.instrumentId()).orElseThrow().closingPrice()), plain(h.valueUsd()),
-        display(h.valueUsd().multiply(valuation.closingFx())), percent(Concentration.weight(h, valuation)),
-        display(h.localPnlUsd().multiply(valuation.closingFx())), over.contains(h.instrumentId()))).toList();
+    return calculation.translatedHoldings().stream().map(h -> {
+      Money price = new Money(instrument(h.instrumentId()).orElseThrow().closingPrice(), h.value().currency());
+      return new Holding(h.instrumentId(), reference(h.instrumentId(), "symbol"), plain(h.units()), inDollars(price),
+          inDollars(h.value()), display(h.baseValue()), percent(Concentration.weight(h, calculation)),
+          display(h.baseContribution()), over.contains(h.instrumentId()), price.currency().code(), plain(price.amount()),
+          plain(h.value().amount()));
+    }).toList();
+  }
+
+  private String inDollars(Money amount) {
+    return amount.currency().equals(Currency.USD) ? plain(amount.amount())
+        : display(Decimals.divide(gbp(amount), closingFx.toBase(Currency.USD)));
   }
 
   public Cash cash() {
     Stated reported = stated(Role.CONTROL_CASH, closing, r -> true, "amount");
-    BigDecimal expected = valuation.ledger().cash();
+    BigDecimal expected = calculation.ledger().cash();
     return new Cash(stated(Role.OPENING_CASH, opening, r -> true, "amount"), plain(expected), reported,
         plain(expected.subtract(new BigDecimal(reported.amount()))));
   }
@@ -284,31 +346,32 @@ public final class Trace {
         steps.add(new UnitStep(e.id(), at, e.kind().name(), null, null, null, plain(e.amount()), plain(units), source(e)));
       }
     }
-    BigDecimal expected = valuation.ledger().units().get(id);
+    BigDecimal expected = calculation.ledger().units().get(id);
     String difference = expected == null || reported.amount() == null ? null
         : plain(expected.subtract(new BigDecimal(reported.amount())));
-    Optional<HoldingValue> value = valuation.holdings().stream().filter(h -> h.instrumentId().equals(id)).findFirst();
+    Optional<atlas.domain.Holding> value = calculation.translatedHoldings().stream().filter(h -> h.instrumentId().equals(id)).findFirst();
     return Optional.of(new InstrumentTrace(id, reference(id, "symbol"), reference(id, "venue"),
         stated(Role.OPENING_POSITIONS, opening, same, "units"), quote(opening, id), quote(closing, id), rates(), steps,
         expected == null ? null : plain(expected), reported, difference,
-        value.map(h -> plain(h.valueUsd())).orElse(null),
-        value.map(h -> display(h.valueUsd().multiply(valuation.closingFx()))).orElse(null),
-        value.map(h -> percent(Concentration.weight(h, valuation))).orElse(null),
-        value.map(h -> plain(h.localPnlUsd())).orElse(null),
-        value.map(h -> display(h.localPnlUsd().multiply(valuation.closingFx()))).orElse(null)));
+        value.map(h -> inDollars(h.value())).orElse(null),
+        value.map(h -> display(h.baseValue())).orElse(null),
+        value.map(h -> percent(Concentration.weight(h, calculation))).orElse(null),
+        value.map(h -> inDollars(h.contribution())).orElse(null),
+        value.map(h -> display(h.baseContribution())).orElse(null),
+        value.map(h -> plain(h.value().amount())).orElse(null),
+        held.map(i -> i.currency().code()).orElse(null)));
   }
 
   public Risk risk() {
     BigDecimal limit = result.policy().maxWeight();
-    List<Breach> breaches = Concentration.breaches(valuation, limit).stream().map(f -> {
+    List<Breach> breaches = Concentration.breaches(calculation, limit).stream().map(f -> {
       Finding.Weight w = (Finding.Weight) f;
       BigDecimal excess = w.actual().subtract(limit);
       // Significant digits, not places: a tiny excess must never read as zero.
       return new Breach(w.instrumentId(), plain(w.actual()), plain(excess),
           plain(excess.movePointRight(4).round(new MathContext(4, RoundingMode.HALF_EVEN))));
     }).toList();
-    StressResult s = Stress.explain(valuation.ledger().cash(),
-        valuation.closingUsd().subtract(valuation.ledger().cash()), valuation.closingFx(), result.policy().shocks());
+    StressResult s = result.closingBook().stress(result.policy().shocks());
     return new Risk(plain(limit), breaches, plain(result.policy().shocks().equity()),
         plain(result.policy().shocks().usdInGbp()), display(s.baselineGbp()), display(s.equityEffectGbp()),
         display(s.currencyEffectGbp()), display(s.stressedGbp()), display(s.changeGbp()));
@@ -337,7 +400,9 @@ public final class Trace {
   private @Nullable Quote quote(LocalDate session, String id) {
     return instrumentRow(Role.PRICES, session, id).map(s -> {
       Map<String, String> v = rows(Role.PRICES, session).get(s.row() - 1).values();
-      return new Quote(v.get("raw_close"), v.get("observed_at"), v.get("available_at"), v.get("source_id"), s);
+      QuotationUnit unit = QuotationUnit.named(v.get("currency"));
+      return new Quote(v.get("raw_close"), v.get("observed_at"), v.get("available_at"), v.get("source_id"), s, unit.code(),
+          plain(new atlas.domain.Quote(new BigDecimal(v.get("raw_close")), unit).toPrice().amount()), unit.currency().code());
     }).orElse(null);
   }
 

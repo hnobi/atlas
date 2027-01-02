@@ -28,7 +28,7 @@ public final class OpeningCheck {
       compare(previous, today.book(), findings);
     }
     findings.addAll(today.findings());
-    return new CloseResult(today.book(), today.policy(), today.valuation(), today.currencies(), today.external(), true,
+    return new CloseResult(today.book(), today.policy(), today.calculation(), today.external(), true,
         findings, today.stressedGbp());
   }
 
@@ -48,6 +48,11 @@ public final class OpeningCheck {
     // Marks matter as much as units: revising one overnight moves value that neither report explains.
     for (Instrument i : today.instruments()) {
       if (i.openingUnits().signum() > 0 && closed.prices().containsKey(i.id())) {
+        Currency before = closed.currencies().get(i.id());
+        if (!before.equals(i.currency())) {
+          findings.add(new Finding.OpeningCurrency(i.id(), before, i.currency()));
+          continue;
+        }
         addIfDifferent(findings, Item.PRICE, i.id(), closed.prices().get(i.id()), i.openingPrice());
       }
     }

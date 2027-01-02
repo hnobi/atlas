@@ -73,7 +73,9 @@ final class Resolver {
       Listing primary = match.version().security().primary();
       require(match.name().venue() != null, "This name does not say at which exchange the price was formed");
       require(primary.venue().equals(match.name().venue()), "This price is not from the primary listing of the instrument");
-      require(primary.currency().equals(made.get("currency")), "This price is not in the currency of the listing");
+      // Files state what the number counts, so a price in pence has GBX here.
+      require(primary.currency().equals(made.get("currency")) || primary.priceUnit().equals(made.get("currency")),
+          "This price is not in the currency of the listing");
     }
     used.put(match.version().label(), match.version());
     return match.version().security().id();

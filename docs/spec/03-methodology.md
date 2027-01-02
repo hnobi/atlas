@@ -41,7 +41,7 @@ Both close at the same value. Only the fee shows the cost of £4.03. Neither the
 
 ## Several currencies
 
-**Built** as a draft of method 3, without conversions.
+**Built** as a draft of method 3, without conversions. Files can hold shares in dollars and pounds, and cash in dollars.
 
 **Purpose.** Explain the result of a book with securities and cash in several currencies.
 

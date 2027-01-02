@@ -2,8 +2,8 @@
 
 Run from the atlas folder after building the jar. The seed is fixed, so a failure repeats.
     python3 model-validation/tests/crosscheck_java.py [cases] [method]
-JSON books always use method 1. For method 3 the amounts are those of method 2, and the effect of the currency is worked
-out a second time by currencies.py.
+JSON books always use method 1. For method 3 half of the books also hold London shares, quoted in pounds or pence. Cash
+and units are checked as in method 2, and every amount is worked out a second time by currencies.py.
 """
 import copy, csv, io, json, os, random, subprocess, sys, tempfile
 from collections import Counter
@@ -21,7 +21,7 @@ from currencies import calculate as by_currency
 JAR = ROOT / "backend/target/atlas.jar"
 JAVA = str(Path(os.environ["JAVA_HOME"]) / "bin/java") if "JAVA_HOME" in os.environ else "java"
 EXAMPLE = json.loads((ROOT / "example/book.json").read_text(encoding="utf-8"))
-NUMERIC = {"expected", "reported", "units", "amount_usd", "large_flow", "opening", "effect"}
+NUMERIC = {"expected", "reported", "units", "amount_usd", "large_flow", "opening", "effect", "closing_price", "quoted_price"}
 METHOD = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 CHOSEN = [] if METHOD == 1 else ["--method", str(METHOD)]
 
@@ -117,31 +117,88 @@ def generate(rng, previous=None, end="2025-01-03"):
     return b
 
 
+def add_pounds(b, seed, previous=None):
+    """London shares without events, because cash is in dollars. Its own seed leaves the books of other methods alone."""
+    rng = random.Random(f"pounds{seed}")
+    shares = []
+    for a in previous["assets"] if previous else []:
+        if "quoted" in a:
+            b["assets"].remove(next(x for x in b["assets"] if x["id"] == a["id"]))
+            b["events"] = [e for e in b["events"] if e.get("asset") != a["id"]]
+            shares.append((a["id"], D(a["opening_units"]), D(a["pounds"][1])))
+    if not previous and rng.random() < 0.5:
+        shares = [(f"L{n}", D(dec(rng, 0, 9000, 1)), D(dec(rng, 1, 90, 3))) for n in range(rng.randint(1, 3))]
+    for name, units, first in shares:
+        last = max(D("0.01"), first + D(dec(rng, -2, 2, 4)))
+        if not previous and rng.random() < 0.06:
+            last = first * rng.choice([50, D("50.01"), D("0.02"), D("0.0199")])
+        marks = [rng.choice(["GBP", "GBX"]) for _ in range(2)]
+        wrong = 100 if not previous and rng.random() < 0.06 else 1  # Pence marked as pounds on the second day.
+        quoted = [first * (100 if marks[0] == "GBX" else 1), last * (100 if marks[1] == "GBX" else 1) * wrong]
+        b["assets"].append(dict(id=name, opening_units=plain(units), reported_units=plain(units), currency="GBP", marks=marks,
+                                quoted=[plain(q) for q in quoted], pounds=[plain(first), plain(last * wrong)],
+                                prices=[plain(first), plain(last * wrong)], unit=rng.choice(["GBP", "GBX"])))
+    return b
+
+
 def python(book, method=1):
     try:
         r = reference(copy.deepcopy(book), min(method, 2))
         if method == 3:
-            r.update(currencies(book))
+            for a in book["assets"]:
+                before, now = map(D, a["prices"])
+                if now > 50 * before or before > 50 * now:
+                    return 2, None  # Probably the wrong unit.
+            r = several(book, r)
         return int(r["status"] == "BLOCKED"), r
     except (LookupError, ValueError, ArithmeticError, TypeError):
         return 2, None
 
 
-def currencies(b):
-    """What method 3 reports besides. Every total must be that of method 2, which the reference has worked out."""
-    holdings = [[a["id"], a["opening_units"], *a["prices"]] for a in b["assets"]]
-    events = [["TRADE", e["asset"], e["units"], e["price"], e["fee"]] if e["type"] == "TRADE" else [e["type"], e["amount"]]
-              for e in b["events"]]
+def several(b, two):
+    """The report of method 3. Cash and units are judged by the reference of method 2, and amounts by currencies.py."""
+    pounds = [a for a in b["assets"] if "quoted" in a]
+    part = lambda assets: [[a["id"], a["opening_units"], *a["prices"]] for a in assets]
+    events = [["TRADE", e["asset"], e["units"], e["price"], e["fee"]] if e["type"] == "TRADE"
+              else [e["type"], e["asset"], e["amount"]] if "asset" in e else [e["type"], e["amount"]] for e in b["events"]]
     rates = [{"USD": D(b["usd_per_eur"][n]), "GBP": D(b["gbp_per_eur"][n])} for n in (0, 1)]
-    result, effects = by_currency({"USD": dict(cash=b["opening_cash"], holdings=holdings, events=events)}, "GBP", "EUR", *rates)
-    two = reference(copy.deepcopy(b), 2)
-    drivers = {k: format(result[k], ".2f") for k in two["drivers_gbp"]}
-    assert {k: D(v) for k, v in drivers.items()} == {k: D(v) for k, v in two["drivers_gbp"].items()}, (drivers, two)
-    for name in ("opening", "closing", "flow", "pnl"):
-        assert D(format(result[name], ".2f")) == D(two[name + "_gbp"]), name
-    opening = D(b["opening_cash"]) + sum(D(a["opening_units"]) * D(a["prices"][0]) for a in b["assets"])
-    return dict(currency_effects=[dict(currency="USD", opening=plain(opening), effect=format(effects["USD"], ".2f"),
-                                       base_currency="GBP")], carried_rates=[], late_rates=[], fx_policy_changes=[])
+    dollars = [a for a in b["assets"] if "quoted" not in a]
+    books = {"USD": dict(cash=b["opening_cash"], holdings=part(dollars), events=events)}
+    if pounds:
+        books["GBP"] = dict(cash="0", holdings=part(pounds), events=[])
+    result, effects, holdings = by_currency(books, "GBP", "EUR", *rates)
+    shown = lambda x: format(x, ".2f")
+    limit, equity, usd = D(b["max_weight"]), 1 + D(b["equity_shock"]), 1 + D(b["usd_shock"])
+    r = copy.deepcopy(two)
+    r.update({f"{k}_gbp": shown(result[k]) for k in ("opening", "closing", "flow", "pnl")})
+    r["drivers_gbp"] = {k: shown(result[k]) for k in two["drivers_gbp"]}
+    local = {a["id"]: a for a in b["assets"]}
+    r["exceptions"] = [e for e in two["exceptions"] if e["kind"] != "WEIGHT"]
+    for name, (value, own, units) in holdings.items():
+        a, weight = local[name], value / result["closing"]
+        r["holdings"][name] = dict(units=plain(units), weight_pct=shown(100 * weight), local_drivers_gbp=shown(own),
+            currency=a.get("currency", "USD"), closing_price=a["prices"][1],
+            quoted_price=a.get("quoted", a["prices"])[1], price_unit=a.get("marks", ["USD"] * 2)[1])
+        if value > limit * result["closing"]:
+            r["exceptions"].append(dict(kind="WEIGHT", id=name, limit_pct=shown(100 * limit), actual_pct=shown(100 * weight)))
+    blocked = any(e["kind"] != "WEIGHT" for e in r["exceptions"])
+    r["risk_status"] = "PROVISIONAL" if blocked else "BREACH" if r["exceptions"] else "CLEAR"
+    shares = lambda assets: sum((holdings[a["id"]][0] for a in assets), D(0))
+    cash = result["closing"] - shares(b["assets"])
+    stressed = (cash + shares(dollars) * equity) * usd + shares(pounds) * equity
+    r.update(stressed_gbp=shown(stressed), scenario_change_gbp=shown(stressed - result["closing"]))
+    x0 = rates[0]["GBP"] / rates[0]["USD"]
+    large = D(two["large_flow"])
+    r["large_flows"] = [dict(event_id=e["id"], amount_usd=e["amount"], opening_pct=shown(100 * D(e["amount"]) * x0 / result["opening"]))
+                        for e in b["events"] if e["type"] == "FLOW" and abs(D(e["amount"])) * x0 > large * result["opening"]]
+    opening = D(b["opening_cash"]) + sum(D(a["opening_units"]) * D(a["prices"][0]) for a in dollars)
+    r.update(currency_effects=[dict(currency="USD", opening=plain(opening), effect=shown(effects["USD"]), base_currency="GBP")]
+             if opening else [], carried_rates=[], late_rates=[], fx_policy_changes=[])
+    if not pounds:
+        for k in two:  # A book in dollars has the figures of method 2, which share no code with these.
+            if k != "holdings":
+                assert normal(r[k], k) == normal(two[k], k), (k, r[k], two[k])
+    return r
 
 
 def java(book, folder, name):
@@ -169,7 +226,6 @@ def write_batches(b, folder, rng):
     """The same book as a CSV batch set. Row order is shuffled wherever it should not matter."""
     folder.mkdir()
     start, end = b["start"], b["end"]
-    ids = [a["id"] for a in b["assets"]]
     shuffled = lambda rows: rng.sample(rows, len(rows))
     # Pairs of events share an instant, so only the sequence orders them. Offsets vary for the same reason.
     events = []
@@ -177,7 +233,8 @@ def write_batches(b, folder, rng):
         at = datetime.fromisoformat(f"{end}T15:{n // 2:02}:00+00:00").astimezone(timezone(timedelta(hours=rng.randint(-9, 9))))
         events.append([e["id"], at.isoformat(), n, e["type"], e.get("asset", ""), e.get("units", ""),
                        e.get("price", ""), e.get("fee", ""), e.get("amount", "")])
-    price = lambda day, n: [[a["id"], day, f"{day}T21:00:00Z", f"{day}T22:00:00Z", "USD", a["prices"][n], "px"]
+    price = lambda day, n: [[a["id"], day, f"{day}T21:00:00Z", f"{day}T22:00:00Z", a.get("marks", ["USD"] * 2)[n],
+                             a.get("quoted", a["prices"])[n], "px"]
                             for a in b["assets"]]
     fx = lambda day, n: [[day, f"{day}T13:15:00Z", f"{day}T15:00:00Z", "EUR", quote, b[key][n], "fx"]
                          for quote, key in (("USD", "usd_per_eur"), ("GBP", "gbp_per_eur"))]
@@ -187,7 +244,8 @@ def write_batches(b, folder, rng):
     rates = "session_date,observed_at,available_at,base_ccy,quote_ccy,rate,source_id"
     batches = [
         ("INSTRUMENTS", end, "ref", "instrument_id,symbol,venue,currency,price_unit,valid_from,valid_to",
-         [[i, i, "XNAS", "USD", "USD", "2020-01-01", ""] for i in shuffled(ids)]),
+         [[a["id"], a["id"], "XLON" if "unit" in a else "XNAS", a.get("currency", "USD"), a.get("unit", "USD"), "2020-01-01", ""]
+          for a in shuffled(b["assets"])]),
         ("OPENING_POSITIONS", start, "ledger", positions, [[start, a["id"], a["opening_units"]] for a in b["assets"]]),
         ("OPENING_CASH", start, "ledger", cash, [[start, "USD", b["opening_cash"], "TRADE_DATE"]]),
         ("ACTIVITY", end, "ledger", "event_id,occurred_at,sequence,type,instrument_id,units,price,fee,amount",
@@ -261,6 +319,8 @@ def compare_chain(seed, folder):
     for end in ("2025-01-03", "2025-01-06", "2025-01-07", "2025-01-08", "2025-01-10"):
         while True:
             book = generate(rng, books[-1] if books else None, end)
+            if METHOD == 3:
+                add_pounds(book, f"{seed}-{end}-{rng.random()}", books[-1] if books else None)
             if one_dividend_each(book) and python(book, METHOD)[0] == 0:
                 break
         books.append(book)
@@ -326,13 +386,16 @@ def main():
     books = [generate(rng) for _ in range(cases)]
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor() as pool:
         compare(EXAMPLE, folder, "example")
-        as_json = [b for b in books if METHOD == 1 or "large_flow" not in b]
+        as_json = [b for b in books if METHOD == 1 or "large_flow" not in b]  # Method 1, so without London shares.
         outcomes = Counter(pool.map(lambda nb: compare(nb[1], folder, f"case{nb[0]}"), enumerate(as_json)))
         for why, book in stricter().items():
             py, jv = python(book)[0], java(book, folder, "strict")[0]
             assert (py, jv) == (0, 2), f"{why}: Python {py}, Java {jv}"
             print(f"contract is stricter: {why}: Python exit {py}, Java exit {jv}")
         eligible = [b for b in books if one_dividend_each(b)]
+        if METHOD == 3:
+            eligible = [add_pounds(copy.deepcopy(b), n) for n, b in enumerate(eligible)]
+            print(f"{sum(any('quoted' in a for a in b['assets']) for b in eligible)} of the sets hold London shares")
         batch_outcomes = Counter(pool.map(
             lambda nb: compare_batches(nb[1], folder, f"batch{nb[0]}"), enumerate(eligible)))
         chains = len(list(pool.map(lambda seed: compare_chain(seed, folder), range(40))))

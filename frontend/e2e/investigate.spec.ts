@@ -62,7 +62,7 @@ test('a cash discrepancy is traced, a shock is tested and two revisions are comp
   await ana.getByRole('link', { name: 'Holdings' }).click()
   await ana.getByRole('button', { name: 'AAPL' }).press('Enter')
   const drawer = ana.getByRole('dialog')
-  await expect(drawer.getByRole('row', { name: /^Closing price in USD 243.36 2025-01-03 16:00:00-05:00/ })).toBeVisible()
+  await expect(drawer.getByRole('row', { name: /^Closing price \$243.36 2025-01-03 16:00:00-05:00/ })).toBeVisible()
   await expect(drawer.getByRole('row', { name: /^GBP per EUR, 2025-01-03 0.82993 2025-01-03 14:15:00\+01:00/ })).toBeVisible()
   await accessible(ana)
   await shot(ana, 'holding-1440')

@@ -2,7 +2,11 @@ package atlas.ingestion;
 
 import static atlas.domain.InvalidInputException.require;
 
+import atlas.domain.Currency;
 import atlas.domain.InvalidInputException;
+import atlas.domain.Money;
+import atlas.domain.QuotationUnit;
+import atlas.domain.Quote;
 import atlas.domain.TradingCalendar;
 import atlas.ingestion.ExcludedEvent.Reason;
 import atlas.ingestion.Problem.Code;
@@ -19,9 +23,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -34,13 +40,20 @@ public final class BatchValidator {
   private static final Set<String> CASH_ENTRIES = Set.of("FEE", "TAX", "INTEREST");
   private static final List<String> FX_QUOTES = List.of("USD", "GBP");
 
+  /** What a price may count, with the currency of the instrument it belongs to. */
+  private static final Map<String, QuotationUnit> PRICE_UNITS = Stream.of(
+      QuotationUnit.of(Currency.USD), QuotationUnit.of(Currency.GBP), QuotationUnit.GBX)
+      .collect(Collectors.toMap(QuotationUnit::code, u -> u));
+  private static final String UNITS = "Only USD, GBP and GBX for pence are supported";
+  private static final BigDecimal LARGEST_JUMP = new BigDecimal("50");
+
   /** The rules of a calculation method. Rules of a released method never change, so new ones get their own name. */
   public enum Rules { ONE, TWO, THREE }
 
   /** One instrument id in one row, and the date it must be effective on. */
   private record Mention(RowReader cells, String instrumentId, LocalDate on, boolean partOfBook) {}
 
-  private record InstrumentVersion(String id, String symbol, LocalDate from, LocalDate to) {
+  private record InstrumentVersion(String id, String symbol, @Nullable String currency, LocalDate from, LocalDate to) {
     boolean covers(LocalDate day) {
       return !day.isBefore(from) && !day.isAfter(to);
     }
@@ -55,6 +68,9 @@ public final class BatchValidator {
 
   /** When a price or rate was formed and when it could be had. A time that cannot be read is null. */
   private record Observation(Instant observed, Instant available) {}
+
+  /** A price with its row. The price is in the currency and not in pence. */
+  private record Priced(RowReader cells, Money price) {}
 
   /** One usable rate and where it comes from. */
   private record Fixing(RowReader cells, LocalDate session, String source, Observation times) {
@@ -94,6 +110,8 @@ public final class BatchValidator {
   private final Map<String, List<InstrumentVersion>> versionsBySymbol = new HashMap<>();
   private final List<Fixing> fixings = new ArrayList<>();
   private final List<Mention> mentions = new ArrayList<>();
+  private final Map<LocalDate, Map<String, Priced>> prices = new HashMap<>();
+  private final Map<Mention, String> settled = new LinkedHashMap<>();
   private final List<Entitlement> notices = new ArrayList<>();
   private final List<Entitlement> receipts = new ArrayList<>();
   private final List<Entitlement> unsupportedActions = new ArrayList<>();
@@ -403,8 +421,7 @@ public final class BatchValidator {
     String id = cells.text("instrument_id");
     String symbol = cells.text("symbol");
     cells.text("venue");
-    cells.expect("currency", "USD");
-    cells.expect("price_unit", "USD"); // Dollars per share. A price in cents would be 100 times too large.
+    String currency = checkPriceUnit(cells);
     LocalDate from = cells.date("valid_from");
     LocalDate to = cells.isEmpty("valid_to") ? LocalDate.MAX : cells.date("valid_to");
     if (id == null || symbol == null || from == null || to == null) {
@@ -414,7 +431,7 @@ public final class BatchValidator {
       cells.report(Code.INVALID_VALUE, "valid_to", "valid_to is before valid_from");
       return;
     }
-    InstrumentVersion version = new InstrumentVersion(id, symbol, from, to);
+    InstrumentVersion version = new InstrumentVersion(id, symbol, currency, from, to);
     List<InstrumentVersion> sameId = versionsById.computeIfAbsent(id, k -> new ArrayList<>());
     List<InstrumentVersion> sameSymbol = versionsBySymbol.computeIfAbsent(symbol.toUpperCase(Locale.ROOT), k -> new ArrayList<>());
     if (sameId.stream().anyMatch(version::overlaps)) {
@@ -425,6 +442,27 @@ public final class BatchValidator {
     }
     sameId.add(version);
     sameSymbol.add(version);
+  }
+
+  /** Dollars per share for methods 1 and 2. A price in cents or pence would be 100 times too large. */
+  private @Nullable String checkPriceUnit(RowReader cells) {
+    if (rules != Rules.THREE) {
+      cells.expect("currency", "USD");
+      cells.expect("price_unit", "USD");
+      return "USD";
+    }
+    String currency = cells.row().values().get("currency");
+    if (!FX_QUOTES.contains(currency)) {
+      cells.report(Code.UNSUPPORTED_VALUE, "currency", "Only USD and GBP are supported. Pence is a price unit");
+      return null;
+    }
+    QuotationUnit unit = PRICE_UNITS.get(cells.row().values().get("price_unit"));
+    if (unit == null) {
+      cells.report(Code.UNSUPPORTED_VALUE, "price_unit", UNITS);
+    } else if (!unit.currency().code().equals(currency)) {
+      cells.report(Code.INVALID_VALUE, "price_unit", "A price in " + unit.code() + " does not fit an instrument in " + currency);
+    }
+    return currency;
   }
 
   private void checkPosition(BatchManifest batch, RowReader cells) {
@@ -527,7 +565,11 @@ public final class BatchValidator {
     }
     String id = hasInstrument ? cells.text("instrument_id") : null;
     if (id != null) {
-      mentions.add(new Mention(cells, id, LocalDate.ofInstant(at, calendar.zone()), inWindow));
+      Mention mention = new Mention(cells, id, LocalDate.ofInstant(at, calendar.zone()), inWindow);
+      mentions.add(mention);
+      if (inWindow) {
+        settled.put(mention, type);
+      }
       if (income && inWindow) {
         receipts.add(new Entitlement(cells, id));
       }
@@ -536,8 +578,13 @@ public final class BatchValidator {
 
   private void checkPrice(BatchManifest batch, RowReader cells) {
     checkSession(batch, cells, "session_date");
-    cells.expect("currency", "USD");
-    cells.positive("raw_close");
+    QuotationUnit unit = PRICE_UNITS.get(cells.row().values().get("currency"));
+    if (rules != Rules.THREE) {
+      cells.expect("currency", "USD");
+    } else if (unit == null) {
+      cells.report(Code.UNSUPPORTED_VALUE, "currency", UNITS);
+    }
+    BigDecimal price = cells.positive("raw_close");
     cells.text("source_id");
     Instant observed = checkObservation(batch, cells, calendar.zone(), batch.session()).observed();
     if (observed != null && calendar.closes().containsKey(batch.session())
@@ -547,8 +594,12 @@ public final class BatchValidator {
     }
     String id = cells.text("instrument_id");
     if (id != null) {
-      checkUnique(batch, cells, "instrument_id", id);
+      boolean first = checkUnique(batch, cells, "instrument_id", id);
       mentions.add(new Mention(cells, id, batch.session(), false));
+      if (first && unit != null && price != null) {
+        prices.computeIfAbsent(batch.session(), k -> new HashMap<>())
+            .put(id, new Priced(cells, new Quote(price, unit).toPrice()));
+      }
     }
   }
 
@@ -667,6 +718,10 @@ public final class BatchValidator {
       checkPricePresent(id, opening);
       checkPricePresent(id, closing);
     }
+    if (rules == Rules.THREE) {
+      inBook.forEach(this::checkCurrency);
+      checkSettlement();
+    }
     for (Entitlement action : unsupportedActions) {
       if (inBook.contains(action.instrumentId())) {
         action.cells().report(Code.UNSUPPORTED_ACTION, "action_type",
@@ -727,6 +782,56 @@ public final class BatchValidator {
 
   private List<Fixing> fixingsOf(LocalDate session) {
     return fixings.stream().filter(f -> f.session().equals(session)).toList();
+  }
+
+  /**
+   * An instrument has one currency from one close to the next, and its prices are in it. A price 50 times the one before
+   * is more likely in the wrong unit than true. An announced action explains it and is refused by itself.
+   */
+  private void checkCurrency(String id) {
+    Priced before = prices.getOrDefault(manifest.openingSession(), Map.of()).get(id);
+    Priced now = prices.getOrDefault(manifest.closingSession(), Map.of()).get(id);
+    String opening = currencyOn(id, manifest.openingSession());
+    String closing = currencyOn(id, manifest.closingSession());
+    boolean fits = true;
+    if (opening != null && closing != null && !opening.equals(closing)) {
+      report(Code.AMBIGUOUS_INSTRUMENT, fileOf(Role.INSTRUMENTS, manifest.closingSession()), "Instrument " + id
+          + " changes from " + opening + " to " + closing + " between the two closes, which is not modelled");
+      return;
+    }
+    for (Priced p : Stream.of(before, now).filter(Objects::nonNull).toList()) {
+      String currency = p == before ? opening : closing;
+      if (currency != null && !p.price().currency().code().equals(currency)) {
+        p.cells().report(Code.INVALID_VALUE, "currency", "This price is in " + p.price().currency()
+            + ", and the instrument in " + currency);
+        fits = false;
+      }
+    }
+    if (fits && before != null && now != null && before.price().currency().equals(now.price().currency())
+        && unsupportedActions.stream().noneMatch(a -> a.instrumentId().equals(id))) {
+      BigDecimal old = before.price().amount();
+      BigDecimal latest = now.price().amount();
+      if (latest.compareTo(old.multiply(LARGEST_JUMP)) > 0 || old.compareTo(latest.multiply(LARGEST_JUMP)) > 0) {
+        now.cells().report(Code.PRICE_JUMP, "raw_close", "More than 50 times above or below the previous close. "
+            + "Check whether the price is in pounds or pence");
+      }
+    }
+  }
+
+  private @Nullable String currencyOn(String id, LocalDate day) {
+    return versionsById.getOrDefault(id, List.of()).stream().filter(v -> v.covers(day)).map(InstrumentVersion::currency)
+        .filter(Objects::nonNull).findFirst().orElse(null);
+  }
+
+  /** The book has one cash balance, in dollars. What a broker converted would need both amounts. */
+  private void checkSettlement() {
+    settled.forEach((mention, type) -> {
+      String currency = currencyOn(mention.instrumentId(), mention.on());
+      if (currency != null && !currency.equals("USD")) {
+        mention.cells().report(Code.UNSUPPORTED_VALUE, "instrument_id", type + " of an instrument in " + currency
+            + ". Cash is in USD only, and a payment in another currency is not supported yet");
+      }
+    });
   }
 
   /** Reports ids that no effective instrument matches, and returns the known ones the book involves. */
